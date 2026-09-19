@@ -384,6 +384,38 @@ def _ensure_setup_wizard():
         wizard.ensure(scoped, names)
 
 
+_SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS", "TRACE"})
+
+
+@app.before_request
+def _reject_cross_origin_writes():
+    """Refuse a state-changing request that a different site sent.
+
+    The session cookie is SameSite=Lax, so a cross-*site* POST does not carry
+    it — but SameSite is scoped to the registrable domain, and a hosted install
+    usually shares one with whatever else the operator runs. A page on a
+    sibling subdomain is "same site" to the browser and its POST would arrive
+    fully authenticated. This is the check that does not care about that
+    distinction.
+
+    A missing Origin is allowed deliberately: browsers always send one on a
+    cross-origin write, while the internal callers that have no browser behind
+    them — the Discord bridge, the setup wizard's tools, the /v1 API — send
+    none at all.
+    """
+    if request.method in _SAFE_METHODS:
+        return None
+    origin = request.headers.get("Origin")
+    if not origin:
+        return None
+    scheme = request.headers.get("X-Forwarded-Proto", request.scheme)
+    if origin != f"{scheme}://{request.host}":
+        logger.warning("Refused cross-origin %s %s from %s",
+                       request.method, request.path, origin)
+        return jsonify({'error': 'Cross-origin request refused.'}), 403
+    return None
+
+
 @app.route('/')
 def index():
     if not logged_in():
@@ -429,7 +461,13 @@ def api_create_user():
     if not logged_in():
         return jsonify({'error': 'Unauthorized'}), 401
     data = request.get_json(silent=True) or {}
-    name = stored_name(data.get('name', ''))
+    requested = str(data.get('name', '') or '').strip()
+    # A naming policy, applied where names are handed out. Not in
+    # accounts.valid_profile: that decides what can be *addressed*, and a
+    # profile already created under one of these names must stay deletable.
+    if accounts.split(requested)[1].lower() in accounts.RESERVED_PROFILES:
+        return jsonify({'error': 'That name is reserved. Pick another.'}), 400
+    name = stored_name(requested)
     if not name:
         return jsonify({'error': 'Invalid name. Use 1-40 letters, numbers, spaces, - or _.'}), 400
     if user_exists(name):

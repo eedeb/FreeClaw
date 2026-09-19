@@ -96,8 +96,25 @@ def valid_account(name):
     return bool(name) and bool(_ACCOUNT_RE.fullmatch(name.strip().lower()))
 
 
+# The names users.py keeps for itself inside a profile directory. Duplicated
+# here rather than imported because users.py pulls in agent.py and everything
+# under it, and this module is imported by things that must stay cheap.
+#
+# Deliberately NOT enforced by `valid_profile` below. That function decides
+# whether a name can be *addressed*, and a profile that already exists under
+# one of these names has to stay deletable — refusing to resolve it would trap
+# it on disk with no way to remove it, which is what happened when this check
+# lived there. Creation is the place for a naming policy; see
+# Flask/main.py: api_create_user.
+RESERVED_PROFILES = frozenset({"conversations", "uploads"})
+
+
 def valid_profile(name):
-    """A profile name, as the person types it — before namespacing."""
+    """A profile name, as the person types it — before namespacing.
+
+    Safety only: no separator (which would forge another account's namespace)
+    and nothing outside the allowed characters. Whether the name is one we
+    would hand out is a different question, asked at creation."""
     name = (name or "").strip()
     return bool(name) and SEP not in name and bool(_PROFILE_RE.fullmatch(name))
 
