@@ -17,6 +17,12 @@ venv/
 # OS cruft
 .DS_Store
 
+# Per-account providers and MCP servers on a multi-user install
+# (src/account_config.py). Every file in here holds provider API keys and MCP
+# bearer tokens belonging to a subscriber. Empty on a normal install, which is
+# exactly why it would go unnoticed until the day it wasn't.
+accounts/
+
 # Saved site logins (playwright storage_state). Live credentials — these
 # must never be committed, least of all to a public mirror.
 browser-profiles/

@@ -274,10 +274,11 @@ def _active_providers():
     provider with a blank model sends no override (the endpoint's own default
     model is used).
 
-    On a hosted install the chain is the plan's provider (from `.env`, one
-    endpoint for the whole box) followed by whatever the account added for
-    itself — so the included allowance is spent first and their own key is the
-    fallback, which is the deal the plan describes."""
+    On a hosted install the chain is whatever the account has, in the order
+    they have it. New providers are added above the plan's (Flask/main.py:
+    _add_position), so by default a free key the subscriber brought answers
+    first and the included allowance is the fallback — which is what makes a
+    fixed monthly allowance last a month. Dragging the list reorders this."""
     user = [p for p in read_providers() if p.get("enabled", True) and p.get("url")]
     user += [p for p in _account_providers() if p.get("enabled", True)]
     return [(p["name"], p["url"], p.get("key", ""), (p.get("model") or None),
@@ -2835,6 +2836,19 @@ def _run_tool(command_name, args_dict, bash_approved=False):
         # the server as configured for the install, while a browser server's
         # saved logins are per user. `for_user` is a no-op for everything else.
         server = mcp_client.for_user(entry["server"], approvals.current_user())
+        if server is None:
+            # The server exists for the install but not for this user — the
+            # Discord one before they have linked an account, or the setup
+            # wizard's from a profile that isn't the wizard. Answering is the
+            # point: a tool call left unanswered stalls the turn, and the
+            # reason has to name the right thing or the model retries blind.
+            hint = ""
+            if entry["server"].get("needs_discord"):
+                hint = (" Send the bot /login in a direct message to link your "
+                        "account first.")
+            elif entry["server"].get("needs_wizard"):
+                hint = " These tools belong to the setup wizard alone."
+            return f"'{entry['tool']}' isn't available for this user.{hint}"
         try:
             return mcp_client.call_tool(server, entry["tool"], args_dict)
         except Exception as e:

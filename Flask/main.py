@@ -15,7 +15,9 @@ import src.cancellation as cancellation
 import src.mcp_client as mcp_client
 import src.session as sessions
 import src.shell as shell
+import src.discord_link as discord_link
 import src.telemetry as telemetry
+import src.wizard as wizard
 from src.users import (
     STATIC_DIR, safe_username, user_dir, conv_files_dir,
     user_ping_path, list_users, user_exists, create_user,
@@ -25,6 +27,7 @@ from src.users import (
 from src.logging_setup import get_logger
 import atexit
 import uuid
+import hmac
 import json
 import re
 import time
@@ -247,7 +250,7 @@ def own_servers(user=None):
     acct = account()
     if acct:
         return mcp_client.read_servers(user) if user else \
-            mcp_client._merge_builtins(account_config.servers_of(acct))
+            mcp_client._merge_builtins(account_config.servers_of(acct), user)
     return mcp_client.read_servers(user)
 
 
@@ -355,10 +358,37 @@ def logout():
 
 # ── LANDING PAGE ─────────────────────────────────────────────
 
+def _ensure_setup_wizard():
+    """Give a brand-new hosted account its setup wizard, on the first page it
+    loads.
+
+    Here rather than in provisioning because building the wizard's opening
+    conversation needs this process's imports and this account's environment;
+    provisioning creates the account, and what lives inside it is created by
+    the thing that knows how to create profiles.
+
+    Only when the account has no profiles at all. Somebody who has deleted the
+    wizard has said what they think of it, and an onboarding agent that grows
+    back is a bug, not a feature.
+    """
+    if not accounts.enabled():
+        return                        # a self-hosted FreeClaw ships its own
+    acct = account()
+    if not acct:
+        return
+    names = [stored for stored, _ in accounts.profiles_of(acct, list_users())]
+    if names:
+        return
+    scoped = accounts.scoped(acct, wizard.WIZARD_NAME)
+    if scoped:
+        wizard.ensure(scoped, names)
+
+
 @app.route('/')
 def index():
     if not logged_in():
         return redirect(url_for('login'))
+    _ensure_setup_wizard()
     return render_template('index.html')
 
 
@@ -382,7 +412,14 @@ def api_list_users():
         return jsonify({'error': 'Unauthorized'}), 401
     try:
         users = [{'name': name} for name in visible_users()]
-        return jsonify({'users': users, 'static_dir': STATIC_DIR})
+        # The path is a debugging aid for someone running FreeClaw on their own
+        # machine — "no users? here's the folder I'm looking in". A subscriber
+        # on a hosted box can't act on it and shouldn't be shown the server's
+        # filesystem layout, so it stops at the account boundary.
+        payload = {'users': users}
+        if not accounts.enabled():
+            payload['static_dir'] = STATIC_DIR
+        return jsonify(payload)
     except Exception as e:
         return _log_and_error(e)
 
@@ -1170,6 +1207,217 @@ def upload():
     return jsonify({'path': rel_path, 'filename': file.filename})
 
 
+# ── BRIDGE: a turn started from somewhere other than the web UI ──
+
+def _bridge_secret():
+    return (os.environ.get("FC_BRIDGE_SECRET") or "").strip()
+
+
+@app.route('/api/bridge/message', methods=['POST'])
+def api_bridge_message():
+    """Run one turn for a user and return the reply as plain text.
+
+    This is how a message that arrived somewhere else — Discord today — becomes
+    an ordinary turn: same session, same agent, same conversation file. The UI
+    shows it because it *is* the conversation, not a copy of it; a browser with
+    that chat open picks it up on its next poll.
+
+    Authenticated by a shared secret rather than a login, because the caller is
+    another service on this box and has no session to present. Unset secret
+    means the endpoint does not exist: a bridge nobody configured must not be
+    an unauthenticated way to spend somebody's tokens.
+    """
+    secret = _bridge_secret()
+    if not secret:
+        return jsonify({'error': 'Bridge not enabled'}), 404
+    if not hmac.compare_digest(request.headers.get('X-FC-Bridge', ''), secret):
+        return jsonify({'error': 'Unauthorized'}), 401
+
+    data = request.get_json(silent=True) or {}
+    name = str(data.get('user') or '').strip()
+    text = str(data.get('message') or '').strip()
+    if not name or not user_exists(name):
+        return jsonify({'error': f'No such user: {name}'}), 404
+    if not text:
+        return jsonify({'error': 'message is required'}), 400
+
+    # The same in-band commands the web chat takes, so "/reset" means the same
+    # thing wherever it is typed — and one implementation, so the two cannot
+    # drift. Deliberately not /startapi and /stopapi: those change the whole
+    # install's behaviour, which is not something to do from a chat window on
+    # a hosted box.
+    if text.lower() == '/reset':
+        _reset_conversation(name)
+        return jsonify({'user': display_name(name),
+                        'reply': "Conversation cleared — starting fresh. "
+                                 "(What your agent remembers about you is kept; "
+                                 "this only clears the chat.)"})
+
+    try:
+        with _session_lock(name):
+            sess = activate_session(name, interactive=False)
+            had_title = _has_title(name)
+            # interactive=False: nobody is watching a screen to answer a bash
+            # approval, and a turn that blocks on one would hold the bridge
+            # open until it timed out.
+            for _event in agent.agent_stream(user_input=text):
+                pass
+            messages = agent.get_messages()
+            title = None if had_title else derive_title(messages)
+            save_conversation(name, messages, title=title)
+    except Exception as e:                        # noqa: BLE001 — answered, not raised
+        logger.exception("Bridge turn failed for %s", name)
+        return jsonify({'error': str(e)}), 500
+
+    reply = ''
+    for message in reversed(messages):
+        if message.get('role') == 'assistant' and message.get('content'):
+            reply = message['content']
+            break
+    return jsonify({'user': display_name(name), 'reply': reply})
+
+
+def _local_only():
+    """Whether this request came from a process on this box rather than from
+    the internet by way of nginx.
+
+    Every proxied request carries X-Forwarded-For (the vhost sets it with
+    $proxy_add_x_forwarded_for, which appends the client and cannot be erased
+    by the client), and a direct call on loopback carries none. So the pair —
+    loopback peer *and* no forwarding header — is the test. remote_addr alone
+    is not: behind a reverse proxy on the same host it reads 127.0.0.1 for
+    everybody on the internet too."""
+    if request.headers.get('X-Forwarded-For'):
+        return False
+    return request.remote_addr in ('127.0.0.1', '::1')
+
+
+@app.route('/api/wizard', methods=['POST'])
+def api_wizard():
+    """The setup wizard's tools (src/setup_mcp.py), which run in a child
+    process and ask their questions here.
+
+    Two things guard it. The bridge secret, which the child was handed in its
+    environment by this process — so holding it means being a program this app
+    started. And loopback-only, which the Discord bridge deliberately is not:
+    that one has to answer the bot, but nothing off this box has any business
+    creating profiles or rewriting an account's server list, so the reachable
+    surface is kept as small as the caller actually needs.
+
+    The account is taken from the body, which sounds wrong and is not: the only
+    caller is a child this app spawned with FC_WIZARD_ACCOUNT set from the
+    profile's own name (mcp_client.for_user). The model driving the tools never
+    sees that value and has nowhere to put one of its own.
+    """
+    secret = _bridge_secret()
+    if not secret:
+        return jsonify({'error': 'Not enabled'}), 404
+    if not _local_only():
+        return jsonify({'error': 'Not found'}), 404
+    if not hmac.compare_digest(request.headers.get('X-FC-Bridge', ''), secret):
+        return jsonify({'error': 'Unauthorized'}), 401
+
+    data = request.get_json(silent=True) or {}
+    op = str(data.get('op') or '').strip()
+    acct = str(data.get('account') or '').strip().lower()
+    caller = str(data.get('profile') or '').strip()
+
+    # The caller must be a wizard profile of the account it names. Without this
+    # the secret alone would act on any account on the box.
+    if accounts.enabled():
+        if not acct or not accounts.owns(acct, caller):
+            return jsonify({'error': 'Unknown account.'}), 403
+    if not wizard.is_wizard(caller):
+        return jsonify({'error': 'Not a setup wizard.'}), 403
+
+    def scoped_name(display):
+        safe = safe_username(display)
+        if not safe:
+            return None
+        return accounts.scoped(acct, safe) if accounts.enabled() else safe
+
+    if op == 'status':
+        names = [n for n in list_users() if not accounts.enabled() or accounts.owns(acct, n)]
+        return jsonify({
+            # Names and on/off only — never a url, key or token. This answer is
+            # read aloud by a model into a chat window.
+            'providers': [{'name': p.get('name'), 'enabled': p.get('enabled', True)}
+                          for p in (account_config.providers_of(acct) if accounts.enabled()
+                                    else agent.read_providers())],
+            'servers': [{'name': srv.get('name'), 'enabled': bool(srv.get('enabled')),
+                         'builtin': bool(srv.get('builtin'))}
+                        for srv in mcp_client.read_servers(caller)],
+            'agents': [accounts.split(n)[1] for n in wizard.others(names)],
+            'discord_linked': any(discord_link.linked(n) for n in wizard.others(names)),
+        })
+
+    if op == 'create_user':
+        name = scoped_name(data.get('name', ''))
+        if not name:
+            return jsonify({'error': 'Invalid name. Use 1-40 letters, numbers, '
+                                     'spaces, - or _.'}), 400
+        if user_exists(name):
+            return jsonify({'error': 'They already have an agent with that name.'}), 409
+        try:
+            create_user(name)
+            about = str(data.get('about') or '').strip()
+            if about:
+                # Into the same file and under the same heading the agent's own
+                # memory writes use, so its first turn reads it as something it
+                # already knew rather than as a note from a stranger.
+                write_user_context(name, agent.CONTEXT_TEMPLATE.replace(
+                    '## About-user\n', '## About-user\n' + about.rstrip() + '\n', 1))
+            wizard.carry_prefs(caller, name)
+        except Exception as e:
+            return _log_and_error(e)
+        return jsonify({'name': display_name(name)})
+
+    if op == 'add_mcp_server':
+        name = str(data.get('name') or '').strip()
+        url = str(data.get('url') or '').strip()
+        token = str(data.get('token') or '').strip()
+        # http only, and the same field rules the Settings page enforces. A
+        # stdio server is a command line, which is the one thing a hosted
+        # install will not take from a subscriber — and the wizard is talking
+        # to a subscriber.
+        if not name:
+            return jsonify({'error': 'A name is required.'}), 400
+        if not re.match(r'^https?://', url, re.IGNORECASE):
+            return jsonify({'error': 'The URL must start with http:// or https://.'}), 400
+        for field, val in (('name', name), ('URL', url), ('token', token)):
+            if any(c in val for c in _MCP_BAD_CHARS):
+                return jsonify({'error': f'The {field} contains unsupported '
+                                         'characters (quotes or newlines).'}), 400
+
+        entry = {'name': name, 'url': url, 'token': token, 'enabled': True,
+                 'transport': mcp_client.HTTP, 'command': ''}
+        with config_lock:
+            servers = (account_config.servers_of(acct) if accounts.enabled()
+                       else [s for s in mcp_client.read_servers()
+                             if not mcp_client.is_builtin(s.get('name'))])
+            if any(s.get('name') == name for s in servers):
+                return jsonify({'error': f"They already have a server called '{name}'."}), 409
+            servers.append(entry)
+            if accounts.enabled():
+                account_config.save_servers(acct, servers)
+            else:
+                _write_env(mcp_client.servers_to_env(servers))
+            # Reach it now, so "added" in the chat means the URL they pasted
+            # actually answers — the alternative is the wizard congratulating
+            # them and the tools never appearing.
+            mcp_client.release(entry)
+            warning, tool_count = None, 0
+            try:
+                tool_count = len(mcp_client.list_tools(entry))
+            except Exception as e:                    # noqa: BLE001 — reported
+                warning = str(e)
+                logger.exception("Wizard-added MCP server %r unreachable", name)
+            agent.refresh_tools()
+        return jsonify({'name': name, 'tool_count': tool_count, 'warning': warning})
+
+    return jsonify({'error': f'Unknown op: {op}'}), 400
+
+
 @app.route('/static/<path:filename>')
 def serve_static(filename):
     token = request.args.get('token')
@@ -1856,6 +2104,38 @@ def api_list_providers():
     return jsonify({'providers': [_provider_public(p) for p in providers]})
 
 
+def _add_position(providers):
+    """Where a newly added provider goes in the chain.
+
+    Above the plan's provider on a hosted install, and at the end otherwise.
+
+    The chain is tried top to bottom, so this decides which endpoint answers an
+    ordinary turn. A key the subscriber brought costs them nothing per token;
+    the included allowance is a fixed pot that runs out and then stops the
+    agent working until the month turns over. Spending the free one first makes
+    the allowance last, which is what somebody adding a free provider plainly
+    wanted — nobody pastes four API keys in order to keep them in reserve.
+
+    It is a default, not a policy: the list is drag-to-reorder and every entry
+    has an on/off switch, so anyone who would rather have the better model
+    answer first moves it back in two seconds. The rule is applied without
+    exception, including to somebody who has already dragged the plan to the
+    top — a provider added later still lands above it. That is the consistent
+    reading of "your own keys come first", and one drag undoes it; making the
+    add position depend on the current order would be the harder thing to
+    predict.
+
+    Ordering among the new ones is preserved, because each insert lands
+    directly above the plan and therefore below the previous insert. Quick
+    setup adds Groq, Cerebras, NVIDIA then OpenRouter, and that is the order
+    they end up in.
+    """
+    for i, provider in enumerate(providers):
+        if provider.get('plan'):
+            return i
+    return len(providers)
+
+
 @app.route('/api/providers', methods=['POST'])
 def api_add_provider():
     if not logged_in():
@@ -1883,8 +2163,9 @@ def api_add_provider():
         providers = own_providers()
         if any(p.get('name') == name for p in providers):
             return jsonify({'error': f"A provider named '{name}' already exists."}), 409
-        providers.append({'name': name, 'url': url, 'key': key, 'model': model,
-                          'enabled': True, 'api': api})
+        entry = {'name': name, 'url': url, 'key': key, 'model': model,
+                 'enabled': True, 'api': api}
+        providers.insert(_add_position(providers), entry)
         try:
             save_own_providers(providers)
         except Exception as e:

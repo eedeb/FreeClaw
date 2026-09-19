@@ -38,7 +38,9 @@ asyncio loop, and a plain worker thread has none.
 """
 
 import os
+import json
 import queue
+from urllib.parse import urlsplit
 import shutil
 import subprocess
 import sys
@@ -157,6 +159,11 @@ class TakeoverSession:
         self.started_at = time.time()
         self.touched_at = time.time()
 
+        self._policy = _policy()
+        # Sites this session has been to. The one they asked for is allowed by
+        # definition; the budget is what stops "sign in" turning into "browse".
+        self._sites = set()
+        self._blocked = 0
         self._commands = queue.Queue()
         self._frame = None            # latest JPEG bytes
         self._meta = {"url": "", "title": ""}
@@ -240,6 +247,7 @@ class TakeoverSession:
             existing = profiles.state_path(self.user)
             state = existing if existing and os.path.exists(existing) else None
             context = browser.new_context(**context_kwargs(browser, state))
+            self._install_policy(context)
 
             page = context.new_page()
             self._active = page
@@ -275,6 +283,46 @@ class TakeoverSession:
                 if _sessions.get(self.user) is self:
                     _sessions.pop(self.user, None)
 
+    def _install_policy(self, context):
+        """Make the browser behave like a sign-in browser.
+
+        Two routes, both cheap: media never loads, and a navigation to a site
+        beyond the budget is refused. Refused rather than silently dropped —
+        the person sees a message saying what this browser is for, which is
+        more use than a page that mysteriously fails to load."""
+        policy = self._policy
+        if not policy["block_media"] and not policy["max_sites"]:
+            return
+
+        def handler(route, request):
+            try:
+                if policy["block_media"] and request.resource_type in ("media", "websocket"):
+                    route.abort()
+                    return
+                if policy["max_sites"] and request.is_navigation_request() \
+                        and request.frame.parent_frame is None:
+                    site = registrable_domain(urlsplit(request.url).hostname or "")
+                    if site and site not in self._sites:
+                        if len(self._sites) >= policy["max_sites"]:
+                            self._blocked += 1
+                            self.note = (
+                                "This browser is for signing in, not for browsing — "
+                                f"it stops after {policy['max_sites']} sites. Save your "
+                                "logins and close it, then open it again for another site.")
+                            logger.info("Takeover for %r blocked a %s-th site: %s",
+                                        self.user, policy["max_sites"] + 1, site)
+                            route.abort()
+                            return
+                        self._sites.add(site)
+                route.continue_()
+            except Exception:                     # noqa: BLE001 — never break the page
+                try:
+                    route.continue_()
+                except Exception:                 # noqa: BLE001
+                    pass
+
+        context.route("**/*", handler)
+
     def _on_new_page(self, page):
         """Follow popups. The newest page is almost always the one the user
         needs to interact with."""
@@ -301,18 +349,21 @@ class TakeoverSession:
     def _loop(self, context):
         while True:
             now = time.time()
-            if now - self.touched_at > IDLE_TIMEOUT:
+            idle_cap = self._policy["idle_seconds"] or IDLE_TIMEOUT
+            max_cap = self._policy["max_seconds"] or MAX_SESSION
+            if now - self.touched_at > idle_cap:
                 logger.info("Browser for %r idle; saving and closing", self.user)
                 self._save(context, close=True)
                 return
-            if now - self.started_at > MAX_SESSION:
+            if now - self.started_at > max_cap:
                 logger.info("Browser for %r hit the time limit; saving", self.user)
                 self._save(context, close=True)
                 return
 
             acted = False
             try:
-                command = self._commands.get(timeout=FRAME_INTERVAL)
+                interval = (1.0 / self._policy["fps"]) if self._policy["fps"] else FRAME_INTERVAL
+                command = self._commands.get(timeout=interval)
             except queue.Empty:
                 command = None
 
@@ -407,6 +458,8 @@ class TakeoverSession:
     def _save(self, context, close):
         """Write storage_state out. `close` decides whether this was the end of
         the session or just a checkpoint in the middle of it."""
+        if close:
+            _budget_spend(self.user, time.time() - self.started_at)
         was = self.status
         self.status = "saving"
         path = profiles.ensure_dir(self.user)
@@ -441,6 +494,67 @@ class TakeoverSession:
 # number is the one to plan with — refusing a second browser we could have
 # afforded is a worse failure than it sounds only until the box swaps.
 TAKEOVER_COST_MB = int(os.environ.get("FC_TAKEOVER_COST_MB", "400"))
+# Measured: the first sign-in browser costs ~400MB because Xvfb, the node
+# driver and the whole Chromium binary come with it; each one after that is
+# ~150MB, since those pages are then shared. Charging every session the full
+# 400MB made the floor refuse a second sign-in on a box with plenty of room.
+TAKEOVER_EXTRA_MB = int(os.environ.get("FC_TAKEOVER_EXTRA_MB", "150"))
+
+
+# ── what this browser is for ─────────────────────────────────
+#
+# The sign-in browser exists so a person can type a password into a site the
+# agent will then use. It is not a web browser we are hosting for them: it
+# costs ~400MB of someone else's RAM, streams frames continuously, and browses
+# from the server's address rather than theirs — which makes it attractive for
+# exactly the things it isn't for.
+#
+# Signing in takes a minute or two, one or two sites, and no video. So the
+# policy is shaped like signing in: short sessions, a handful of sites, a slow
+# frame rate, no media, and a daily budget. None of it is on unless the host
+# sets it — a self-hosted FreeClaw is the user's own machine and none of this
+# is anybody's business.
+def _limit(name, default=0):
+    raw = (os.environ.get(name) or "").strip()
+    return int(raw) if raw.isdigit() else default
+
+
+def _policy():
+    return {
+        "max_seconds": _limit("FC_TAKEOVER_MAX_SECONDS"),      # 0 = the old hour
+        "idle_seconds": _limit("FC_TAKEOVER_IDLE_SECONDS"),    # 0 = the old 15 min
+        "max_sites": _limit("FC_TAKEOVER_MAX_SITES"),          # 0 = unlimited
+        "fps": _limit("FC_TAKEOVER_FPS"),                      # 0 = the old ~3
+        "daily_seconds": _limit("FC_TAKEOVER_DAILY_SECONDS"),  # 0 = unlimited
+        "block_media": (os.environ.get("FC_TAKEOVER_BLOCK_MEDIA") or "").strip()
+                        in ("1", "true", "yes", "on"),
+    }
+
+
+# Sites a sign-in flow legitimately bounces through. Counted against the site
+# budget like any other, but named here so the common case — "sign into a site
+# that uses Google" — is understood rather than merely tolerated.
+_IDENTITY_HOSTS = (
+    "accounts.google.com", "login.microsoftonline.com", "login.live.com",
+    "appleid.apple.com", "github.com", "auth0.com", "okta.com", "duosecurity.com",
+)
+
+# Two-label public suffixes common enough to matter. Not a full PSL: getting
+# "co.uk" wrong costs a legitimate redirect, and a real PSL is a dependency and
+# a download for a rule that only has to be roughly right.
+_TWO_LABEL_SUFFIXES = ("co.uk", "com.au", "co.jp", "co.nz", "com.br", "co.za",
+                       "com.mx", "co.in", "com.sg", "org.uk", "net.au", "ac.uk")
+
+
+def registrable_domain(host):
+    """`accounts.google.com` -> `google.com`. What counts as "another site"."""
+    host = (host or "").lower().strip(".")
+    parts = host.split(".")
+    if len(parts) <= 2:
+        return host
+    if ".".join(parts[-2:]) in _TWO_LABEL_SUFFIXES:
+        return ".".join(parts[-3:])
+    return ".".join(parts[-2:])
 
 
 def _meminfo():
@@ -490,6 +604,55 @@ def _swap_thrashing():
     return bool(total) and (total - free) / total > 0.9
 
 
+def _budget_path(user):
+    """Where this user's daily sign-in-browser usage is counted.
+
+    Beside their saved logins: per user, outside `Flask/static/`, and removed
+    with the account like everything else there."""
+    directory = profiles.ensure_dir(user)
+    if not directory:
+        return None
+    return os.path.join(os.path.dirname(directory), "takeover-usage.json")
+
+
+def _budget_read(user):
+    path = _budget_path(user)
+    today = time.strftime("%Y-%m-%d")
+    try:
+        with open(path) as f:
+            data = json.load(f)
+        if data.get("date") == today:
+            return path, today, int(data.get("seconds") or 0), int(data.get("sessions") or 0)
+    except (OSError, ValueError, TypeError, AttributeError):
+        pass
+    return path, today, 0, 0
+
+
+def budget_remaining(user):
+    """Seconds of sign-in browser left today, or None when unlimited."""
+    allowance = _policy()["daily_seconds"]
+    if not allowance:
+        return None
+    _, _, used, _ = _budget_read(user)
+    return max(allowance - used, 0)
+
+
+def _budget_spend(user, seconds):
+    """Add a finished session to today's total. Best effort: losing a write
+    costs a few minutes of allowance, and raising here would kill a session
+    that has already done its job."""
+    path, today, used, sessions = _budget_read(user)
+    if not path:
+        return
+    try:
+        with open(path, "w") as f:
+            json.dump({"date": today, "seconds": used + max(int(seconds), 0),
+                       "sessions": sessions + 1}, f)
+        os.chmod(path, 0o600)
+    except OSError:
+        pass
+
+
 def start(user, url):
     """Open a sign-in browser for `user` at `url`, replacing any existing one.
 
@@ -503,6 +666,14 @@ def start(user, url):
     # this is a *human-initiated* browser, so it never passes the instance
     # supervisor's memory floor. A host sets FC_TAKEOVER_MIN_FREE_MB; a
     # self-hosted install leaves it unset and nothing changes.
+    remaining = budget_remaining(user)
+    if remaining is not None and remaining <= 0:
+        allowance = _policy()["daily_seconds"] // 60
+        raise RuntimeError(
+            f"You've used today's {allowance} minutes of sign-in browser. It's "
+            "there to sign into sites so your agent can use them, not for "
+            "browsing — the allowance resets tomorrow.")
+
     floor = (os.environ.get("FC_TAKEOVER_MIN_FREE_MB") or "").strip()
     if floor.isdigit():
         floor = int(floor)
@@ -511,10 +682,13 @@ def start(user, url):
         # share, not before. Checking it beforehand is why a fourth browser
         # was allowed onto a box with 540MB free and a 500MB floor, and why
         # that box then went 486MB into a 512MB swap.
-        if free is not None and free - TAKEOVER_COST_MB < floor:
+        with _registry_lock:
+            already = any(s.alive() for s in _sessions.values())
+        cost = TAKEOVER_EXTRA_MB if already else TAKEOVER_COST_MB
+        if free is not None and free - cost < floor:
             raise RuntimeError(
                 f"Not enough free memory on the server to open a sign-in browser "
-                f"right now ({free}MB free; one needs about {TAKEOVER_COST_MB}MB "
+                f"right now ({free}MB free; one needs about {cost}MB "
                 f"and {floor}MB has to stay free). Try again in a few minutes — "
                 "browsers here close themselves when they go idle.")
         if _swap_thrashing():

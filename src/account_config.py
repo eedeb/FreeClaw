@@ -9,13 +9,14 @@ their provider API keys and MCP bearer tokens in a file the Settings page hands
 to whoever asks. So with `FC_MULTI_USER=1` these move here: one file per
 account, read and written only for the account the request is signed in as.
 
-What stays in `.env` is the *plan* provider — the metering proxy the host
-points every account at. It is the same endpoint for everyone, but not the same
-credential: provisioning writes each account's own token into its file here, so
-usage can be attributed to the subscriber that spent it. An account's own
-providers are appended after the plan's, which is also the order the agent
-tries them in — the included allowance first, what they brought themselves as
-the fallback.
+The plan's provider lives here too — the metering proxy the host points every
+account at. It is the same endpoint for everyone, but not the same credential:
+provisioning writes each account's own token into its file, so usage can be
+attributed to the subscriber that spent it. It is marked `"plan": true`, which
+is what makes a provider the subscriber adds land *above* it (Flask/main.py:
+_add_position): their own key answers ordinary turns and the included
+allowance is held as the fallback, so a fixed monthly pot lasts a month
+instead of a week. The order is theirs to change at any time.
 
 These files are 0600, but every account shares one process and therefore one
 uid: the separation here is the application reading only the caller's file, not

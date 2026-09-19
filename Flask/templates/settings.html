@@ -370,7 +370,8 @@
     </div>
     <div class="modal-desc">
       Paste in free API keys and this adds Groq, Cerebras, NVIDIA NIM, and OpenRouter as chat
-      providers, plus an NVIDIA NIM vision model — all saved to your <span style="font-family:var(--mono)">.env</span>.
+      providers, plus an NVIDIA NIM vision model. They go to the top of your provider list, so
+      they answer first and anything you pay for is kept as the fallback — drag to change that.
     </div>
     <div class="form-label">Groq API key — <a href="https://console.groq.com/keys" target="_blank" rel="noopener">get one</a></div>
     <input id="qs-groq" type="password" placeholder="gsk_…" autocomplete="off" spellcheck="false"/>
@@ -595,6 +596,11 @@
   // vision-capable model, set as the vision model. Just drives the same
   // /api/providers, /api/providers/<name>, and /api/vision-model endpoints
   // the manual forms above use — no new backend route needed.
+  //
+  // Where they land in the chain is the server's business, not this function's
+  // (Flask/main.py: _add_position): on a hosted install a new provider goes
+  // above the included allowance, so these four answer first and the plan is
+  // the fallback. Adding them in this order therefore also leaves them in it.
   const qsOverlay = $('quick-setup-overlay'), qsMsg = $('qs-msg');
 
   function openQuickSetup() {
@@ -688,6 +694,11 @@
   }
 
   async function loadBashApprovals() {
+    // The section isn't on the page at all where the shell is switched off
+    // (a hosted FreeClaw). Wiring up elements that aren't there throws, and a
+    // throw here is not local: it stops the rest of this script, which is what
+    // renders the MCP list further down.
+    if (!baList) return;
     baList.innerHTML = '<div class="empty">loading…</div>';
     try {
       const res = await fetch('/api/bash-approvals');
@@ -715,7 +726,7 @@
     } catch (e) { showMsg(baMsg, e.message, false); }
   }
 
-  baClear.addEventListener('click', async () => {
+  if (baClear) baClear.addEventListener('click', async () => {
     if (!baClear.classList.contains('confirm')) {
       baClear.classList.add('confirm'); baClear.textContent = 'Confirm — remove all?';
       setTimeout(() => {

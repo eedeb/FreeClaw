@@ -115,6 +115,32 @@ BUILTIN_SERVERS = [
         "needs_browser": True,
         "builtin": True,
     },
+    {
+        "name": "discord",
+        "transport": STDIO,
+        "command": f'"{sys.executable}" -m src.discord_mcp',
+        "description": "Message the person on Discord — for pings that should reach them.",
+        # Offered only to a FreeClaw user whose account has been linked from
+        # Discord (`for_user` below adds the profile the bot recorded). Without
+        # a link there is nobody to send to, and a tool that can only fail is
+        # worse than no tool: the model tries it, reads the error and tries
+        # again.
+        "needs_discord": True,
+        "builtin": True,
+    },
+    {
+        "name": "setup-wizard",
+        "transport": STDIO,
+        "command": f'"{sys.executable}" -m src.setup_mcp',
+        "description": "Set this account up: check what is configured, create "
+                       "their agent, add an MCP server.",
+        # Offered to the setup wizard profile alone (`_visible_builtins`). Its
+        # tools create profiles and change account-wide configuration, which is
+        # the wizard's job for the length of one onboarding and nobody else's
+        # afterwards — and a tool the model can see is a tool it will reach for.
+        "needs_wizard": True,
+        "builtin": True,
+    },
 ]
 
 BUILTIN_NAMES = frozenset(s["name"] for s in BUILTIN_SERVERS)
@@ -158,6 +184,31 @@ def for_user(server, user):
     A user with no saved logins gets no variable at all rather than a path to a
     file that isn't there, so the child's signature (and its process) is shared
     with every other signed-out user instead of one being spawned per name."""
+    if server.get("needs_discord"):
+        # The link is per FreeClaw user and lives with the Discord bot, not
+        # here — this only passes along which profile is asking. Unlinked, the
+        # server is dropped from the list entirely.
+        import src.discord_link as discord_link
+        if not discord_link.linked(user):
+            return None
+        out = dict(server)
+        out["env"] = {**(server.get("env") or {}), "FC_DISCORD_PROFILE": user}
+        return out
+
+    if server.get("needs_wizard"):
+        # Which account the wizard may act on, decided here and passed in the
+        # environment — so it is the app that says whose account this is and
+        # not the model, which can put anything it likes in a tool call.
+        import src.accounts as accounts
+        import src.wizard as wizard
+        if not wizard.is_wizard(user):
+            return None
+        out = dict(server)
+        out["env"] = {**(server.get("env") or {}),
+                      "FC_WIZARD_PROFILE": user,
+                      "FC_WIZARD_ACCOUNT": accounts.split(user)[0] or ""}
+        return out
+
     if not server.get("needs_browser"):
         return server
     # Imported here rather than at module scope: browser_profiles imports the
@@ -450,10 +501,10 @@ def read_servers(user=None):
     account = account_of(user)
     if account:
         import src.account_config as account_config
-        return _apply_user_prefs(_merge_builtins(account_config.servers_of(account)), user)
+        return _apply_user_prefs(_merge_builtins(account_config.servers_of(account), user), user)
 
     if not os.path.exists(ENV_PATH):
-        return _apply_user_prefs(_merge_builtins([]), user)
+        return _apply_user_prefs(_merge_builtins([], user), user)
     env = read_env_values(ENV_PATH)
     names = parse_env_list(env.get(NAMES_KEY))
     urls = parse_env_list(env.get(URLS_KEY))
@@ -481,10 +532,32 @@ def read_servers(user=None):
             "transport": transport,
             "command": command,
         })
-    return _apply_user_prefs(_merge_builtins(servers), user)
+    return _apply_user_prefs(_merge_builtins(servers, user), user)
 
 
-def _merge_builtins(servers):
+def _visible_builtins(user):
+    """The shipped servers to show this user.
+
+    The Discord one appears when they have linked an account and not before:
+    until then it has nobody to send to, and a tool listed but permanently
+    broken teaches the model to keep trying it.
+
+    The setup one appears for the setup wizard profile and for no other, so a
+    subscriber's own agent is never holding tools that create profiles and
+    rewrite the account's server list."""
+    import src.discord_link as discord_link
+    import src.wizard as wizard
+    out = []
+    for server in BUILTIN_SERVERS:
+        if server.get("needs_discord") and not discord_link.linked(user):
+            continue
+        if server.get("needs_wizard") and not wizard.is_wizard(user):
+            continue
+        out.append(server)
+    return out
+
+
+def _merge_builtins(servers, user=None):
     """`servers` with the shipped entries folded in.
 
     A stored entry contributes exactly one thing: its `enabled` flag. Command,
@@ -494,7 +567,7 @@ def _merge_builtins(servers):
     top of the Settings list rather than below whatever the user has added."""
     stored = {s.get("name"): s for s in servers if s.get("name") in BUILTIN_NAMES}
     out = []
-    for spec in BUILTIN_SERVERS:
+    for spec in _visible_builtins(user):
         entry = dict(spec)
         prior = stored.get(spec["name"])
         entry["url"] = ""
