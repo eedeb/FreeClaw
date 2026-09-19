@@ -238,7 +238,8 @@
   // queueing requests it can't keep up with.
   function nextFrame() {
     if (!running) return;
-    screen.src = '/api/browser/frame?user=' + encodeURIComponent(USER) + '&t=' + Date.now();
+    screen.src = (window.__FC_PREFIX || '') + '/api/browser/frame?user='
+                 + encodeURIComponent(USER) + '&t=' + Date.now();
   }
   screen.addEventListener('load', () => setTimeout(nextFrame, 60));
   screen.addEventListener('error', () => setTimeout(nextFrame, 400));

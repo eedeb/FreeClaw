@@ -1869,7 +1869,7 @@
     showEmptyState();
   });
 
-  homeBtn.addEventListener('click', () => { window.location.href = '/'; });
+  homeBtn.addEventListener('click', () => { window.location.href = (window.__FC_PREFIX || '') + '/'; });
 
   // ── Load the conversation this session is currently pointed at ───
   let lastUpdatedAt = null;
@@ -1891,7 +1891,11 @@
       const ready = servers.some(s => s.browser && s.enabled !== false
                                    && s.browser.status === 'ready');
       if (!ready) return;
-      btn.href = '/browser?user=' + encodeURIComponent(user);
+      // Prefixed when a host serves this FreeClaw under a path (see
+      // src/browser_mcp_shim.py); empty string on a normal install. The
+      // literal href in the markup above is rewritten by the host's proxy,
+      // but this one is assigned after that, so it has to do it itself.
+      btn.href = (window.__FC_PREFIX || '') + '/browser?user=' + encodeURIComponent(user);
       btn.style.display = '';
     } catch (e) { /* the link is a convenience; never break the chat over it */ }
   }

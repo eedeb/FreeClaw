@@ -265,8 +265,11 @@
     <div class="sec-head"><h2>MCP Servers</h2></div>
     <div class="sec-desc">
       Connect external <a href="https://modelcontextprotocol.io" target="_blank" rel="noopener" style="color:var(--accent-dim)">Model Context Protocol</a> servers to give the agent new tools.
-      <b>Remote (HTTP)</b> talks to a hosted server over a URL. <b>Local (stdio)</b> runs a command on this
+      <b>Remote (HTTP)</b> talks to a hosted server over a URL.
+      {% if stdio_enabled is not defined or stdio_enabled %}<b>Local (stdio)</b> runs a command on this
       machine and speaks to it over its stdin/stdout — which is how most published MCP servers ship.
+      {% else %}Local (stdio) servers run a command on the machine FreeClaw is on, which a hosted FreeClaw
+      doesn't do — add one that speaks HTTP instead.{% endif %}
       Adding and removing a server covers the whole install; <b>switching one on is per user</b>, so each
       person's agent carries only the tools they actually want.
     </div>
@@ -282,7 +285,7 @@
         <input id="mcp-name" placeholder="Name, e.g. github" maxlength="60" autocomplete="off" spellcheck="false"/>
         <select id="mcp-transport">
           <option value="http">Remote — HTTP</option>
-          <option value="stdio">Local — stdio</option>
+          {% if stdio_enabled is not defined or stdio_enabled %}<option value="stdio">Local — stdio</option>{% endif %}
         </select>
       </div>
       <div id="mcp-http-fields">
@@ -304,6 +307,9 @@
   </section>
 
   <!-- ── BASH APPROVALS ── -->
+  {# No shell on this install (FC_DISABLE_BASH): nothing to approve, and the
+     endpoint behind this section answers 400. #}
+  {% if shell_enabled is not defined or shell_enabled %}
   <section>
     <div class="sec-head"><h2>Bash Approvals</h2></div>
     <div class="sec-desc">
@@ -316,6 +322,7 @@
     <button id="ba-clear" class="ghost" style="display:none">Remove all rules</button>
     <div id="ba-msg" class="msg"></div>
   </section>
+  {% endif %}
 
   <!-- ── ENVIRONMENT ── -->
   <section>
@@ -787,7 +794,8 @@
       // The agent's browser starts signed out of everything, so a site behind
       // a login is a wall until someone signs it in there. Only worth offering
       // once Chromium is actually there — that browser needs it too.
-      else if (b.status === 'ready') bits.push('<a href="/browser" style="color:var(--accent)">open browser →</a>');
+      else if (b.status === 'ready') bits.push('<a href="' + (window.__FC_PREFIX || '')
+        + '/browser" style="color:var(--accent)">open browser →</a>');
     }
     return bits.join(' · ');
   }

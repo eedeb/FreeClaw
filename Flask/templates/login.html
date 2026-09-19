@@ -234,20 +234,45 @@
         </div>
       </div>
       <div class="card-body">
-        <p class="prompt">Enter your password to continue.</p>
+        <p class="prompt">
+          {% if fixed_account %}Enter your password to continue.
+          {% elif accounts_mode %}Sign in to your FreeClaw.
+          {% else %}Enter your password to continue.{% endif %}
+        </p>
 
         {% if error %}
-        <div class="error-msg">Incorrect password. Try again.</div>
+        <div class="error-msg">
+          {% if accounts_mode %}Wrong account or password. Try again.{% else %}Incorrect password. Try again.{% endif %}
+        </div>
         {% endif %}
 
         <form method="POST" action="/login">
+          {# A hosted FreeClaw authenticates per account, so it needs to know
+             who is signing in; a self-hosted one has one password and no
+             account to name. #}
+          {# The account is in the address bar on a per-account URL, so the
+             form asks only for the password — the point of the whole thing is
+             that it feels like your own FreeClaw, not a shared one. #}
+          {% if accounts_mode and not fixed_account %}
+          <div class="input-wrap">
+            <input
+              type="text"
+              name="username"
+              placeholder="account"
+              class="{{ 'error-input' if error else '' }}"
+              autofocus
+              autocapitalize="none"
+              autocomplete="username"
+            />
+          </div>
+          {% endif %}
           <div class="input-wrap">
             <input
               type="password"
               name="password"
               placeholder="password"
               class="{{ 'error-input' if error else '' }}"
-              autofocus
+              {% if not accounts_mode or fixed_account %}autofocus{% endif %}
               autocomplete="current-password"
             />
           </div>

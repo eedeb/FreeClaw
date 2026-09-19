@@ -2,34 +2,9 @@
 set -e
 
 # ─────────────────────────────────────────────
-#  FreeClaw — Installer (Linux / systemd)
+#  FreeClaw — Installer
 #  github.com/eedeb/FreeClaw
-#
-#  macOS has no systemd; there the menu bar app is the supervisor. See
-#  install-mac.sh.
 # ─────────────────────────────────────────────
-
-# Top-level paths another platform's install owns. Excluded from the checkout
-# below so a Linux install doesn't carry a menu bar app and Windows batch
-# files it can never run. install-mac.sh does the mirror image of this.
-OTHER_PLATFORMS=(
-    "/mac/"
-    "/install-mac.sh"
-    "/update-mac.sh"
-    "/uninstall-mac.sh"
-    "/windows/"
-    "/install.ps1"
-    "/uninstall.ps1"
-)
-
-# Development-only paths, skipped on every platform: the benchmark harness is
-# run against an install rather than by it, and the telemetry collector is
-# deployed to Cloudflare, not executed here. Keep in sync with install-mac.sh.
-DEV_ONLY=(
-    "/bench/"
-    "/telemetry/"
-    "/assets/"
-)
 
 # Colors & styles
 RESET="\033[0m"
@@ -97,69 +72,12 @@ divider() {
     echo -e "   ${DIM}${GRAY}────────────────────────────────────────────────────${RESET}"
 }
 
-# Xvfb — the virtual display FreeClaw's sign-in browser runs on
-# (src/browser_takeover.py). Without it that browser falls back to headless,
-# and headless is precisely what Google and Microsoft sign-in refuse, so a
-# feature that exists to get past a login wall can't. Tens of MB, and the only
-# chance to install it: FreeClaw itself runs as an ordinary user and can't
-# apt-get anything.
-#
-# Never fatal. This is one optional feature, and no package manager problem
-# should cost someone the whole install — so every path here ends in a warning
-# and carries on, and the Settings page says the same thing later if the
-# browser starts up without a display.
-install_xvfb() {
-    if command -v Xvfb &>/dev/null; then
-        success "Xvfb already present (sign-in browser)"
-        return 0
-    fi
-    info "Installing Xvfb (virtual display for the sign-in browser)..."
-    # Every call is `|| true`: `set -e` is on, and a package manager failing
-    # here must not take the install down with it. Whether it worked is decided
-    # below by looking for the binary, which is the only thing that matters.
-    if command -v apt-get &>/dev/null; then
-        sudo apt-get update -qq || true
-        sudo apt-get install -y -qq --no-install-recommends xvfb || true
-    elif command -v dnf &>/dev/null; then
-        sudo dnf install -y -q xorg-x11-server-Xvfb || true
-    elif command -v yum &>/dev/null; then
-        sudo yum install -y -q xorg-x11-server-Xvfb || true
-    elif command -v zypper &>/dev/null; then
-        # By the file it provides, not a package name: openSUSE moved Xvfb from
-        # xorg-x11-server to xorg-x11-server-extra, and the capability resolves
-        # on both.
-        sudo zypper --non-interactive install /usr/bin/Xvfb || true
-    elif command -v pacman &>/dev/null; then
-        sudo pacman -S --noconfirm --needed xorg-server-xvfb || true
-    elif command -v apk &>/dev/null; then
-        sudo apk add --quiet xvfb || true
-    else
-        warn "No supported package manager found — skipping Xvfb."
-        warn "Install it yourself if you want to sign the agent into Google/Microsoft."
-        return 0
-    fi
-    if command -v Xvfb &>/dev/null; then
-        success "Xvfb installed"
-    else
-        warn "Couldn't install Xvfb — everything else is fine, but the sign-in"
-        warn "browser will run headless, which Google and Microsoft refuse."
-    fi
-    return 0
-}
-
 # ── Preflight ────────────────────────────────
 
 print_banner
 
 step "0" "Checking prerequisites..."
 section_gap
-
-if [[ "$(uname -s)" == "Darwin" ]]; then
-    error "This installer registers a systemd service, which macOS doesn't have."
-    info "Use the macOS installer instead — it installs a menu bar app:"
-    info "  ${LIME}curl -fsSL https://freeclaw.eedeb.dev/install-mac.sh | bash${RESET}"
-    exit 1
-fi
 
 for cmd in git python3 sudo; do
     if command -v "$cmd" &>/dev/null; then
@@ -180,35 +98,9 @@ step "1" "Cloning repository..."
 section_gap
 info "Fetching from github.com/eedeb/FreeClaw"
 
-git clone --no-checkout https://github.com/eedeb/FreeClaw 2>&1 | sed 's/^/       /'
+git clone https://github.com/eedeb/FreeClaw 2>&1 | sed 's/^/       /'
 cd FreeClaw || exit 1
-
-# Piping through sed masks git's exit status (a pipeline reports the last
-# command's), so check PIPESTATUS rather than relying on set -e here.
-checkout_main() {
-    git checkout main 2>&1 | sed 's/^/       /'
-    if [[ ${PIPESTATUS[0]} -ne 0 ]]; then
-        error "Checkout failed — see the output above."
-        exit 1
-    fi
-}
-
-# Check out everything except the other platforms' files. Non-cone mode is what
-# allows negated patterns; it needs git 2.25+, so fall back to deleting the
-# files after a normal checkout on anything older.
-if git sparse-checkout init --no-cone &>/dev/null; then
-    {
-        echo '/*'
-        for path in "${OTHER_PLATFORMS[@]}" "${DEV_ONLY[@]}"; do echo "!${path}"; done
-    } | git sparse-checkout set --stdin
-    checkout_main
-    success "Repository ready (other platforms' and dev files skipped)"
-else
-    warn "git is too old for sparse-checkout — pruning after checkout instead"
-    checkout_main
-    for path in "${OTHER_PLATFORMS[@]}" "${DEV_ONLY[@]}"; do rm -rf ".${path}"; done
-    success "Repository ready (other platforms' and dev files removed)"
-fi
+success "Repository ready"
 
 section_gap
 divider
@@ -221,20 +113,6 @@ section_gap
 info "Creating virtual environment"
 python3 -m venv venv
 success "Virtual environment created"
-
-# Debian/Raspberry Pi OS Bookworm bundles pip 23.0.1, and pip 23.0 checks that a
-# wheel's metadata name matches the name that was requested - comparing the raw
-# strings, so "typing_extensions" fails to match "typing-extensions" and "Jinja2"
-# fails to match "jinja2". piwheels, which every Raspberry Pi has configured
-# system-wide, serves those exact spellings. The result is not a clean error: pip
-# discards every candidate, backtracks to whatever ancient version has no floor
-# (torch 2.1.2 paired with a typing-extensions from 2021), and where no such
-# version exists it falls back to a source build whose own build dependencies
-# then fail the identical check. pip 23.1 normalized the comparison. Upgrading
-# first is what makes everything below resolve correctly on a Pi.
-info "Upgrading pip"
-venv/bin/pip install --upgrade pip -q
-success "pip upgraded"
 
 section_gap
 divider
@@ -253,24 +131,10 @@ _pip_install() {
     success "${label} installed"
 }
 
-_pip_install "web & API libs" -r requirements.txt
-
-# The intent classifier (models/run_model.py) tokenises with NLTK, which needs
-# this word table at runtime. Fetched here so the first message doesn't stall on
-# a download, and so an install that later runs offline still classifies.
-#
-# Never fatal. run_model.py asks for the same table on import, so a machine that
-# can't reach the network now gets another chance later — and an optional
-# download must not take the whole install down with it.
-info "Downloading NLTK tokenizer data..."
-if venv/bin/python -c "import nltk; nltk.download('punkt_tab', quiet=True)" 2>/dev/null; then
-    success "NLTK tokenizer data installed"
-else
-    warn "Couldn't fetch NLTK data; Classy will retry on first use."
-fi
-
-# A system package rather than a wheel, and optional — see install_xvfb().
-install_xvfb
+_pip_install "PyTorch (CPU)" torch --index-url https://download.pytorch.org/whl/cpu
+_pip_install "classy-ai" classy-ai
+_pip_install "sentence-transformers" sentence_transformers --no-deps
+_pip_install "web & API libs" flask openai ddgs beautifulsoup4 json-repair python-dotenv
 
 section_gap
 divider
@@ -281,6 +145,7 @@ section_gap
 step "4" "Setting up project directories..."
 section_gap
 mkdir -p Flask/static
+mkdir -p Flask/templates/agent
 success "Directories ready"
 
 section_gap
@@ -310,24 +175,6 @@ while true; do
 done
 
 secret_key=$(python3 -c "import secrets; print(secrets.token_hex(32))")
-
-# ── Telemetry opt-in ─────────────────────────
-# Default is no: anything other than an explicit "y" leaves it off, and the
-# empty answer from just hitting Enter lands there too.
-section_gap
-echo -e "     ${GRAY}Optional: send one anonymous ping so I can count installs.${RESET}"
-echo -e "     ${GRAY}It contains a random ID, the FreeClaw version, your OS, and${RESET}"
-echo -e "     ${GRAY}the word \"native\". That's the whole payload — no chats, no${RESET}"
-echo -e "     ${GRAY}prompts, no API keys, no provider names.${RESET}"
-echo -e "     ${GRAY}Sent once, never repeated. Off by default, and you can flip${RESET}"
-echo -e "     ${GRAY}it either way later in ${BOLD}Settings${RESET}${GRAY}.${RESET}"
-section_gap
-
-read -p "$(echo -e "     ${LIME}?${RESET}  Send the install ping? [y/${BOLD}N${RESET}]: ")" fc_telemetry_answer < /dev/tty
-case "$fc_telemetry_answer" in
-    [Yy]*) fc_telemetry=1 ;;
-    *)     fc_telemetry=0 ;;
-esac
 # Write .env: just login password + session secret. Chat providers are
 # added afterward from Settings → Providers in the web UI (persisted into
 # PROVIDER_* lists) — no API keys collected here. The one exception: NVIDIA
@@ -337,14 +184,8 @@ esac
 printf 'FC_PASSWORD=%s\n' "$fc_password" > .env
 chmod 600 .env
 printf 'SECRET_KEY=%s\n' "$secret_key" >> .env
-printf 'FC_TELEMETRY=%s\n' "$fc_telemetry" >> .env
 success "Password saved"
 success "Session secret generated"
-if [[ "$fc_telemetry" == "1" ]]; then
-    success "Anonymous install ping enabled — thank you"
-else
-    success "Telemetry off"
-fi
 
 section_gap
 divider

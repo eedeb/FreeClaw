@@ -435,6 +435,61 @@ class TakeoverSession:
 
 # ── module-level API used by Flask ───────────────────────────
 
+# What a sign-in browser actually takes, measured: the first costs ~400MB
+# (Xvfb, the node driver and the whole Chromium binary come with it) and each
+# one after that ~150MB, because the binary pages are then shared. The first
+# number is the one to plan with — refusing a second browser we could have
+# afforded is a worse failure than it sounds only until the box swaps.
+TAKEOVER_COST_MB = int(os.environ.get("FC_TAKEOVER_COST_MB", "400"))
+
+
+def _meminfo():
+    out = {}
+    try:
+        with open("/proc/meminfo") as f:
+            for line in f:
+                key, _, rest = line.partition(":")
+                out[key] = int(rest.split()[0]) // 1024
+    except (OSError, ValueError, IndexError):
+        return {}
+    return out
+
+
+def _free_mb():
+    """MemAvailable, or None where the kernel doesn't publish it."""
+    return _meminfo().get("MemAvailable")
+
+
+def _swap_thrashing():
+    """Whether the box is paging hard right now.
+
+    Sampled as a rate, not as occupancy: swap stays full of cold pages long
+    after the pressure is over, so "half of swap is in use" refuses sign-ins on
+    a machine that is doing nothing. ~2MB/s of swap traffic is the line; a box
+    in trouble is far above it, and idle housekeeping far below."""
+    def counters():
+        out = 0
+        try:
+            with open("/proc/vmstat") as f:
+                for line in f:
+                    if line.startswith(("pswpin ", "pswpout ")):
+                        out += int(line.split()[1])
+        except (OSError, ValueError):
+            return None
+        return out
+
+    first = counters()
+    if first is None:
+        return False
+    time.sleep(0.3)
+    second = counters()
+    if (second - first) / 0.3 > 500:
+        return True
+    info = _meminfo()
+    total, free = info.get("SwapTotal", 0), info.get("SwapFree", 0)
+    return bool(total) and (total - free) / total > 0.9
+
+
 def start(user, url):
     """Open a sign-in browser for `user` at `url`, replacing any existing one.
 
@@ -442,6 +497,30 @@ def start(user, url):
     file, and the second to save would quietly drop the first's login."""
     if not profiles.state_path(user):
         raise ValueError("That user name can't have a browser profile.")
+    # A sign-in browser is headful Chromium with a display behind it — measured
+    # at ~380MB. On a machine hosting several FreeClaws, a few people signing in
+    # at once is an out-of-memory event for everybody, and nothing else caps it:
+    # this is a *human-initiated* browser, so it never passes the instance
+    # supervisor's memory floor. A host sets FC_TAKEOVER_MIN_FREE_MB; a
+    # self-hosted install leaves it unset and nothing changes.
+    floor = (os.environ.get("FC_TAKEOVER_MIN_FREE_MB") or "").strip()
+    if floor.isdigit():
+        floor = int(floor)
+        free = _free_mb()
+        # The floor is what must remain *after* this browser has taken its
+        # share, not before. Checking it beforehand is why a fourth browser
+        # was allowed onto a box with 540MB free and a 500MB floor, and why
+        # that box then went 486MB into a 512MB swap.
+        if free is not None and free - TAKEOVER_COST_MB < floor:
+            raise RuntimeError(
+                f"Not enough free memory on the server to open a sign-in browser "
+                f"right now ({free}MB free; one needs about {TAKEOVER_COST_MB}MB "
+                f"and {floor}MB has to stay free). Try again in a few minutes — "
+                "browsers here close themselves when they go idle.")
+        if _swap_thrashing():
+            raise RuntimeError(
+                "The server is paging to disk right now, so a sign-in browser "
+                "would make it slower for everyone. Try again in a few minutes.")
     with _registry_lock:
         existing = _sessions.get(user)
         if existing is not None and existing.alive():

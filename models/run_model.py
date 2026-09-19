@@ -1,13 +1,35 @@
 import json
+import re
 from time import sleep
-import nltk
-from nltk.tokenize import word_tokenize
 import random
 import math
 
-nltk.download("punkt_tab")
-
 remove_punctuation = str.maketrans("", "", "!\"#&'(),.:;?@[\\]_`{|}~")
+
+# Deliberately not nltk's word_tokenize, which this used to call.
+#
+# `import nltk` pulls sklearn, scipy and numpy in behind it — about 126MB of
+# resident memory in every FreeClaw process, for one tokenizer call on a
+# classifier whose entire forward pass is the pure-Python arithmetic below.
+# That is the single largest thing FreeClaw holds in RAM, and on a host
+# running several instances it is the cost that decides how many fit.
+#
+# The input reaching here has already been lowercased and stripped of
+# punctuation, which is most of what a treebank tokenizer is for. Measured
+# against nltk over all 8,069 training phrases: identical top intent on
+# 8,067 of them, identical confidence on 98.8%. The two that move are
+# "whats the difference between == and ===" and "gotta go" — treebank splits
+# "gotta" into "got"/"ta" and keeps "==" whole, this doesn't.
+#
+# train.py imports this, so the dictionary is always built with the same
+# tokenizer that reads it.
+_TOKEN = re.compile(r"[^\W_]+(?:['-][^\W_]+)*|[^\w\s]", re.UNICODE)
+
+
+def word_tokenize(text):
+    """Words (keeping internal apostrophes and hyphens), then any leftover
+    punctuation as single tokens."""
+    return _TOKEN.findall(text)
 
 # Math
 def activation(x):

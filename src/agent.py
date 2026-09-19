@@ -239,15 +239,47 @@ def read_vision_provider():
     return dotenv_values(_ENV_PATH).get(_VISION_PROVIDER_KEY) or None
 
 
+def current_account():
+    """The account whose turn this is, or None on a single-user install.
+
+    Derived from the FreeClaw user the turn belongs to — profiles are stored
+    namespaced (src/accounts.py), so the account is the part before the
+    separator. Nothing here reads a request: the name arrives from the Session
+    the web layer already authorised."""
+    import src.accounts as accounts
+    if not accounts.enabled():
+        return None
+    try:
+        name = _tools_user()
+    except Exception:                                # noqa: BLE001 — no session yet
+        return None
+    return accounts.split(name or "")[0]
+
+
+def _account_providers():
+    """What this account brought itself, after what the plan includes."""
+    import src.account_config as account_config
+    account = current_account()
+    if not account:
+        return []
+    return [p for p in account_config.providers_of(account) if p.get("url")]
+
+
 def _active_providers():
     """The provider chain _create_completion actually tries, in order.
     Each item is (name, base_url, api_key, model_override, extra_body, api).
 
-    Purely the enabled entries from Settings → Providers, in the order the
-    user listed them — no built-in fallback. Empty if the user hasn't
-    configured any yet. A provider with a blank model sends no override
-    (the endpoint's own default model is used)."""
+    The enabled entries from Settings → Providers, in the order the user listed
+    them — no built-in fallback. Empty if the user hasn't configured any yet. A
+    provider with a blank model sends no override (the endpoint's own default
+    model is used).
+
+    On a hosted install the chain is the plan's provider (from `.env`, one
+    endpoint for the whole box) followed by whatever the account added for
+    itself — so the included allowance is spent first and their own key is the
+    fallback, which is the deal the plan describes."""
     user = [p for p in read_providers() if p.get("enabled", True) and p.get("url")]
+    user += [p for p in _account_providers() if p.get("enabled", True)]
     return [(p["name"], p["url"], p.get("key", ""), (p.get("model") or None),
              None, p.get("api", "chat"))
             for p in user]
@@ -960,7 +992,7 @@ def _create_completion(exclude=(), **kwargs):
     waiting = sidelined()
     if prepared and len(waiting) == len(prepared):
         soonest = min(
-            ((name, remaining) for name, _, _, _, _ in prepared
+            ((name, remaining) for name, _, _, _, _, _ in prepared
              if (remaining := _cooldown_remaining(name)) is not None),
             key=lambda pair: pair[1], default=None)
         if soonest is None:
@@ -1983,19 +2015,13 @@ def _turn_sourced():
 
 
 def build_utility_tools():
-    return [
-        {
-            "type": "function",
-            "function": {
-                "name": "open_url",
-                "description": "Opens a URL or URI on the user's device — webpages, or apps via custom URI (texting, calling).",
-                "parameters": {
-                    "type": "object",
-                    "properties": { "url": { "type": "string" } },
-                    "required": ["url"]
-                }
-            }
-        },
+    # An install with the shell switched off (shell.bash_disabled) must not
+    # advertise it: a tool in the list is a tool the model will reach for, and
+    # "you can't do that" arrives as a failed turn rather than a plan it never
+    # made. The executor refuses it too — see _run_tool — because a catalogue
+    # built before the switch, or a name the model invents, must not run
+    # anything either.
+    bash_tool = [] if shell.bash_disabled() else [
         {
             "type": "function",
             "function": {
@@ -2010,7 +2036,22 @@ def build_utility_tools():
                     "required": ["command"]
                 }
             }
+        }
+    ]
+    return [
+        {
+            "type": "function",
+            "function": {
+                "name": "open_url",
+                "description": "Opens a URL or URI on the user's device — webpages, or apps via custom URI (texting, calling).",
+                "parameters": {
+                    "type": "object",
+                    "properties": { "url": { "type": "string" } },
+                    "required": ["url"]
+                }
+            }
         },
+        *bash_tool,
         {
             "type": "function",
             "function": {
@@ -2609,6 +2650,17 @@ def _run_tool(command_name, args_dict, bash_approved=False):
         if error:
             return error
         contents = args_dict.get('contents') or ''
+        # A hosted account shares one filesystem with every other account, so
+        # the ceiling the kernel used to enforce with a fixed-size volume is
+        # counted here instead (src/quota.py). Checked before the write, not
+        # after, so a refusal leaves nothing half-written.
+        account = current_account()
+        if account:
+            import src.quota as quota
+            ok, message = quota.check(account, len(contents.encode("utf-8", "replace")))
+            if not ok:
+                logger.info("Refused a write for account %r: over quota", account)
+                return message
         path = static_dir + filename
         # "w" truncates, which on context.md would silently destroy every fact
         # learned so far — and create_file is exactly what a model reaches for
@@ -2718,6 +2770,17 @@ def _run_tool(command_name, args_dict, bash_approved=False):
         # gate checks args_dict['command'] and this is what actually executes.
         # Same key on both sides means the string approved is the string run.
         command = args_dict.get('command') or ''
+        # An install with the shell switched off never executes one, whatever
+        # got us here: a catalogue built before the switch, a model that
+        # remembers the tool from earlier in the conversation, or a caller that
+        # skipped the approval gate. build_utility_tools stops offering it;
+        # this is what makes it actually unavailable.
+        if shell.bash_disabled():
+            logger.warning("Refused a bash command on a shell-disabled install: %.300r",
+                           command)
+            return ("Shell access is switched off on this FreeClaw, so no command was run. "
+                    "Tell the user that plainly and carry on with the other tools — "
+                    "reading and writing files, the web tools and the browser all still work.")
         # Second line of defence. agent_stream has already run the gate and
         # passed the outcome in; this makes it impossible for a caller that
         # skipped it to execute anything regardless.

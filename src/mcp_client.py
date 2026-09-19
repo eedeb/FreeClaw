@@ -126,6 +126,20 @@ def is_builtin(name):
     return name in BUILTIN_NAMES
 
 
+def stdio_disabled():
+    """Whether this install refuses to spawn stdio MCP servers it didn't ship.
+
+    A stdio server is a command line the user supplies and FreeClaw runs, which
+    is a shell by another name: an install that has switched the bash tool off
+    (shell.bash_disabled) but still spawns arbitrary stdio servers has switched
+    nothing off. `FC_DISABLE_STDIO_MCP=1` is what a multi-tenant host sets
+    alongside it. The servers FreeClaw ships are exempt — their command lines
+    come from BUILTIN_SERVERS, not from anyone using the product.
+
+    Process environment only, so a `.env` inside the instance cannot lift it."""
+    return os.getenv("FC_DISABLE_STDIO_MCP", "").strip().lower() in ("1", "true", "yes", "on")
+
+
 def for_user(server, user):
     """`server` with this FreeClaw user's browser logins bound to it.
 
@@ -152,8 +166,13 @@ def for_user(server, user):
     import src.browser_profiles as browser_profiles
 
     path = browser_profiles.state_path(user)
-    if not path or not os.path.exists(path):
+    if not path:
         return server
+    if not os.path.exists(path) and not (os.environ.get("FC_BROWSER_BROKER") or "").strip():
+        return server
+    # With a broker the path is passed even before the file exists: it is where
+    # the proxy writes cookies the agent's own browsing picks up, and there is
+    # no second process to spawn by naming it (src/browser_broker_client.py).
     out = dict(server)
     out["env"] = {**(server.get("env") or {}), "FC_BROWSER_STORAGE_STATE": path}
     return out
@@ -397,6 +416,14 @@ def parse_env_list(raw):
     return val if isinstance(val, list) else []
 
 
+def account_of(user):
+    """The account a stored FreeClaw user belongs to, or None."""
+    import src.accounts as accounts
+    if not accounts.enabled():
+        return None
+    return accounts.split(user or "")[0]
+
+
 def read_servers(user=None):
     """The configured MCP servers, read fresh from `.env` on every call so
     runtime edits need no restart.
@@ -416,6 +443,15 @@ def read_servers(user=None):
     view — what the add and remove paths want, since they write the list
     straight back to `.env` and must not persist one user's choice as
     everyone's default."""
+    # With accounts on, `.env`'s server list is the host's business and not
+    # any subscriber's: each account's own servers live in its own file, and
+    # one account must never be offered — or be able to enable — a server
+    # somebody else added, whose bearer token is in that entry.
+    account = account_of(user)
+    if account:
+        import src.account_config as account_config
+        return _apply_user_prefs(_merge_builtins(account_config.servers_of(account)), user)
+
     if not os.path.exists(ENV_PATH):
         return _apply_user_prefs(_merge_builtins([]), user)
     env = read_env_values(ENV_PATH)
@@ -881,6 +917,10 @@ def _get_stdio(server, force=False):
     needed. force=True replaces a process we've decided is unusable."""
     sig = _sig(server)
     command = server.get("command") or ""
+    if stdio_disabled() and not is_builtin(server.get("name")):
+        raise StdioSpawnFailed(
+            "this FreeClaw doesn't run local MCP servers — it can only reach MCP "
+            "servers over HTTP")
     with _stdio_registry_lock:
         existing = _stdio_procs.get(sig)
         if existing is not None and (force or not existing.alive()):

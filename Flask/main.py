@@ -1,5 +1,8 @@
 from flask import Flask, render_template, request, jsonify, send_from_directory, redirect, url_for, session, Response, stream_with_context
 from werkzeug.exceptions import HTTPException
+import src.account_config as account_config
+import src.accounts as accounts
+import src.quota as quota
 import src.agent as agent
 import src.approvals as approvals
 import src.browser_profiles as browser_profiles
@@ -11,6 +14,7 @@ import src.browser_takeover as browser_takeover
 import src.cancellation as cancellation
 import src.mcp_client as mcp_client
 import src.session as sessions
+import src.shell as shell
 import src.telemetry as telemetry
 from src.users import (
     STATIC_DIR, safe_username, user_dir, conv_files_dir,
@@ -142,8 +146,125 @@ config_lock = threading.Lock()
 # runs (both call set_static_dir before reset()).
 
 
+def url_account():
+    """The account this URL belongs to, when the host gives each one its own.
+
+    A hosted FreeClaw is reachable at /<account>/ as well as the shared /u/,
+    so that a subscriber's address looks like a FreeClaw of their own. nginx
+    puts the name from the path into X-FC-Account; it is the only thing that
+    can, because the instance's port refuses every connection that is not
+    nginx's (deploy/tenant-firewall.sh). Validated all the same, since a header
+    that decides which account a page belongs to should not also be trusted to
+    be well-formed."""
+    if not accounts.enabled():
+        return None
+    name = (request.headers.get("X-FC-Account") or "").strip().lower()
+    return name if accounts.valid_account(name) else None
+
+
+def account():
+    """The account this session is signed in as, or None on a single-user
+    install. Every user name a request names is resolved inside it."""
+    return session.get("account") if accounts.enabled() else None
+
+
 def logged_in():
-    return session.get("authenticated") is True
+    if session.get("authenticated") is not True:
+        return False
+    if not accounts.enabled():
+        return True
+    # An account deleted while its session was still alive stops being logged
+    # in at its next request, rather than keeping a working session against
+    # data that is no longer anybody's.
+    name = session.get("account")
+    if not name or not accounts.exists(name):
+        return False
+    # On a per-account address, a session belonging to somebody else is not a
+    # session here: /alice/ shows alice's sign-in page even to a browser
+    # already signed in as bob, which is what "a FreeClaw of your own" has to
+    # mean for the illusion to be worth anything.
+    here = url_account()
+    return here is None or here == name
+
+
+def stored_name(display):
+    """A profile name as the request spells it -> the name it is stored under.
+
+    On a single-user install that is just the validated name. With accounts on,
+    it is namespaced into the caller's account, which is what stops a request
+    naming somebody else's profile: there is no spelling of `user=` that
+    resolves outside the account, because the account comes from the session
+    and the name is built here rather than accepted from the wire."""
+    if not accounts.enabled():
+        return safe_username(display)
+    acct = account()
+    # Idempotent on purpose. Links, bookmarks and anything the UI once rendered
+    # with the stored spelling come back as "<account>__<profile>", and
+    # namespacing that a second time produces "<account>__<account>__<profile>"
+    # — a name that exists for nobody, which is how a working page turns into
+    # an empty one. Accepting a name that already belongs to this account is
+    # not a hole: it still has to belong to them.
+    name = (display or "").strip()
+    if acct and name.startswith(f"{acct}{accounts.SEP}"):
+        _, profile = accounts.split(name)
+        return accounts.scoped(acct, profile)
+    return accounts.scoped(acct, name)
+
+
+def display_name(stored):
+    """The stored name as the person should see it."""
+    return accounts.split(stored)[1] if accounts.enabled() else stored
+
+
+def may_use(stored):
+    """Whether this session may address the stored user `stored`."""
+    if not accounts.enabled():
+        return True
+    return accounts.owns(account(), stored or "")
+
+
+def own_providers():
+    """The provider list this session owns and may edit.
+
+    On a hosted install that is the account's own file — never `.env`, which
+    holds the plan's provider and is the host's, not any subscriber's."""
+    acct = account()
+    if acct:
+        return account_config.providers_of(acct)
+    return agent.read_providers()
+
+
+def save_own_providers(providers):
+    acct = account()
+    if acct:
+        account_config.save_providers(acct, providers)
+    else:
+        _write_env(agent.providers_to_env(providers))
+    agent.forget_provider_capabilities()
+
+
+def own_servers(user=None):
+    acct = account()
+    if acct:
+        return mcp_client.read_servers(user) if user else \
+            mcp_client._merge_builtins(account_config.servers_of(acct))
+    return mcp_client.read_servers(user)
+
+
+def save_own_servers(servers):
+    acct = account()
+    if acct:
+        account_config.save_servers(acct, servers)
+    else:
+        _write_env(mcp_client.servers_to_env(servers))
+
+
+def visible_users():
+    """The profile names this session may see, as displayed."""
+    names = list_users()
+    if not accounts.enabled():
+        return names
+    return [profile for _, profile in accounts.profiles_of(account(), names)]
 
 
 # Build the agent's tool list now (built-ins + any MCP servers configured in
@@ -165,7 +286,7 @@ atexit.register(browser_takeover.shutdown_all)
 
 def current_user():
     name = session.get("current_user")
-    if name and user_exists(name):
+    if name and user_exists(name) and may_use(name):
         return name
     return None
 
@@ -197,13 +318,33 @@ def login():
         # Read at request time (not cached at import) so a password changed in
         # Settings — which _write_env pushes into os.environ — takes effect on
         # the very next login without a restart.
-        if request.form.get('password') == os.getenv("FC_PASSWORD"):
+        if accounts.enabled():
+            # Per-account credentials: the password is the account's own and
+            # the session carries who it belongs to. The install-wide
+            # FC_PASSWORD is not accepted here at all.
+            #
+            # On a per-account address the account comes from the URL and the
+            # form asks for a password only — and the submitted name, if any,
+            # is ignored rather than trusted, so /alice/login cannot be used to
+            # sign in as bob.
+            asked = url_account() or (request.form.get('username') or '').strip()
+            name = accounts.verify(asked, request.form.get('password') or '')
+            if name:
+                session.clear()          # nothing carries across a sign-in
+                session.permanent = True
+                session['authenticated'] = True
+                session['account'] = name
+                return redirect(url_for('index'))
+            error = True
+        elif request.form.get('password') == os.getenv("FC_PASSWORD"):
             session.permanent = True
             session['authenticated'] = True
             return redirect(url_for('index'))
         else:
             error = True
-    return render_template('login.html', error=error)
+    return render_template('login.html', error=error,
+                           accounts_mode=accounts.enabled(),
+                           fixed_account=url_account())
 
 
 @app.route('/logout')
@@ -225,7 +366,12 @@ def index():
 def settings_page():
     if not logged_in():
         return redirect(url_for('login'))
-    return render_template('settings.html')
+    # A hosted FreeClaw refuses shell commands and local MCP servers, so the
+    # page must not offer either: a control that returns 400 or 403 whenever it
+    # is used reads as a broken product, not as a policy.
+    return render_template('settings.html',
+                           shell_enabled=not shell.bash_disabled(),
+                           stdio_enabled=not mcp_client.stdio_disabled())
 
 
 # ── USER / CONVERSATION API ──────────────────────────────────
@@ -235,7 +381,7 @@ def api_list_users():
     if not logged_in():
         return jsonify({'error': 'Unauthorized'}), 401
     try:
-        users = [{'name': name} for name in list_users()]
+        users = [{'name': name} for name in visible_users()]
         return jsonify({'users': users, 'static_dir': STATIC_DIR})
     except Exception as e:
         return _log_and_error(e)
@@ -246,7 +392,7 @@ def api_create_user():
     if not logged_in():
         return jsonify({'error': 'Unauthorized'}), 401
     data = request.get_json(silent=True) or {}
-    name = safe_username(data.get('name', ''))
+    name = stored_name(data.get('name', ''))
     if not name:
         return jsonify({'error': 'Invalid name. Use 1-40 letters, numbers, spaces, - or _.'}), 400
     if user_exists(name):
@@ -255,14 +401,17 @@ def api_create_user():
         create_user(name)
     except Exception as e:
         return _log_and_error(e)
-    return jsonify({'name': name})
+    return jsonify({'name': display_name(name)})
 
 
 @app.route('/api/users/<name>', methods=['DELETE'])
 def api_delete_user(name):
     if not logged_in():
         return jsonify({'error': 'Unauthorized'}), 401
-    if not user_exists(name):
+    # `name` arrives from the URL, so it is resolved inside the account before
+    # anything builds a directory path out of it — this route calls rmtree.
+    name = stored_name(name)
+    if not name or not user_exists(name):
         return jsonify({'error': 'No such user'}), 404
     with _session_lock(name):
         shutil.rmtree(user_dir(name), ignore_errors=True)
@@ -293,11 +442,11 @@ def api_user_context(name):
     file directly had to select the user and reset afterwards."""
     if not logged_in():
         return jsonify({'error': 'Unauthorized'}), 401
-    name = safe_username(name)
+    name = stored_name(name)
     if not name or not user_exists(name):
         return jsonify({'error': 'No such user'}), 404
     if request.method == 'GET':
-        return jsonify({'user': name, 'context': read_user_context(name)})
+        return jsonify({'user': display_name(name), 'context': read_user_context(name)})
     data = request.get_json(silent=True) or {}
     content = data.get('context')
     if not isinstance(content, str):
@@ -310,7 +459,7 @@ def api_user_context(name):
                 save_conversation(name, agent.get_messages())
     except Exception as e:
         return _log_and_error(e)
-    return jsonify({'ok': True, 'user': name})
+    return jsonify({'ok': True, 'user': display_name(name)})
 
 
 @app.route('/api/conversation', methods=['GET'])
@@ -323,7 +472,7 @@ def api_get_conversation():
     ensure_conversation(name)
     data = load_conversation(name)
     return jsonify({
-        'user': name,
+        'user': display_name(name),
         'title': data.get('title'),
         'messages': data.get('messages', []),
         'updated_at': data.get('updated_at')
@@ -357,9 +506,9 @@ def open_chat():
     if not logged_in():
         return redirect(url_for('login'))
 
-    name = safe_username(request.args.get('user', ''))
+    name = stored_name(request.args.get('user', ''))
 
-    if name and user_exists(name):
+    if name and user_exists(name) and may_use(name):
         session['current_user'] = name
     elif not current_user():
         return redirect(url_for('index'))
@@ -525,7 +674,7 @@ def api_list_bash_approvals():
     name = current_user()
     if not name:
         return jsonify({'error': 'No active user selected'}), 400
-    return jsonify({'user': name, **approvals.list_rules(name)})
+    return jsonify({'user': display_name(name), **approvals.list_rules(name)})
 
 
 @app.route('/api/bash-approvals', methods=['DELETE'])
@@ -584,7 +733,12 @@ def _requested_user():
     name = (request.args.get('user') or '').strip()
     if not name and request.method in ('POST', 'DELETE'):
         name = str((request.get_json(silent=True) or {}).get('user', '')).strip()
-    return name
+    if not name:
+        return name
+    # Resolved inside the caller's account, so a request cannot name a profile
+    # that isn't theirs: stored_name() returns None rather than a name when the
+    # spelling is unacceptable, and every caller treats that as "no user".
+    return stored_name(name) or ""
 
 
 def _takeover_user():
@@ -607,13 +761,15 @@ def browser_page():
     if not name:
         fallback = current_user()
         if fallback:
-            return redirect(url_for('browser_page', user=fallback))
+            # The display name, not the stored one: the URL a person sees, and
+            # bookmarks, should say "Home" rather than "alice__Home".
+            return redirect(url_for('browser_page', user=display_name(fallback)))
     valid = bool(name) and user_exists(name)
     return render_template(
         'browser.html',
         user=name if valid else None,
         unknown=name if (name and not valid) else None,
-        users=list_users(),
+        users=visible_users(),
     )
 
 
@@ -794,6 +950,15 @@ def upload():
     if not file or file.filename == '':
         return jsonify({'error': 'No file provided'}), 400
 
+    # Uploads are the other way bytes arrive, so the account ceiling applies
+    # here too — Content-Length is what the browser says it is sending, which
+    # is enough to refuse an oversized upload before reading it.
+    acct = account()
+    if acct:
+        ok, message = quota.check(acct, request.content_length or 0)
+        if not ok:
+            return jsonify({'error': message}), 413
+
     # Save into this user's own files folder, preserving extension, with a
     # uuid prefix to avoid collisions.
     ext = os.path.splitext(file.filename)[1]
@@ -811,8 +976,18 @@ def upload():
 @app.route('/static/<path:filename>')
 def serve_static(filename):
     token = request.args.get('token')
-    if not logged_in() and not (token and _verify_static_token(filename, token)):
+    signed = bool(token and _verify_static_token(filename, token))
+    if not logged_in() and not signed:
         return jsonify({'error': 'Unauthorized'}), 401
+    # Everything under static/ is <user>/..., and with accounts on those users
+    # belong to somebody. A signed token names one exact path and is its own
+    # authority; a session may only reach its own account's folders. Without
+    # this, one subscriber's uploads, context.md and conversation metadata sit
+    # one URL away from every other subscriber.
+    if accounts.enabled() and not signed:
+        owner = (filename or '').replace('\\', '/').split('/')[0]
+        if not may_use(owner):
+            return jsonify({'error': 'Unauthorized'}), 401
     return send_from_directory(STATIC_DIR, filename)
 
 
@@ -843,6 +1018,15 @@ def _require_api_auth(f):
         auth = request.headers.get('Authorization', '')
         if not auth.startswith('Bearer '):
             return jsonify({"error": {"message": "Missing Bearer token", "type": "invalid_request_error", "code": 401}}), 401
+        # The OpenAI-compatible API authenticates with the install-wide
+        # password and picks its user out of the `model` field, which on a
+        # shared instance would be one credential that reaches every account.
+        # It stays shut until keys belong to accounts rather than to the
+        # install (see docs/shared-instance.md, step 3).
+        if accounts.enabled():
+            return jsonify({"error": {
+                "message": "The OpenAI-compatible API isn't available on this FreeClaw.",
+                "type": "invalid_request_error", "code": 404}}), 404
         token = auth[len('Bearer '):]
         if token != os.getenv("FC_PASSWORD"):  # fresh read — see login()
             return jsonify({"error": {"message": "Invalid API key", "type": "invalid_request_error", "code": 401}}), 401
@@ -877,7 +1061,7 @@ def v1_models():
     return jsonify({
         "object": "list",
         "data": [{"id": name, "object": "model", "created": 0, "owned_by": "freeclaw"}
-                 for name in list_users()],
+                 for name in visible_users()],
     })
 
 
@@ -949,7 +1133,7 @@ def v1_chat_completions():
             "GET /v1/models lists them.", 400, code="model_not_found")
     name = safe_username(req_model)
     if not name or not user_exists(name):
-        known = ", ".join(list_users()) or "none yet"
+        known = ", ".join(visible_users()) or "none yet"
         return _api_error(
             f"No FreeClaw user named '{req_model}'. The model field selects the user "
             f"to talk to; available: {known}.", 404, code="model_not_found")
@@ -1217,7 +1401,7 @@ def _mcp_user(explicit=None):
     install defaults and no toggles, not a failure."""
     raw = explicit if explicit is not None else request.args.get('user')
     if raw:
-        name = safe_username(raw)
+        name = stored_name(raw)
         if not name or not user_exists(name):
             return None, (jsonify({'error': f'No such user: {raw}'}), 404)
         return name, None
@@ -1232,13 +1416,13 @@ def api_list_mcp():
     if error:
         return error
     try:
-        servers = mcp_client.read_servers(name)
+        servers = own_servers(name)
     except Exception as e:
         return _log_and_error(e, message=str(e))
     # `user` and `users` so the Settings list can say — and let you change —
     # whose switches are on screen.
     return jsonify({'servers': [_mcp_server_public(s) for s in servers],
-                    'user': name, 'users': list_users()})
+                    'user': display_name(name), 'users': visible_users()})
 
 
 @app.route('/api/mcp', methods=['POST'])
@@ -1264,6 +1448,13 @@ def api_add_mcp():
         return jsonify({'error': 'A name is required.'}), 400
 
     if transport == mcp_client.STDIO:
+        # A stdio server is a command line this install would run. Where local
+        # commands are switched off (mcp_client.stdio_disabled — a host running
+        # other people's FreeClaws), refuse it at the door rather than saving
+        # an entry that can only ever fail to start.
+        if mcp_client.stdio_disabled():
+            return jsonify({'error': "This FreeClaw doesn't run local MCP servers. "
+                                     'Add one that speaks HTTP instead.'}), 403
         # A stdio server has no URL or bearer token — it's a local process, so
         # anything it needs to authenticate comes from the environment (see
         # the module docstring in src/mcp_client.py).
@@ -1288,12 +1479,12 @@ def api_add_mcp():
              'transport': transport, 'command': command}
 
     with config_lock:
-        servers = mcp_client.read_servers()
+        servers = own_servers()
         if any(s.get('name') == name for s in servers):
             return jsonify({'error': f"An MCP server named '{name}' already exists."}), 409
         servers.append(entry)
         try:
-            _write_env(mcp_client.servers_to_env(servers))
+            save_own_servers(servers)
         except Exception as e:
             return _log_and_error(e, message=f'Could not save: {e}')
 
@@ -1317,9 +1508,9 @@ def api_add_mcp():
                              name, mcp_client.describe(entry))
         agent.refresh_tools()
 
-    resp = {'ok': True, 'user': view_user, 'users': list_users(),
+    resp = {'ok': True, 'user': display_name(view_user), 'users': visible_users(),
             'servers': [_mcp_server_public(s)
-                        for s in mcp_client.read_servers(view_user)],
+                        for s in own_servers(view_user)],
             'tool_count': tool_count}
     if error:
         resp['warning'] = f"Saved, but couldn't reach the server yet: {error}"
@@ -1363,7 +1554,7 @@ def api_toggle_mcp(name):
     # Not under config_lock: that one guards read-modify-write of .env, and
     # this writes a per-user file instead (mcp_client.set_enabled takes its
     # own lock). Two users toggling at once no longer contend at all.
-    servers = mcp_client.read_servers(user)
+    servers = own_servers(user)
     match = next((s for s in servers if s.get('name') == name), None)
     if match is None:
         return jsonify({'error': 'No such MCP server'}), 404
@@ -1389,7 +1580,7 @@ def api_toggle_mcp(name):
         browser = browser_setup.start()
     agent.invalidate_tools(user)
 
-    resp = {'ok': True, 'user': user, 'users': list_users(),
+    resp = {'ok': True, 'user': display_name(user), 'users': visible_users(),
             'servers': [_mcp_server_public(s) for s in servers]}
     if browser and browser.get('status') == browser_setup.INSTALLING:
         resp['warning'] = browser.get('message')
@@ -1413,13 +1604,13 @@ def api_delete_mcp(name):
         return jsonify({'error': f"'{name}' ships with FreeClaw and can't be removed. "
                                  "Switch it off instead."}), 400
     with config_lock:
-        servers = mcp_client.read_servers()
+        servers = own_servers()
         remaining = [s for s in servers if s.get('name') != name]
         if len(remaining) == len(servers):
             return jsonify({'error': 'No such MCP server'}), 404
         gone = next(s for s in servers if s.get('name') == name)
         try:
-            _write_env(mcp_client.servers_to_env(remaining))
+            save_own_servers(remaining)
         except Exception as e:
             return _log_and_error(e, message=f'Could not save: {e}')
         # Only this server's connections need dropping — and its child process
@@ -1432,9 +1623,9 @@ def api_delete_mcp(name):
         # explain why.
         mcp_client.forget_everywhere(name)
         agent.refresh_tools()
-    return jsonify({'ok': True, 'user': view_user, 'users': list_users(),
+    return jsonify({'ok': True, 'user': display_name(view_user), 'users': visible_users(),
                     'servers': [_mcp_server_public(s)
-                                for s in mcp_client.read_servers(view_user)]})
+                                for s in own_servers(view_user)]})
 
 
 # ── LLM PROVIDERS (env-backed parallel lists) ────────────────
@@ -1462,7 +1653,7 @@ def api_list_providers():
     if not logged_in():
         return jsonify({'error': 'Unauthorized'}), 401
     try:
-        providers = agent.read_providers()
+        providers = own_providers()
     except Exception as e:
         return _log_and_error(e, message=str(e))
     return jsonify({'providers': [_provider_public(p) for p in providers]})
@@ -1492,13 +1683,13 @@ def api_add_provider():
             return jsonify({'error': f'The {field} contains unsupported characters (quotes or newlines).'}), 400
 
     with config_lock:
-        providers = agent.read_providers()
+        providers = own_providers()
         if any(p.get('name') == name for p in providers):
             return jsonify({'error': f"A provider named '{name}' already exists."}), 409
         providers.append({'name': name, 'url': url, 'key': key, 'model': model,
                           'enabled': True, 'api': api})
         try:
-            _write_env(agent.providers_to_env(providers))
+            save_own_providers(providers)
         except Exception as e:
             return _log_and_error(e, message=f'Could not save: {e}')
         agent.forget_provider_capabilities()
@@ -1517,7 +1708,7 @@ def api_toggle_provider(name):
     if 'api' in data and data.get('api') not in agent.PROVIDER_APIS:
         return jsonify({'error': f"Unknown api '{data.get('api')}'."}), 400
     with config_lock:
-        providers = agent.read_providers()
+        providers = own_providers()
         match = next((p for p in providers if p.get('name') == name), None)
         if match is None:
             return jsonify({'error': 'No such provider'}), 404
@@ -1526,7 +1717,7 @@ def api_toggle_provider(name):
         if 'api' in data:
             match['api'] = data['api']
         try:
-            _write_env(agent.providers_to_env(providers))
+            save_own_providers(providers)
         except Exception as e:
             return _log_and_error(e, message=f'Could not save: {e}')
         agent.forget_provider_capabilities()
@@ -1546,7 +1737,7 @@ def api_reorder_providers():
     if not isinstance(order, list) or not all(isinstance(n, str) for n in order):
         return jsonify({'error': "Body must include 'order' as a list of provider names."}), 400
     with config_lock:
-        providers = agent.read_providers()
+        providers = own_providers()
         by_name = {p.get('name'): p for p in providers}
         # Providers named in `order` come first, in that order; anything not
         # named (shouldn't normally happen — the client always sends every
@@ -1556,7 +1747,7 @@ def api_reorder_providers():
         seen = set(order)
         reordered += [p for p in providers if p.get('name') not in seen]
         try:
-            _write_env(agent.providers_to_env(reordered))
+            save_own_providers(reordered)
         except Exception as e:
             return _log_and_error(e, message=f'Could not save: {e}')
         agent.forget_provider_capabilities()
@@ -1568,7 +1759,7 @@ def api_delete_provider(name):
     if not logged_in():
         return jsonify({'error': 'Unauthorized'}), 401
     with config_lock:
-        providers = agent.read_providers()
+        providers = own_providers()
         remaining = [p for p in providers if p.get('name') != name]
         if len(remaining) == len(providers):
             return jsonify({'error': 'No such provider'}), 404

@@ -198,6 +198,16 @@ def _install_browser_hook(sw):
 
 
 def main():
+    # A host that runs many FreeClaws can hand us a browser instead of making
+    # us launch one — see src/browser_broker_client.py. Checked first because
+    # in that mode nothing below should run: importing playwright and starting
+    # a second Chromium is exactly what the broker exists to avoid. Unset on a
+    # self-hosted install, which keeps its own browser.
+    if (os.environ.get("FC_BROWSER_BROKER") or "").strip():
+        from src.browser_broker_client import main as broker_main
+        broker_main()
+        return
+
     # Chromium, not camoufox. FreeClaw already pins this in BUILTIN_SERVERS and
     # the hook above only knows how to build Chromium, so set it here too:
     # a stale .env that unsets it must not leave the two disagreeing.

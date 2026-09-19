@@ -24,6 +24,24 @@ logger = get_logger(__name__)
 
 IS_WINDOWS = os.name == "nt"
 
+_TRUTHY = ("1", "true", "yes", "on")
+
+
+def bash_disabled():
+    """Whether this install refuses to run shell commands at all.
+
+    The bash tool assumes the person approving a command owns the machine it
+    runs on. That holds for a self-hosted FreeClaw and stops holding the moment
+    someone else's FreeClaw runs on your box: the approval prompt then asks the
+    *tenant* whether the tenant may read the host's hostname, routing table or
+    process list, and the answer is always yes. `FC_DISABLE_BASH=1` takes the
+    tool off the table rather than leaving that to a prompt.
+
+    Read from the process environment, which python-dotenv does not override,
+    so a host can set it on the instance and a `.env` inside cannot undo it.
+    Unset everywhere else — a self-hosted install keeps its shell."""
+    return os.getenv("FC_DISABLE_BASH", "").strip().lower() in _TRUTHY
+
 
 # ── command lines → argv ─────────────────────────────────────
 

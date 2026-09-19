@@ -1,14 +1,13 @@
 import copy
 import json
 from time import sleep
-import nltk
-from nltk.tokenize import word_tokenize
 import random
 import math
 
-nltk.download("punkt_tab")
-
-remove_punctuation = str.maketrans("", "", "!\"#&'(),.:;?@[\\]_`{|}~")
+# The same tokenizer inference uses — see run_model.py for why it isn't nltk's.
+# Importing it from there rather than repeating it is the point: a dictionary
+# built with one tokenizer and read with another quietly loses tokens.
+from run_model import word_tokenize, remove_punctuation
 
 # Math
 def activation(x):

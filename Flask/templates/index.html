@@ -324,7 +324,7 @@
   }
 
   function openUser(name) {
-    window.location.href = `/chat?user=${encodeURIComponent(name)}`;
+    window.location.href = `${window.__FC_PREFIX || ''}/chat?user=${encodeURIComponent(name)}`;
   }
 
   addUserCard.addEventListener('click', () => {
