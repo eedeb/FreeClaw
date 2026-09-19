@@ -644,11 +644,22 @@ def _list_user_files(name):
 
 
 def _files_user(name):
-    """(name, error_response) for the file routes — exactly one is set."""
+    """(name, error_response) for the file routes — exactly one is set.
+
+    stored_name(), not safe_username(): the panel asks for the profile by the
+    name it displays ("Work"), and with accounts on it is stored namespaced
+    ("<account>__Work"). Validating the display name and looking *that* up
+    found nothing, so the Files button answered 404 on every hosted install
+    while working fine on a self-hosted one — the same bug shape as any other
+    route that forgets this, and the reason every route resolves names in one
+    place. It is also the ownership check: the account comes from the session
+    and the name is built here, so there is no spelling of `name` that
+    resolves into somebody else's profile.
+    """
     if not logged_in():
         return None, (jsonify({'error': 'Unauthorized'}), 401)
-    name = safe_username(name)
-    if not name or not user_exists(name):
+    name = stored_name(name)
+    if not name or not user_exists(name) or not may_use(name):
         return None, (jsonify({'error': 'No such user'}), 404)
     return name, None
 
