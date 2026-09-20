@@ -727,7 +727,14 @@
     }
     #context-backdrop.open { opacity: 1; pointer-events: auto; }
 
-    #context-panel {
+    .ctx-export {
+    display: block; margin-top: 14px; padding: 11px 0;
+    text-align: center; font-size: 13px; cursor: pointer;
+    color: var(--muted); text-decoration: none;
+    border: 1px solid var(--border); border-radius: 8px;
+  }
+  .ctx-export:hover { color: var(--fg); border-color: var(--accent-dim); }
+  #context-panel {
       position: fixed;
       top: 0; right: 0; bottom: 0;
       width: min(460px, 100%);
@@ -1010,6 +1017,11 @@
   <div id="ctx-list-view">
     <ul id="ctx-list"></ul>
     <div id="ctx-list-empty" hidden></div>
+    <!-- Everything this profile is, as a zip: the conversation, context.md,
+         ping.md, uploads and the MCP choices. A plain link, not a fetch, so
+         the browser handles the download itself and a 40MB profile never has
+         to sit in a JS blob first. -->
+    <a id="ctx-export" class="ctx-export" download>Download everything (.zip)</a>
   </div>
 
   <div id="ctx-file-view" hidden>
@@ -2089,6 +2101,7 @@
   // Saving context.md goes through /api/users/<name>/files/context.md, which
   // refreshes the running conversation's system message on the way, so an
   // edit lands on the very next turn rather than waiting for a reset.
+  const ctxExport    = document.getElementById('ctx-export');
   const ctxBtn       = document.getElementById('context-btn');
   const ctxPanel     = document.getElementById('context-panel');
   const ctxBackdrop  = document.getElementById('context-backdrop');
@@ -2175,9 +2188,18 @@
     if (!user) {
       ctxListEmpty.hidden = false;
       ctxListEmpty.textContent = '';
+      if (ctxExport) ctxExport.hidden = true;
       ctxSetStatus('No conversation selected — pick a user first.', 'err');
       return;
     }
+      // The export is per profile, so it follows whoever is open. A plain href
+      // rather than a fetch: the browser streams the zip to disk itself, and a
+      // 40MB profile never has to sit in a JS blob on the way.
+      if (ctxExport) {
+        ctxExport.hidden = false;
+        ctxExport.href = (window.__FC_PREFIX || '') + '/api/users/'
+          + encodeURIComponent(user) + '/export';
+      }
     try {
       const res = await fetch('/api/users/' + encodeURIComponent(user) + '/files');
       if (!res.ok) throw new Error('HTTP ' + res.status);

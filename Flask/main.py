@@ -29,6 +29,8 @@ import atexit
 import uuid
 import hmac
 import json
+import zipfile
+import io
 import re
 import time
 import threading
@@ -662,6 +664,49 @@ def _files_user(name):
     if not name or not user_exists(name) or not may_use(name):
         return None, (jsonify({'error': 'No such user'}), 404)
     return name, None
+
+
+@app.route('/api/users/<name>/export', methods=['GET'])
+def api_export_user(name):
+    """Download everything belonging to one profile, as a zip.
+
+    The point of this is the promise on the hosted page: the agent is MIT
+    licensed and the data is yours, so leaving has to be something you can
+    actually do rather than something we say. That means the *whole* profile —
+    the conversation, context.md, ping.md, uploads and the MCP choices — not
+    the files folder the panel happens to show.
+
+    Built in memory and streamed: a profile is capped at FC_ACCOUNT_QUOTA_MB
+    (50MB on the hosted plan), so this cannot be asked to buffer more than
+    that, and a temp file on the encrypted volume would outlive the request.
+    """
+    name, err = _files_user(name)
+    if err:
+        return err
+    root = user_dir(name)
+    buf = io.BytesIO()
+    try:
+        with zipfile.ZipFile(buf, 'w', zipfile.ZIP_DEFLATED) as zf:
+            for folder, _dirs, filenames in os.walk(root):
+                for filename in filenames:
+                    full = os.path.join(folder, filename)
+                    # Lock sidecars are runtime plumbing, not anyone's data.
+                    if filename.endswith('.lock') or filename.endswith('.tmp'):
+                        continue
+                    if not os.path.isfile(full):
+                        continue
+                    zf.write(full, os.path.join(
+                        display_name(name), os.path.relpath(full, root)))
+    except OSError as e:
+        return _log_and_error(e, message=f'Could not build the export: {e}')
+    buf.seek(0)
+    stamp = datetime.now().strftime('%Y-%m-%d')
+    safe = re.sub(r'[^A-Za-z0-9_-]', '-', display_name(name)) or 'freeclaw'
+    return Response(
+        buf.getvalue(),
+        mimetype='application/zip',
+        headers={'Content-Disposition':
+                 f'attachment; filename="freeclaw-{safe}-{stamp}.zip"'})
 
 
 @app.route('/api/users/<name>/files', methods=['GET'])
