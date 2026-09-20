@@ -48,7 +48,11 @@ TOOLS = [
             "is done. `about` is written into its long-term memory before its "
             "first turn, so put their name, roughly where they are, and "
             "anything else worth knowing in it. One call; if they want a "
-            "second profile later they can make it from the picker."),
+            "second profile later they can make it from the picker. "
+            "Only call this with details the person has actually given you in "
+            "this conversation: it creates something they will see and have to "
+            "delete themselves, so a guessed name or an assumed city is worse "
+            "than asking. If you do not know what to call them, ask first."),
         "inputSchema": {
             "type": "object",
             "properties": {

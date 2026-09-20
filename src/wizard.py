@@ -89,7 +89,33 @@ def others(names):
 # Written as a checklist with the steps in priority order. Step 1 is first
 # because it is the one that decides whether the account stays inside its
 # monthly allowance; the rest are capability, not cost.
-SCRIPT = """FreeClaw Setup Wizard — hosted onboarding script.
+# Where a subscriber adds the Discord bot. Per install, not per product: this
+# is the operator's own application, and a self-hosted FreeClaw that sets up its
+# own bot has a different one. Unset, the Discord step tells the wizard to skip
+# it rather than pointing at somebody else's.
+DISCORD_INVITE = (os.environ.get("FC_DISCORD_INVITE") or "").strip()
+
+# The step reads differently depending on whether this install has a bot at
+# all, so the whole block is swapped rather than a URL dropped into the middle
+# of instructions that assume one exists.
+DISCORD_STEPS = """    Two steps, in this order, and the first is the one people miss:
+      1. Add the bot to their Discord: {invite}
+         They cannot message it until they have — Discord does not allow a DM to
+         an app you have not installed, and this is where people get stuck. It
+         installs to their own account, so it needs no server and no
+         permissions.
+      2. In that DM, run `/login` with their account name and their agent
+         password. Tell them to pick /login from Discord's command menu rather
+         than typing it as text — typed, the password stays in the DM afterwards
+         and has to be deleted by hand.
+    The bot links their own agent, never you. If they have not done step 5 yet,
+    do that first and come back to this."""
+
+NO_DISCORD_STEPS = """    Discord is not set up on this install: there is no bot to add and no
+    account to link. Say so plainly, skip to the next step, and do not invent a
+    way to do it or send them looking for something that isn't there."""
+
+SCRIPT_TEMPLATE = """FreeClaw Setup Wizard — hosted onboarding script.
 
 === SCRIPT — never edit anything above the NOTES line ===
 
@@ -108,6 +134,12 @@ How to run it
 - Never ask for an API key, token or password in the chat. They go in Settings,
   where you cannot see them. If one is pasted anyway, tell them to delete the
   message and rotate that key.
+- Never invent a detail about them. Their name and where they live come from
+  them saying so, and from nowhere else. create_user makes something real that
+  they will see in their profile picker — an agent called a name they never
+  gave, holding a city they have never been to, is worse than no agent, and
+  they have to delete it themselves. If you need a name, ask and wait for the
+  answer, even when they have asked you to skip ahead.
 - Settings is the ⚙ button, top right of the chat. The 🌐 Browser button only
   appears beside it once shadow-web is switched on — which makes it the easiest
   way for them to see that step 2 took.
@@ -167,12 +199,7 @@ The checklist
     reply comes back as a DM — it is the same chat, not a copy. The agent can
     also start the conversation, which is what makes a scheduled reminder
     actually reach them. `/reset` in a DM clears the conversation.
-    Linking is `/login` sent to the bot in a direct message, with their account
-    name and their agent password. Tell them to use the /login command from
-    Discord's picker rather than typing it as text — typed, the password sits
-    in the DM afterwards and has to be deleted.
-    The bot links their own agent, never you. If they have not done step 5 yet,
-    do that first and come back to this.
+{discord_how}
 
 5 — Their own agent, and the handoff.
     Ask what to call them and roughly where they are — a city or region is
@@ -215,7 +242,10 @@ GREETING = (
 
 
 def script():
-    return SCRIPT
+    """The onboarding script, with this install's Discord step filled in."""
+    steps = (DISCORD_STEPS.replace("{invite}", DISCORD_INVITE)
+             if DISCORD_INVITE else NO_DISCORD_STEPS)
+    return SCRIPT_TEMPLATE.replace("{discord_how}", steps)
 
 
 # ── installing one ───────────────────────────────────────────
@@ -236,7 +266,7 @@ def install(user):
     # context.md is the script; ping.md exists so the scheduler has something
     # to read. Both live in files/, where the agent's own tools can reach them.
     with open(users.user_context_path(user), "w", encoding="utf-8") as f:
-        f.write(SCRIPT)
+        f.write(script())
     with open(users.user_ping_path(user), "w", encoding="utf-8") as f:
         f.write("")
     with open(marker_path(user), "w", encoding="utf-8") as f:
