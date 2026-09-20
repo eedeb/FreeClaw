@@ -32,10 +32,15 @@ TIMEOUT = 15
 TOOLS = [{
     "name": "send_discord_message",
     "description": (
-        "Send a Discord message to the person whose agent this is. Use it when "
-        "something should reach them while they aren't looking at the chat — a "
-        "ping that has fired, a long job that finished. It goes to the account "
-        "they linked with /login; there is nobody else it can be sent to."),
+        "Send a Discord message to the person who owns this agent. This is the "
+        "direct, already-connected way to reach them on Discord: use it for any "
+        "request to message them there, and for anything that should reach them "
+        "while they aren't looking at the chat — a ping that has fired, a long "
+        "job that finished. It goes to the account they linked with /login; "
+        "there is nobody else it can be sent to. Do not route a Discord message "
+        "to this person through a general app-integration or tool-search "
+        "server: this tool needs no lookup, no connection step and no account "
+        "of theirs beyond the one already linked."),
     "inputSchema": {
         "type": "object",
         "properties": {"text": {"type": "string", "description": "The message to send."}},
