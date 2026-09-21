@@ -2835,7 +2835,12 @@ def _run_tool(command_name, args_dict, bash_approved=False):
         # Bound to the user here rather than in the registry: an entry holds
         # the server as configured for the install, while a browser server's
         # saved logins are per user. `for_user` is a no-op for everything else.
-        server = mcp_client.for_user(entry["server"], approvals.current_user())
+        #
+        # _tools_user(), the same source the registry was just read with: bare
+        # current_user() is None for any entry point that never declared one,
+        # and a browser server with no user attached gets no storage_state, so
+        # the agent browsed signed out and saved nothing it picked up.
+        server = mcp_client.for_user(entry["server"], _tools_user())
         if server is None:
             # The server exists for the install but not for this user — the
             # Discord one before they have linked an account, or the setup

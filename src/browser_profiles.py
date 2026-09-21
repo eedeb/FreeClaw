@@ -25,6 +25,7 @@ fix for those is a real `user_data_dir` — which brings Chromium's single-proce
 profile lock with it, and a much larger change. Cookies cover the common case.
 """
 
+import hashlib
 import json
 import os
 import re
@@ -50,13 +51,33 @@ STATE_FILENAME = "auth.json"
 # that isn't a plain name can't be allowed to steer the path — `../` in a user
 # name would otherwise write a credential file anywhere the process can reach.
 _SAFE_NAME = re.compile(r"^[A-Za-z0-9._-]+$")
+_UNSAFE_CHARS = re.compile(r"[^A-Za-z0-9._-]")
 
 
 def _safe_user(user):
+    """A directory name to keep `user`'s logins in, for any name a profile can
+    actually have.
+
+    Refusing the unsafe ones outright was the wrong answer: profile names are
+    the person's own words — "Setup Wizard", "Work laptop" — and a name with a
+    space in it got no path, so its browser logins had nowhere to be written.
+    Nothing said so. The sign-in appeared to work, the next session started
+    signed out, and the only trace was one line in the log.
+
+    A name that is already plain comes back unchanged, so every profile
+    directory that exists today keeps working. Anything else is folded to the
+    safe alphabet and given a digest of the original name, which is what stops
+    two different profiles — "Work Laptop" and "Work/laptop", or one account's
+    profile and another's — from sharing a directory of credentials."""
     name = (user or "").strip()
-    if not name or name in (".", "..") or not _SAFE_NAME.match(name):
+    if not name:
         return None
-    return name
+    if name not in (".", "..") and _SAFE_NAME.match(name):
+        return name
+    digest = hashlib.sha256(name.encode("utf-8")).hexdigest()[:12]
+    # strip() so the fold can never produce "." or ".." and walk the path.
+    folded = _UNSAFE_CHARS.sub("_", name).strip("._-")[:40] or "profile"
+    return f"{folded}-{digest}"
 
 
 def state_path(user):

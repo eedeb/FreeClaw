@@ -67,6 +67,14 @@ POST_COMMAND_DELAY = 0.12
 IDLE_TIMEOUT = 15 * 60
 # Nothing holds a browser open longer than this, however active it looks.
 MAX_SESSION = 60 * 60
+# How often a live session checkpoints its logins to disk. Every orderly exit
+# saves, but a hard kill — a reboot, the OOM killer, `kill -9` — reaches none
+# of those paths, and storage_state is written whole rather than merged, so
+# without this a crash costs the whole sign-in. This bounds that loss instead.
+AUTOSAVE_INTERVAL = int(os.environ.get("FC_TAKEOVER_AUTOSAVE_SECONDS", "60"))
+# Total time shutdown_all will wait for every open browser to save, shared
+# between them. Comfortably inside systemd's default 90s stop timeout.
+SHUTDOWN_GRACE = int(os.environ.get("FC_TAKEOVER_SHUTDOWN_GRACE", "45"))
 
 # JPEG rather than PNG: a screenshot of a text-heavy page is several hundred KB
 # as PNG and a tenth of that as JPEG, and this is re-sent a few times a second.
@@ -164,6 +172,7 @@ class TakeoverSession:
         self.start_url = url
         self.started_at = time.time()
         self.touched_at = time.time()
+        self._checkpointed_at = time.time()
 
         self._policy = _policy()
         # Sites this session has been to. The one they asked for is allowed by
@@ -228,10 +237,19 @@ class TakeoverSession:
         done.wait(timeout=30)
         return self.saved
 
-    def finish(self):
-        """Save and shut down. Blocks, for the same reason as `save`."""
+    def request_finish(self):
+        """Ask the session to save and shut down, without waiting for it. For
+        shutting several down at once, where waiting on each in turn would add
+        up past the stop timeout and get the rest killed unsaved."""
         self.touch()
         self._commands.put({"kind": "finish"})
+
+    def wait_closed(self, timeout=30):
+        return self._done.wait(timeout=timeout)
+
+    def finish(self):
+        """Save and shut down. Blocks, for the same reason as `save`."""
+        self.request_finish()
         self._done.wait(timeout=30)
         return self.saved
 
@@ -369,6 +387,23 @@ class TakeoverSession:
     def _loop(self, context):
         while True:
             now = time.time()
+            if (AUTOSAVE_INTERVAL > 0
+                    and self.touched_at > self._checkpointed_at
+                    and now - self._checkpointed_at > AUTOSAVE_INTERVAL):
+                # Only when something has actually happened since the last one,
+                # so an idle browser isn't rewriting the same file every minute.
+                self._checkpointed_at = now
+                # A checkpoint must not be able to end the session: _save marks
+                # the session "error" on failure, and alive() treats that as
+                # dead, so one bad write would drop a browser the person is
+                # still using. Put the state back and let the next one try.
+                was_status, was_error, was_saved = self.status, self.error, self.saved
+                self._save(context, close=False)
+                if self.status == "error":
+                    logger.warning("Checkpoint for %r failed (%s); session continues",
+                                   self.user, self.error)
+                    self.status, self.error, self.saved = was_status, was_error, was_saved
+
             idle_cap = self._policy["idle_seconds"] or IDLE_TIMEOUT
             max_cap = self._policy["max_seconds"] or MAX_SESSION
             if now - self.touched_at > idle_cap:
@@ -775,7 +810,12 @@ def start(user, url):
         with _registry_lock:
             existing = _sessions.pop(user, None)
         if existing is not None and existing.alive():
-            existing.cancel()
+            # finish(), not cancel(): the person is opening another address, not
+            # throwing away what they just signed into. cancel() shuts down
+            # *without saving*, so signing into one site and then opening the
+            # browser again silently discarded the first login — and
+            # storage_state is written whole, so what is not saved is lost.
+            existing.finish()
         session = TakeoverSession(user, url)
         with _registry_lock:
             _sessions[user] = session
@@ -816,9 +856,24 @@ def shutdown_all():
     with _registry_lock:
         sessions = list(_sessions.values())
         _sessions.clear()
+    # A restart is not the person deciding to abandon a sign-in. This runs from
+    # atexit on every deploy and every `systemctl restart`, and cancelling here
+    # threw away logins somebody had just entered.
+    #
+    # Ask them all first and then wait, against one shared deadline: waiting on
+    # each in turn would spend 30s a session, and systemd's default 90s stop
+    # timeout would SIGKILL the rest before they ever wrote their file.
     for session in sessions:
         try:
-            session.cancel()
+            session.request_finish()
+        except Exception:                         # noqa: BLE001 — shutdown
+            pass
+    deadline = time.time() + SHUTDOWN_GRACE
+    for session in sessions:
+        try:
+            if not session.wait_closed(timeout=max(0.0, deadline - time.time())):
+                logger.warning("Browser for %r didn't finish saving before the "
+                               "shutdown deadline", session.user)
         except Exception:                         # noqa: BLE001 — shutdown
             pass
     global _xvfb_proc
