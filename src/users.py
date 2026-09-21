@@ -137,16 +137,19 @@ def user_exists(name):
 
 
 def create_user(name):
+    # Through _write_atomic rather than a plain open(), which is also how
+    # these two files get mode 0600 from the start: on a shared install every
+    # account's files belong to the same uid, so the group and other bits an
+    # ordinary create would leave on buy nothing and widen what a second
+    # service on the box can read. Every later write already went this way.
     ctx_path = user_context_path(name)  # creates static/<user>/files/ too
     if not os.path.exists(ctx_path):
         # Seeded with headings (agent.CONTEXT_TEMPLATE) rather than blank, so
         # the model has somewhere to file each new fact from the first turn.
-        with open(ctx_path, "w", encoding="utf-8") as f:
-            f.write(agent.CONTEXT_TEMPLATE)
+        _write_atomic(ctx_path, agent.CONTEXT_TEMPLATE, prefix=".ctx-")
     ping_path = user_ping_path(name)
     if not os.path.exists(ping_path):
-        with open(ping_path, "w", encoding="utf-8") as f:
-            f.write("")
+        _write_atomic(ping_path, "", prefix=".ping-")
     ensure_conversation(name)
 
 

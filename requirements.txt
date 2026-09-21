@@ -12,6 +12,13 @@ beautifulsoup4
 json-repair
 python-dotenv
 
+# Upload validation (src/uploads.py). Header checks and the archive limits are
+# pure stdlib; this is what decides whether the pixel data behind an image's
+# header is actually intact, which is the difference between "looks like a PNG"
+# and "is a PNG". Optional at runtime — an install without it keeps the size
+# ceiling and the header checks and loses only the truncation test.
+Pillow
+
 # Tokeniser for the local Classy intent classifier (models/run_model.py).
 # It used to arrive indirectly with the old torch-based classifier's dependency
 # tree; now that stack is gone it has to be requested outright, or run_model

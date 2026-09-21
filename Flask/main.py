@@ -17,6 +17,7 @@ import src.session as sessions
 import src.shell as shell
 import src.discord_link as discord_link
 import src.telemetry as telemetry
+import src.uploads as uploads
 import src.wizard as wizard
 from src.users import (
     STATIC_DIR, safe_username, user_dir, conv_files_dir,
@@ -76,6 +77,33 @@ if not _secret_key:
         logger.exception("Couldn't persist secret key to %s", _secret_key_path)
         _secret_key = os.urandom(24).hex()
 app.secret_key = _secret_key
+
+# Refuse an oversized body while it is still on the wire. Without this Werkzeug
+# spools the whole request to disk before a route ever runs, so the upload
+# handler's own ceiling would be checked after the bytes had already landed —
+# and nginx's client_max_body_size only covers requests that came through
+# nginx, which a self-hosted install's do not.
+app.config['MAX_CONTENT_LENGTH'] = uploads.max_bytes()
+
+
+@app.errorhandler(413)
+def _too_large(_e):
+    mb = uploads.max_bytes() // (1024 * 1024)
+    return jsonify({'error': f'That file is larger than the {mb}MB upload limit.'}), 413
+
+
+# Nothing under static/ is ever meant to be executable — not an upload, not a
+# file the agent wrote, not one restored from a backup. The mount options do
+# the real enforcing on a hosted box (noexec,nosuid,nodev); this is what makes
+# the promise true on a self-hosted one, and what corrects files written before
+# any of this existed.
+try:
+    _fixed = uploads.harden_tree(STATIC_DIR)
+    if _fixed:
+        logger.warning("Removed execute/setuid bits from %d file(s) under %s",
+                       _fixed, STATIC_DIR)
+except OSError:
+    logger.exception("Could not sweep %s for execute bits", STATIC_DIR)
 
 # Signs short-lived tokens for /static/<path> links that get opened outside
 # the logged-in browser session — e.g. a generated .ics handed to the iOS
@@ -539,6 +567,57 @@ def api_user_context(name):
     return jsonify({'ok': True, 'user': display_name(name)})
 
 
+# ── HANDING A STORED FILE BACK ───────────────────────────────
+
+# The only things served with their own Content-Type and shown in place. An
+# <img> never executes what it is pointed at, whatever the bytes turn out to
+# be, so this list is about what the file panel and the chat need to display —
+# not about what we believe the file is.
+INLINE_TYPES = {
+    '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg',
+    '.gif': 'image/gif', '.webp': 'image/webp', '.bmp': 'image/bmp',
+    '.ico': 'image/x-icon', '.svg': 'image/svg+xml',
+}
+
+
+def send_user_file(root, rel):
+    """Send a file out of an account's own folder, defused.
+
+    A subscriber's files are served from the same origin as their FreeClaw. So
+    a stored .html, .svg or .xhtml handed back as itself is a script running
+    with that session's cookies — stored XSS, uploaded through the front door.
+    nginx already sandboxes /<account>/static/ for exactly this reason, but the
+    files API answers under the general prefix and got none of it, and a
+    self-hosted install has no nginx in front of it at all. So the response
+    carries its own defences:
+
+      * `sandbox` puts anything that does get rendered into an opaque origin,
+        where it can read nothing and speak for nobody.
+      * `nosniff` stops a browser deciding for itself that our
+        application/octet-stream was really HTML.
+      * everything that is not a displayable image is an attachment, so the
+        browser saves it instead of running it.
+
+    The download name is the stored one (a uuid). It is not the name the
+    person originally chose — that is theirs to retype — but it also cannot
+    carry a quote, a newline or a second extension into this header.
+    """
+    resp = send_from_directory(root, rel)
+    ext = os.path.splitext(rel)[1].lower()
+    inline = INLINE_TYPES.get(ext)
+    if inline:
+        resp.headers['Content-Type'] = inline
+    else:
+        resp.headers['Content-Type'] = 'application/octet-stream'
+        name = os.path.basename(rel).replace('"', '')
+        resp.headers['Content-Disposition'] = f'attachment; filename="{name}"'
+    resp.headers['X-Content-Type-Options'] = 'nosniff'
+    resp.headers['Content-Security-Policy'] = "sandbox; default-src 'none'"
+    resp.headers['X-Frame-Options'] = 'DENY'
+    resp.headers['Cross-Origin-Resource-Policy'] = 'same-origin'
+    return resp
+
+
 # ── USER FILES API ───────────────────────────────────────────
 # Everything the agent can read or write lives in static/<user>/files/ —
 # its memory, its schedule, anything it created and anything uploaded to it.
@@ -761,7 +840,7 @@ def api_user_file(name, relpath):
     if request.method == 'GET':
         kind = _file_kind(path)
         if kind != 'text' or request.args.get('raw'):
-            return send_from_directory(_files_root(name), rel)
+            return send_user_file(_files_root(name), rel)
         try:
             with open(path, 'r', encoding='utf-8', errors='replace') as f:
                 content = f.read()
@@ -1287,18 +1366,27 @@ def upload():
         if not ok:
             return jsonify({'error': message}), 413
 
-    # Save into this user's own files folder, preserving extension, with a
-    # uuid prefix to avoid collisions.
-    ext = os.path.splitext(file.filename)[1]
-    safe_name = uuid.uuid4().hex + ext
-    dest = os.path.join(conv_files_dir(name), safe_name)
-    file.save(dest)
+    # Everything about *whether* these bytes may be kept — the hard size cap,
+    # the bomb and corruption checks, the mode the file is created with — is
+    # src/uploads.py's, so the agent's own file tools and any future way of
+    # putting a file here go through the same rules rather than a second copy
+    # of half of them.
+    try:
+        safe_name, _size = uploads.store(
+            file.stream, file.filename, conv_files_dir(name))
+    except uploads.RejectedUpload as e:
+        logger.warning("Refused upload %r for %s: %s",
+                       uploads.safe_display_name(file.filename), name, e.message)
+        return jsonify({'error': e.message}), e.status
+    except Exception as e:
+        return _log_and_error(e, message='Could not save that file.')
 
     # Return the path the agent can reference (relative to app root). Use
     # forward slashes explicitly since this is a URL, not an OS file path
     # (os.path.join would emit backslashes on Windows, breaking <img src>).
     rel_path = '/'.join(['static', name, 'files', safe_name])
-    return jsonify({'path': rel_path, 'filename': file.filename})
+    return jsonify({'path': rel_path,
+                    'filename': uploads.safe_display_name(file.filename)})
 
 
 # ── BRIDGE: a turn started from somewhere other than the web UI ──
@@ -1527,12 +1615,28 @@ def serve_static(filename):
         owner = (filename or '').replace('\\', '/').split('/')[0]
         if not may_use(owner):
             return jsonify({'error': 'Unauthorized'}), 401
-    return send_from_directory(STATIC_DIR, filename)
+    return send_user_file(STATIC_DIR, filename)
 
 
 # ── OPENAI-COMPATIBLE API ────────────────────────────────────
 
-_API_FLAG = os.path.join(BASE_DIR, '.api_enabled')
+# Whether /v1 is switched on, as a flag file. It lives with the data rather
+# than beside main.py: a hosted install serves its code read-only to the uid
+# running it, so the one piece of runtime state FreeClaw kept in its own
+# source directory was also the one thing stopping that. Migrated on startup
+# from the old location, so an existing install does not silently lose the
+# setting.
+_API_FLAG = os.path.join(STATIC_DIR, '.api_enabled')
+_LEGACY_API_FLAG = os.path.join(BASE_DIR, '.api_enabled')
+if os.path.exists(_LEGACY_API_FLAG) and not os.path.exists(_API_FLAG):
+    try:
+        open(_API_FLAG, 'w').close()
+        os.remove(_LEGACY_API_FLAG)
+    except OSError:
+        # Read-only code directory and nothing to migrate into: the flag stays
+        # where it is and api_is_enabled() below still finds nothing, which on
+        # a hosted install is correct — /v1 is refused there regardless.
+        logger.warning("Could not migrate .api_enabled out of %s", BASE_DIR)
 
 
 def api_is_enabled():
@@ -2783,12 +2887,37 @@ def _fire_due_pings():
                     logger.exception("Ping delivery failed for user=%s scheduled=%s", name, stamp)
 
 
+# How often the background thread re-checks that nothing under static/ has
+# grown an execute bit. The mount options are the enforcement on a hosted box;
+# this catches the cases a mount cannot — a self-hosted install on an ordinary
+# filesystem, a tree restored from a backup that kept its modes, or an agent
+# that was approved to run `chmod +x` on its own working file.
+EXEC_SWEEP_SECONDS = 3600
+_last_exec_sweep = 0.0
+
+
+def _sweep_exec_bits():
+    global _last_exec_sweep
+    now = time.monotonic()
+    if now - _last_exec_sweep < EXEC_SWEEP_SECONDS:
+        return
+    _last_exec_sweep = now
+    fixed = uploads.harden_tree(STATIC_DIR)
+    if fixed:
+        logger.warning("Removed execute/setuid bits from %d file(s) under %s",
+                       fixed, STATIC_DIR)
+
+
 def _ping_scheduler_loop():
     while True:
         try:
             _fire_due_pings()
         except Exception:
             logger.exception("Ping scheduler pass crashed")
+        try:
+            _sweep_exec_bits()
+        except Exception:
+            logger.exception("Execute-bit sweep crashed")
         time.sleep(PING_POLL_SECONDS)
 
 
@@ -2821,4 +2950,13 @@ if __name__ == '__main__':
         # run in both the parent and the child. No-op unless FC_TELEMETRY=1.
         telemetry.maybe_send_install_ping()
 
-    app.run(host='0.0.0.0', port=6767, debug=debug)
+    # 0.0.0.0 by default because reaching your own FreeClaw from a phone on
+    # the same wifi is the point of self-hosting one — /chat?user=… is
+    # documented as an ip:6767 address. That default is wrong the moment the
+    # box has a public address and an nginx in front of it: the proxy talks to
+    # loopback, so a 0.0.0.0 bind adds nothing except a second way in that
+    # skips TLS, the rate limits and every security header. FC_BIND is how a
+    # deployment says so; every unit file on a hosted box sets it.
+    bind = (os.getenv("FC_BIND") or "0.0.0.0").strip()
+    port = int((os.getenv("FC_PORT") or "6767").strip())
+    app.run(host=bind, port=port, debug=debug)
