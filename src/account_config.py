@@ -65,8 +65,14 @@ def load(account):
         return dict(EMPTY)
     if not isinstance(data, dict):
         return dict(EMPTY)
-    return {"providers": data.get("providers") or [],
-            "servers": data.get("servers") or []}
+    # Everything the file holds, not just the two lists this started with.
+    # _save writes back whatever load returned, so dropping unknown keys here
+    # silently destroyed them on the next unrelated save — which is what
+    # happened to the Vision Model selection the moment a provider was added.
+    out = dict(data)
+    out["providers"] = data.get("providers") or []
+    out["servers"] = data.get("servers") or []
+    return out
 
 
 def _save(account, data):
@@ -100,6 +106,21 @@ def save_servers(account, servers):
     data = load(account)
     data["servers"] = [s for s in (servers or []) if not mcp_client.is_builtin(s.get("name"))]
     return _save(account, data)
+
+
+def vision_provider_of(account):
+    """Name of the provider this account picked in Settings → Vision Model.
+
+    Per account, like everything else in this file. The single VISION_PROVIDER
+    in .env is the host's own selection and means nothing to a subscriber:
+    the provider it names lives in somebody else's list."""
+    return (load(account) or {}).get("vision_provider") or ""
+
+
+def save_vision_provider(account, name):
+    data = load(account) or {}
+    data["vision_provider"] = str(name or "")
+    _save(account, data)
 
 
 def providers_of(account):

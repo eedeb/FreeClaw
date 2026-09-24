@@ -234,7 +234,15 @@ def providers_to_env(providers):
 
 def read_vision_provider():
     """Name of the provider selected in Settings → Vision Model, or None if
-    unset — read fresh from .env on every call, same as read_providers()."""
+    unset — read fresh on every call, same as read_providers().
+
+    The account's own selection when there is an account, because the
+    provider it names is in that account's list and nowhere else. The .env
+    key is the single-user install's, and the host's on a shared one."""
+    account = current_account()
+    if account:
+        import src.account_config as account_config
+        return account_config.vision_provider_of(account) or None
     if not os.path.exists(_ENV_PATH):
         return None
     return dotenv_values(_ENV_PATH).get(_VISION_PROVIDER_KEY) or None
@@ -264,6 +272,15 @@ def _account_providers():
     if not account:
         return []
     return [p for p in account_config.providers_of(account) if p.get("url")]
+
+
+def _all_configured_providers():
+    """Every provider this turn could use, enabled or not.
+
+    Same two sources as _active_providers, without its enabled filter: a
+    provider switched off for ordinary turns is still a legitimate choice for
+    image description, which is a separate setting."""
+    return list(read_providers()) + list(_account_providers())
 
 
 def _active_providers():
@@ -2654,7 +2671,8 @@ def _run_tool(command_name, args_dict, bash_approved=False):
         vision_provider_name = read_vision_provider()
         if not vision_provider_name:
             return "Image description isn't configured — pick a provider in Settings → Vision Model."
-        provider = next((p for p in read_providers() if p.get("name") == vision_provider_name), None)
+        provider = next((p for p in _all_configured_providers()
+                         if p.get("name") == vision_provider_name), None)
         if provider is None or not provider.get("url"):
             return f"The vision provider '{vision_provider_name}' no longer exists — pick another in Settings → Vision Model."
         if not provider.get("key"):

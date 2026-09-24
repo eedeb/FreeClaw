@@ -276,6 +276,22 @@ def save_own_providers(providers):
     agent.forget_provider_capabilities()
 
 
+def own_vision_provider():
+    """This session's Settings → Vision Model selection."""
+    acct = account()
+    if acct:
+        return account_config.vision_provider_of(acct)
+    return _read_env().get('VISION_PROVIDER', '')
+
+
+def save_own_vision_provider(name):
+    acct = account()
+    if acct:
+        account_config.save_vision_provider(acct, name)
+    else:
+        _write_env({'VISION_PROVIDER': name})
+
+
 def own_servers(user=None):
     acct = account()
     if acct:
@@ -1971,6 +1987,13 @@ def api_get_settings():
 def api_update_settings():
     if not logged_in():
         return jsonify({'error': 'Unauthorized'}), 401
+    # These keys are the *installation's* — the login password, the session
+    # secret, the domain it answers on. On a shared install they belong to
+    # whoever runs it, and every account signed into that install would
+    # otherwise be able to change the password for all of them.
+    if account():
+        return jsonify({'error': 'Instance settings belong to the host of '
+                                 'this install, not to an account.'}), 403
     data = request.get_json(silent=True) or {}
     updates = {k: str(v) for k, v in data.items() if k in KNOWN_KEYS}
     if not updates:
@@ -2440,10 +2463,15 @@ def api_delete_provider(name):
         if len(remaining) == len(providers):
             return jsonify({'error': 'No such provider'}), 404
         try:
-            _write_env(agent.providers_to_env(remaining))
+            # save_own_providers, not _write_env: on a hosted install the
+            # subscriber's providers live in their own account file and .env
+            # is the host's. Writing .env here removed nothing the caller
+            # could see and published their whole list — keys included — to
+            # every other account, since read_providers() feeds them all.
+            # Every sibling route already goes through this helper.
+            save_own_providers(remaining)
         except Exception as e:
             return _log_and_error(e, message=f'Could not save: {e}')
-        agent.forget_provider_capabilities()
     return jsonify({'ok': True, 'providers': [_provider_public(p) for p in remaining]})
 
 
@@ -2453,7 +2481,7 @@ def api_delete_provider(name):
 def api_get_vision_model():
     if not logged_in():
         return jsonify({'error': 'Unauthorized'}), 401
-    return jsonify({'provider': _read_env().get('VISION_PROVIDER', '')})
+    return jsonify({'provider': own_vision_provider()})
 
 
 @app.route('/api/vision-model', methods=['POST'])
@@ -2462,10 +2490,14 @@ def api_set_vision_model():
         return jsonify({'error': 'Unauthorized'}), 401
     data = request.get_json(silent=True) or {}
     name = str(data.get('provider', '')).strip()
-    if name and not any(p.get('name') == name for p in agent.read_providers()):
+    # Checked against the list this session can actually see. Checking
+    # agent.read_providers() meant checking the host's .env, which on a hosted
+    # install holds none of the subscriber's providers — so every name they
+    # could pick was rejected as "no such provider".
+    if name and not any(p.get('name') == name for p in own_providers()):
         return jsonify({'error': f"No such provider: '{name}'."}), 400
     try:
-        _write_env({'VISION_PROVIDER': name})
+        save_own_vision_provider(name)
     except Exception as e:
         return _log_and_error(e, message=str(e))
     return jsonify({'ok': True, 'provider': name})
