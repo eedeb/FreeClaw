@@ -276,6 +276,20 @@ def save_own_providers(providers):
     agent.forget_provider_capabilities()
 
 
+def host_only():
+    """A refusal when an account is driving an install-wide action, else None.
+
+    Restarting, updating and the instance settings act on the whole install.
+    On a shared one that is every other subscriber's agent too: a restart ends
+    everyone's turn mid-sentence, and an update installs code on the host. A
+    session belonging to an account is not the host, however legitimately it
+    is signed in."""
+    if account():
+        return jsonify({'error': 'This action belongs to the host of this '
+                                 'install, not to an account.'}), 403
+    return None
+
+
 def own_vision_provider():
     """This session's Settings → Vision Model selection."""
     acct = account()
@@ -2009,13 +2023,10 @@ def api_get_settings():
 def api_update_settings():
     if not logged_in():
         return jsonify({'error': 'Unauthorized'}), 401
-    # These keys are the *installation's* — the login password, the session
-    # secret, the domain it answers on. On a shared install they belong to
-    # whoever runs it, and every account signed into that install would
-    # otherwise be able to change the password for all of them.
-    if account():
-        return jsonify({'error': 'Instance settings belong to the host of '
-                                 'this install, not to an account.'}), 403
+    # The login password, the session secret, the domain it answers on.
+    refusal = host_only()
+    if refusal:
+        return refusal
     data = request.get_json(silent=True) or {}
     updates = {k: str(v) for k, v in data.items() if k in KNOWN_KEYS}
     if not updates:
@@ -2552,6 +2563,9 @@ def api_restart():
     than silently hang."""
     if not logged_in():
         return jsonify({'error': 'Unauthorized'}), 401
+    refusal = host_only()
+    if refusal:
+        return refusal
 
     def _exit_soon():
         # Give the HTTP response time to flush to the browser before the
@@ -2742,7 +2756,9 @@ def api_update_info():
         running = _update_state["running"]
     return jsonify({
         'kind': kind,
-        'supported': kind in UPDATABLE,
+        # Not "can this install update" but "may this session" — an account
+        # gets no button rather than one that refuses when pressed.
+        'supported': kind in UPDATABLE and not account(),
         'version': _read_version(),
         'running': running,
     })
@@ -2768,6 +2784,9 @@ def api_update():
     """
     if not logged_in():
         return jsonify({'error': 'Unauthorized'}), 401
+    refusal = host_only()
+    if refusal:
+        return refusal
 
     kind = install_kind()
     if kind not in UPDATABLE:
