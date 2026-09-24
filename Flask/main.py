@@ -1929,8 +1929,30 @@ def _read_env():
     return dict(dotenv_values(path))
 
 
+# Keys that describe one account rather than the installation. On a
+# multi-user install these belong in that account's own file; .env is the
+# host's, read by every account, so a per-account value written here is both
+# invisible to the account that set it and applied to everybody else.
+# mcp_client.read_servers already refuses to mix .env's server list into an
+# account's (see its docstring); MCP_ is here so the rule is uniform and a
+# future writer cannot open the same hole for servers that was open for
+# providers.
+_ACCOUNT_SCOPED_ENV = ("PROVIDER_", "VISION_PROVIDER", "MCP_")
+
+
 def _write_env(updates: dict):
     """Write only the known keys back into the .env file, preserving unknown lines."""
+    if accounts.enabled():
+        misplaced = [k for k in updates
+                     if any(k.startswith(prefix) for prefix in _ACCOUNT_SCOPED_ENV)]
+        if misplaced:
+            # Loudly, not silently. A route that reaches this has a bug, and
+            # the last time one did it published a subscriber's API keys to
+            # every other account on the install and still returned 200.
+            raise RuntimeError(
+                "Refusing to write per-account settings to the install's .env: "
+                + ", ".join(sorted(misplaced))
+                + ". Use save_own_providers / save_own_vision_provider.")
     path = _env_path()
     # Read existing lines
     lines = []

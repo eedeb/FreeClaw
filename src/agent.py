@@ -277,10 +277,12 @@ def _account_providers():
 def _all_configured_providers():
     """Every provider this turn could use, enabled or not.
 
-    Same two sources as _active_providers, without its enabled filter: a
-    provider switched off for ordinary turns is still a legitimate choice for
-    image description, which is a separate setting."""
-    return list(read_providers()) + list(_account_providers())
+    Same source as _active_providers, without its enabled filter: a provider
+    switched off for ordinary turns is still a legitimate choice for image
+    description, which is a separate setting."""
+    if current_account():
+        return list(_account_providers())
+    return list(read_providers())
 
 
 def _active_providers():
@@ -296,9 +298,17 @@ def _active_providers():
     they have it. New providers are added above the plan's (Flask/main.py:
     _add_position), so by default a free key the subscriber brought answers
     first and the included allowance is the fallback — which is what makes a
-    fixed monthly allowance last a month. Dragging the list reorders this."""
-    user = [p for p in read_providers() if p.get("enabled", True) and p.get("url")]
-    user += [p for p in _account_providers() if p.get("enabled", True)]
+    fixed monthly allowance last a month. Dragging the list reorders this.
+
+    .env is not consulted when there is an account. It is the host's file, so
+    a provider in it is not any subscriber's — and mixing it in meant a single
+    stray write there became a provider, with its key, for *every* account on
+    the install at once. That happened. The account's own file is the only
+    source now, so the same mistake is inert rather than shared."""
+    if current_account():
+        user = [p for p in _account_providers() if p.get("enabled", True)]
+    else:
+        user = [p for p in read_providers() if p.get("enabled", True) and p.get("url")]
     return [(p["name"], p["url"], p.get("key", ""), (p.get("model") or None),
              None, p.get("api", "chat"))
             for p in user]
