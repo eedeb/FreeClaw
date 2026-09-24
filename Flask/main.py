@@ -2269,6 +2269,20 @@ def api_toggle_mcp(name):
     # conversation they're in the middle of.
     if not enabled and not _enabled_for_anyone(name):
         mcp_client.release(match)
+    elif (match.get('transport') or mcp_client.HTTP) != mcp_client.STDIO:
+        # An http server has no child process to end, so release() here drops
+        # its cached tool list and session and nothing else — cheap enough to
+        # do on every toggle, and it is what makes switching a server off and
+        # on a way to pick up tools that have changed behind it.
+        #
+        # Without it the tool list is cached for the life of the process:
+        # list_tools() never expires an entry, and invalidate_tools() below
+        # clears the assembled catalogue but not the per-server list it was
+        # built from. A remote server that gained a tool was then invisible
+        # until a restart, and toggling — the obvious thing to try — did
+        # nothing, because the branch above is skipped whenever anyone else
+        # still has the same server on.
+        mcp_client.release(match)
     # Switching a browser-backed server on is what triggers its one-time
     # Chromium download, which is why FreeClaw's own install stays small.
     # start() returns straight away and the work continues on a background
