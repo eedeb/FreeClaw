@@ -68,13 +68,14 @@ def _load_state():
 
 
 def _save_state(state):
-    """Persist cookies the browsing session picked up.
+    """Persist cookies the browsing session picked up, returning the file's
+    new mtime so the caller can tell its own write apart from somebody else's.
 
     Atomic replace, because the human sign-in flow (src/browser_takeover.py)
     writes the same file: a half-written auth.json is a signed-out user."""
     path = _state_path()
     if not path:
-        return
+        return None
     try:
         os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
         fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".auth-")
@@ -82,8 +83,10 @@ def _save_state(state):
             json.dump(state, f)
         os.chmod(tmp, 0o600)
         os.replace(tmp, path)
+        return os.path.getmtime(path)
     except OSError as e:
         _log(f"couldn't save cookies to {path}: {e}")
+        return None
 
 
 class Broker:
@@ -147,7 +150,17 @@ class Broker:
         if not reply.get("ok"):
             raise RuntimeError(reply.get("error") or "browser service refused the call")
         if reply.get("state") is not None:
-            _save_state(reply["state"])
+            # Remember the mtime of our *own* write. Without this the watcher
+            # below sees the file change after every call that picked up a
+            # cookie — which on any real site is every call — decides the
+            # human must have signed in behind us, and releases the session.
+            # The page goes with it, so the next tool call lands on a fresh
+            # context and fails with "No page loaded. Call navigate(url)
+            # first." The session lived about fifteen seconds, which is one
+            # call, and browsing never got past the first page.
+            stamp = _save_state(reply["state"])
+            if stamp is not None:
+                self._state_stamp = stamp
         return reply.get("content") or []
 
     def _drop_if_signed_in_since(self):
