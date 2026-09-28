@@ -783,13 +783,13 @@ class TakeoverSession:
         """Write storage_state out. `close` decides whether this was the end of
         the session or just a checkpoint in the middle of it.
 
-        Never into a profile directory that has gone: that is the profile, or
-        its whole account, having been deleted while this browser was open,
-        and writing now would hand these logins to whoever gets the name next.
-        The session ends instead, unsaved."""
+        Never into a profile directory that has gone: that is the user having
+        been deleted while this browser was open, and writing now would hand
+        these logins to whoever is created under that name next. The session
+        ends instead, unsaved."""
         state = profiles.state_path(self.user)
         if state and not os.path.isdir(os.path.dirname(state)):
-            logger.warning("Profile for %r was deleted; closing its sign-in browser unsaved",
+            logger.warning("User %r was deleted; closing their sign-in browser unsaved",
                            self.user)
             self._orphaned = True
             self.status = "closed"

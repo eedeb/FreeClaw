@@ -1186,7 +1186,7 @@ def clear_cache():
 def release_user_browser(user):
     """Stop the browser child running with `user`'s logins, and nobody else's.
 
-    For a deleted profile: its saved logins are gone from disk, and the child
+    For a deleted user: their saved logins are gone from disk, and the child
     still holding them in memory must not outlive them. Matched on the one
     environment value that is this user's own — the storage_state path
     `for_user` gave it — so every other user's browser keeps running."""

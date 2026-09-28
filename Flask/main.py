@@ -564,14 +564,14 @@ def api_delete_user(name):
 
 
 def _forget_browser(name):
-    """Everything browser-shaped a deleted profile leaves behind.
+    """Everything browser-shaped a deleted user leaves behind.
 
-    Its saved logins live outside its user directory, so rmtree above doesn't
-    reach them — and a profile created later under the same name would have
-    signed straight into whatever this one had. Then the two places those
-    logins are still live: an open sign-in browser, closed unsaved so it
-    can't write them back, and the agent's browser child, which releases its
-    context in the shared browser as it exits."""
+    Their saved logins live in browser-profiles/, outside the user directory,
+    so rmtree above doesn't reach them — and a user created later under the
+    same name would have been signed straight into whatever this one was.
+    Then the two places those logins are still live: an open sign-in browser,
+    closed unsaved so it can't write them back, and the agent's browser
+    child, which holds them in memory."""
     try:
         sess = browser_takeover.get(name)
         if sess is not None and sess.alive():
