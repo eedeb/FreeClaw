@@ -1565,9 +1565,7 @@
     if (currentUser) q.set('user', currentUser);
     const open = document.createElement('a');
     open.className = 'approval-btn primary';
-    // Prefixed for the same reason as the header's browser link: assigned
-    // here, after the host's proxy has rewritten the markup.
-    open.href = (window.__FC_PREFIX || '') + '/browser?' + q.toString();
+    open.href = '/browser?' + q.toString();
     open.target = '_blank';
     open.rel = 'noopener';
     open.textContent = 'Sign in ↗';
@@ -1600,8 +1598,7 @@
   // The browser page announces each save. Flip any card still waiting so the
   // next step — telling the agent — is the obvious button.
   try {
-    // Scoped to this account's prefix, as the browser page names it.
-    new BroadcastChannel('freeclaw-browser:' + (window.__FC_PREFIX || '')).onmessage = (e) => {
+    new BroadcastChannel('freeclaw-browser').onmessage = (e) => {
       const d = e.data || {};
       if (d.type !== 'saved' || (currentUser && d.user !== currentUser)) return;
       document.querySelectorAll('.signin:not(.past)').forEach((card) => {
