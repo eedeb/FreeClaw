@@ -195,6 +195,7 @@ class TakeoverSession:
         self.started_at = time.time()
         self.touched_at = time.time()
         self._checkpointed_at = time.time()
+        self._orphaned = False        # its profile was deleted under it
 
         self._policy = _policy()
         # A host's FC_TAKEOVER_FPS caps both ways a frame can arrive: the
@@ -316,6 +317,9 @@ class TakeoverSession:
 
         headful, note = ensure_display()
         self.note = note
+        # The profile directory exists from here on, so _save can tell "not
+        # created yet" from "deleted while this browser was open".
+        profiles.ensure_dir(self.user)
 
         playwright = browser = context = None
         try:
@@ -447,6 +451,8 @@ class TakeoverSession:
         # 0 once it has. Starts armed so a page that never paints still shows.
         nudge_at = time.time()
         while True:
+            if self._orphaned:
+                return
             now = time.time()
             if (AUTOSAVE_INTERVAL > 0
                     and self.touched_at > self._checkpointed_at
@@ -775,7 +781,19 @@ class TakeoverSession:
 
     def _save(self, context, close):
         """Write storage_state out. `close` decides whether this was the end of
-        the session or just a checkpoint in the middle of it."""
+        the session or just a checkpoint in the middle of it.
+
+        Never into a profile directory that has gone: that is the profile, or
+        its whole account, having been deleted while this browser was open,
+        and writing now would hand these logins to whoever gets the name next.
+        The session ends instead, unsaved."""
+        state = profiles.state_path(self.user)
+        if state and not os.path.isdir(os.path.dirname(state)):
+            logger.warning("Profile for %r was deleted; closing its sign-in browser unsaved",
+                           self.user)
+            self._orphaned = True
+            self.status = "closed"
+            return
         if close:
             _budget_spend(self.user, time.time() - self.started_at)
         was = self.status

@@ -219,11 +219,16 @@
   // user having to come back and report it. Absent on very old browsers; the
   // card's own "continue" button still works without it.
   let channel = null;
-  try { channel = new BroadcastChannel('freeclaw-browser'); } catch (e) { /* unsupported */ }
+  // One channel per account: every account on a hosted FreeClaw shares this
+  // origin, told apart only by the path prefix, and a BroadcastChannel reaches
+  // every same-origin tab regardless of path.
+  try { channel = new BroadcastChannel('freeclaw-browser:' + (window.__FC_PREFIX || '')); } catch (e) { /* unsupported */ }
 
   function announceSaved(domains) {
     if (channel) {
-      try { channel.postMessage({ type: 'saved', user: USER, domains: domains }); } catch (e) { /* best effort */ }
+      // Which profile, and nothing about what it signed into: the chat only
+      // needs to know a save happened.
+      try { channel.postMessage({ type: 'saved', user: USER }); } catch (e) { /* best effort */ }
     }
     if (FROM_CHAT) {
       el('chat-link').textContent = 'Back to chat →';

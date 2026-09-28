@@ -93,7 +93,17 @@ def _write(data):
 
 
 def valid_account(name):
-    return bool(name) and bool(_ACCOUNT_RE.fullmatch(name.strip().lower()))
+    """An account name that can't be confused with any other once namespaced.
+
+    A stored name is `<account>__<profile>`, split at the first `__`, and
+    ownership is a prefix match on `<account>__`. Both are only sound if the
+    account itself can't contain the separator or end in half of it:
+    otherwise `abc_` + `x` and `abc` + `_x` are the same stored name, and
+    account `ab` owns everything of an account called `ab__cd` — their
+    conversations, files and saved browser logins alike."""
+    name = (name or "").strip().lower()
+    return (bool(_ACCOUNT_RE.fullmatch(name))
+            and SEP not in name and not name.endswith("_"))
 
 
 # The names users.py keeps for itself inside a profile directory. Duplicated

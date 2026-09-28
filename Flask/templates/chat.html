@@ -1600,7 +1600,8 @@
   // The browser page announces each save. Flip any card still waiting so the
   // next step — telling the agent — is the obvious button.
   try {
-    new BroadcastChannel('freeclaw-browser').onmessage = (e) => {
+    // Scoped to this account's prefix, as the browser page names it.
+    new BroadcastChannel('freeclaw-browser:' + (window.__FC_PREFIX || '')).onmessage = (e) => {
       const d = e.data || {};
       if (d.type !== 'saved' || (currentUser && d.user !== currentUser)) return;
       document.querySelectorAll('.signin:not(.past)').forEach((card) => {

@@ -19,12 +19,21 @@ cookies change. Which tenant a session belongs to is decided by the kernel
 (SO_PEERCRED on the socket), not by anything sent over it, so one tenant cannot
 ask for another's session.
 
+**A context never outlives what it was built from.** On a shared instance
+every account runs under one uid, so the broker's (uid, profile) key is only
+as separate as the profile name, and a context that stays alive can carry
+cookies past the moment they stopped belonging to anyone. So this process
+starts from a fresh context, rebuilds it whenever auth.json changes or
+disappears underneath it, refuses to browse for a profile whose directory was
+deleted (and never re-creates one), and hands its context back when it exits.
+
 Nothing here may write to stdout: that's the JSON-RPC channel to FreeClaw.
 Diagnostics go to stderr.
 """
 
 import json
 import os
+import signal
 import socket
 import sys
 import tempfile
@@ -51,8 +60,10 @@ def _profile():
     today. The broker validates it and resolves it only within this uid."""
     path = _state_path()
     if not path:
-        return "default"
-    return os.path.basename(os.path.dirname(path)) or "default"
+        # Not "default": on a shared instance every account is the same uid,
+        # so one shared fallback name would be one cookie jar for everybody.
+        return None
+    return os.path.basename(os.path.dirname(path)) or None
 
 
 def _load_state():
@@ -67,17 +78,22 @@ def _load_state():
         return None
 
 
-def _save_state(state):
+def _save_state(state, create_dir=True):
     """Persist cookies the browsing session picked up, returning the file's
     new mtime so the caller can tell its own write apart from somebody else's.
 
     Atomic replace, because the human sign-in flow (src/browser_takeover.py)
-    writes the same file: a half-written auth.json is a signed-out user."""
+    writes the same file: a half-written auth.json is a signed-out user.
+
+    `create_dir` is False once the directory has been seen: if it's gone after
+    that, the profile or its account was deleted, and writing the cookies
+    back would resurrect its logins for whoever is given that name next."""
     path = _state_path()
     if not path:
         return None
     try:
-        os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+        if create_dir:
+            os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
         fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".auth-")
         with os.fdopen(fd, "w") as f:
             json.dump(state, f)
@@ -97,6 +113,8 @@ class Broker:
         self._sock = None
         self._file = None
         self._state_stamp = None
+        self._fresh = True         # no call made yet: start from a new context
+        self._dir_seen = False     # the profile directory has existed
 
     def _connect(self):
         if self._sock is not None:
@@ -139,10 +157,24 @@ class Broker:
             raise RuntimeError("browser service closed the connection")
         return json.loads(line)
 
+    def release(self):
+        """Hand our context back to the broker. Best effort: the broker closes
+        idle ones on its own, this only makes it immediate."""
+        profile = _profile()
+        if profile is None:
+            return
+        try:
+            self.request({"op": "release", "profile": profile})
+        except (RuntimeError, ValueError):
+            pass
+
     def call(self, tool, args):
         """A tool call, sending our cookies if the broker has no session yet."""
+        profile = _profile()
+        if profile is None:
+            raise RuntimeError("This browser has no FreeClaw profile to browse as.")
         self._drop_if_signed_in_since()
-        req = {"op": "call", "tool": tool, "args": args or {}, "profile": _profile()}
+        req = {"op": "call", "tool": tool, "args": args or {}, "profile": profile}
         reply = self.request(req)
         if not reply.get("ok") and reply.get("need_state"):
             req["state"] = _load_state()
@@ -158,30 +190,44 @@ class Broker:
             # context and fails with "No page loaded. Call navigate(url)
             # first." The session lived about fifteen seconds, which is one
             # call, and browsing never got past the first page.
-            stamp = _save_state(reply["state"])
+            stamp = _save_state(reply["state"], create_dir=not self._dir_seen)
             if stamp is not None:
                 self._state_stamp = stamp
         return reply.get("content") or []
 
     def _drop_if_signed_in_since(self):
-        """Start a fresh context when the human has signed in behind our back.
+        """Start a fresh context whenever the logins on disk aren't the ones
+        this context was built from.
 
         src/browser_takeover.py writes the same auth.json from a headful
         browser while this session may already be open, and a context that was
         built from the old file keeps browsing signed out — which reads to the
-        user as "the sign-in didn't take". Cheap to watch: one stat() per call
-        against a file we already know the path of."""
+        user as "the sign-in didn't take". Clearing saved logins deletes the
+        file, and a context left standing would keep them. Cheap to watch: one
+        stat() per call against a file we already know the path of.
+
+        Also the first call of this process: a context the broker still holds
+        under this profile name was built by an earlier process, from a file
+        that may since have been cleared or belonged to a deleted account."""
         path = _state_path()
+        directory = os.path.dirname(path)
+        if os.path.isdir(directory):
+            self._dir_seen = True
+        elif self._dir_seen:
+            # Deleted underneath us — the profile, or the whole account.
+            self.release()
+            self._state_stamp = None
+            raise RuntimeError("This profile's saved browser data was deleted; "
+                               "the browser can't be used for it any more.")
         try:
-            stamp = os.path.getmtime(path) if path else None
+            stamp = os.path.getmtime(path)
         except OSError:
             stamp = None
-        if stamp is not None and self._state_stamp is not None and stamp != self._state_stamp:
-            _log("saved logins changed on disk — restarting the browser session")
-            try:
-                self.request({"op": "release", "profile": _profile()})
-            except RuntimeError:
-                pass          # the next call recreates it anyway
+        if self._fresh or stamp != self._state_stamp:
+            if not self._fresh:
+                _log("saved logins changed on disk — restarting the browser session")
+            self.release()
+        self._fresh = False
         self._state_stamp = stamp
 
     def tools(self):
@@ -210,7 +256,20 @@ def main():
         raise SystemExit("FC_BROWSER_BROKER is not set")
     broker = Broker(path)
     _log(f"proxying shadow-web to {path} as profile {_profile()!r}")
+    # FreeClaw stops a child by closing stdin and then, straight away, SIGTERM
+    # (src/mcp_client.py _StdioServer.shutdown). Python's default for that
+    # signal skips `finally`, and with it the release below.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    try:
+        _serve(broker)
+    finally:
+        # FreeClaw closing our stdin is it dropping this browser — a server
+        # switched off, a profile deleted. Don't leave the context behind.
+        if not broker._fresh:
+            broker.release()
 
+
+def _serve(broker):
     for line in sys.stdin:
         line = line.strip()
         if not line:
