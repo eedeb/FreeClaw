@@ -42,6 +42,7 @@
 
     html, body {
       height: 100%;
+      color-scheme: dark;
       background: var(--bg);
       color: var(--text);
       font-family: var(--sans);
@@ -64,38 +65,83 @@
       z-index: 0;
     }
 
-    /* ── Full-screen app shell ── */
-    #app {
+    /* ── Desktop shell ──
+       The page is a desktop: a menu bar along the top, app icons scattered
+       over the wallpaper, the chat thread in a centre column that grows up
+       from the composer at the bottom, and apps opening in windows above it
+       all. Stacking, bottom to top: wallpaper, icons, chat, windows, menu bar. */
+    :root {
+      --topbar-h: calc(38px + env(safe-area-inset-top));
+      /* Where the chat column starts. Pushed down by the script when the
+         icons have nowhere else to go and line up under the menu bar. */
+      --chat-top: var(--topbar-h);
+      --chat-w: min(820px, calc(100vw - 24px));
+      --icon-w: 86px;
+    }
+
+    #desktop {
       position: fixed;
       inset: 0;
       z-index: 1;
-      display: flex;
-      flex-direction: column;
-      padding-top: env(safe-area-inset-top);
-      /* No bottom padding here — handled in #input-area only */
       padding-left: env(safe-area-inset-left);
       padding-right: env(safe-area-inset-right);
-      max-width: 860px;
-      margin: 0 auto;
     }
 
-    /* ── Header ── */
-    header {
+    /* Wallpaper mark — stands in for the old empty-state placeholder, and
+       the thread rises up over it once there is one. */
+    #wallpaper {
+      position: absolute;
+      left: 50%;
+      top: 42%;
+      transform: translate(-50%, -50%);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 14px;
+      text-align: center;
+      pointer-events: none;
+      transition: opacity 0.45s ease, transform 0.6s cubic-bezier(0.2, 0.8, 0.2, 1);
+      z-index: 0;
+    }
+    #wallpaper .eagle-wrap {
+      width: 84px; height: 84px;
+      border-radius: 20px;
+      overflow: hidden;
+      opacity: 0.18;
+      border: 1px solid rgba(200,240,74,0.15);
+    }
+    #wallpaper .eagle-wrap img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    #wallpaper .empty-name {
+      font-size: 15px; font-weight: 700; letter-spacing: 0.2em;
+      text-transform: uppercase; color: var(--muted); opacity: 0.45;
+    }
+    #wallpaper .empty-sub {
+      font-family: var(--mono); font-size: 11px; color: var(--muted);
+      line-height: 1.9; opacity: 0.4;
+    }
+    body.thread #wallpaper { opacity: 0; transform: translate(-50%, -62%); }
+
+    /* ── Menu bar ── */
+    #topbar {
+      position: fixed;
+      top: 0; left: 0; right: 0;
+      height: var(--topbar-h);
+      padding: env(safe-area-inset-top) calc(12px + env(safe-area-inset-right)) 0 calc(12px + env(safe-area-inset-left));
       display: flex;
       align-items: center;
       gap: 10px;
-      padding: 12px 16px 11px;
-      border-bottom: 1px solid var(--border);
-      flex-shrink: 0;
-      background: rgba(13,13,15,0.97);
+      background: rgba(13,13,15,0.82);
       backdrop-filter: blur(16px);
       -webkit-backdrop-filter: blur(16px);
-      min-height: 52px;
+      border-bottom: 1px solid var(--border);
+      z-index: 5000;
+      -webkit-user-select: none;
+      user-select: none;
     }
 
     .header-icon {
-      width: 30px; height: 30px;
-      border-radius: 7px;
+      width: 22px; height: 22px;
+      border-radius: 6px;
       overflow: hidden;
       flex-shrink: 0;
       border: 1px solid rgba(200,240,74,0.2);
@@ -117,13 +163,14 @@
 
     .header-title {
       display: flex;
-      flex-direction: column;
-      gap: 1px;
+      align-items: baseline;
+      gap: 9px;
       min-width: 0; /* allow text to truncate */
+      flex-shrink: 1;
     }
     .header-title h1 {
       font-family: var(--sans);
-      font-size: 13px;
+      font-size: 12px;
       font-weight: 700;
       letter-spacing: 0.12em;
       text-transform: uppercase;
@@ -133,21 +180,62 @@
     }
     .header-tagline {
       font-family: var(--mono);
-      font-size: 9px;
+      font-size: 10px;
       color: var(--muted);
       letter-spacing: 0.03em;
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
+      max-width: 260px;
     }
+    @media (max-width: 560px) { .header-tagline { display: none; } }
+
+    /* Open windows, like a taskbar folded into the menu bar. */
+    #tasks {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      justify-content: center;
+      gap: 4px;
+      overflow: hidden;
+    }
+    .task {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      max-width: 150px;
+      background: none;
+      border: 1px solid transparent;
+      border-radius: 6px;
+      color: var(--muted);
+      font-family: var(--mono);
+      font-size: 10.5px;
+      letter-spacing: 0.04em;
+      padding: 4px 9px;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background 0.15s, color 0.15s, border-color 0.15s, opacity 0.15s;
+    }
+    .task svg { width: 13px; height: 13px; flex-shrink: 0; }
+    .task:hover { color: var(--text); background: rgba(255,255,255,0.04); }
+    .task.active { color: var(--accent); border-color: rgba(200,240,74,0.25); background: rgba(200,240,74,0.06); }
+    .task.minimized { opacity: 0.55; }
+    @media (max-width: 560px) { .task span { display: none; } }
 
     .header-right {
-      margin-left: auto;
       display: flex;
       align-items: center;
       gap: 10px;
       flex-shrink: 0;
     }
+    #clock {
+      font-family: var(--mono);
+      font-size: 10.5px;
+      color: var(--text);
+      opacity: 0.75;
+      white-space: nowrap;
+    }
+    @media (max-width: 420px) { #clock { display: none; } }
 
     #token-count {
       font-family: var(--mono);
@@ -167,10 +255,10 @@
       border-radius: var(--radius);
       color: var(--muted);
       font-family: var(--mono);
-      font-size: 10px;
+      font-size: 9.5px;
       letter-spacing: 0.08em;
       text-transform: uppercase;
-      padding: 7px 11px;
+      padding: 4px 9px;
       cursor: pointer;
       transition: border-color 0.15s, color 0.15s;
       -webkit-user-select: none;
@@ -178,41 +266,118 @@
       white-space: nowrap;
       flex-shrink: 0;
     }
+    #reset-btn:hover { border-color: rgba(192,57,57,0.5); color: #e05555; }
     #reset-btn:active { border-color: rgba(192,57,57,0.5); color: #e05555; transform: scale(0.96); }
 
-    #home-btn, #settings-btn, #browser-btn, #context-btn {
+    /* ── Desktop icons ──
+       Absolutely placed and moved with transform, so being shoved out of the
+       thread's way (or dragged somewhere new) animates for free. */
+    #icons {
+      position: absolute;
+      inset: 0;
+      z-index: 2;
+      pointer-events: none;
+    }
+    .app-icon {
+      position: absolute;
+      left: 0; top: 0;
+      width: var(--icon-w);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 7px;
+      padding: 8px 4px 6px;
       background: none;
-      border: 1px solid var(--border);
-      border-radius: var(--radius);
-      color: var(--muted);
-      font-size: 13px;
-      padding: 6px 10px;
-      cursor: pointer;
-      transition: border-color 0.15s, color 0.15s;
+      border: 1px solid transparent;
+      border-radius: 12px;
+      color: var(--text);
+      cursor: default;
+      pointer-events: auto;
+      touch-action: none;
       -webkit-user-select: none;
       user-select: none;
-      flex-shrink: 0;
-      text-decoration: none;
-      line-height: 1;
-      display: inline-flex;
-      align-items: center;
+      transition: transform 0.55s cubic-bezier(0.2, 0.85, 0.25, 1), opacity 0.3s ease,
+                  background 0.15s, border-color 0.15s;
+      will-change: transform;
     }
-    #home-btn:active, #settings-btn:active, #browser-btn:active, #context-btn:active { border-color: var(--accent-dim); color: var(--accent); transform: scale(0.96); }
-    #settings-btn:hover, #browser-btn:hover, #context-btn:hover { border-color: var(--accent-dim); color: var(--accent); }
+    .app-icon[hidden] { display: none; }
+    .app-icon:focus-visible { outline: none; border-color: rgba(200,240,74,0.4); }
+    .app-icon.dragging { transition: none; z-index: 5; opacity: 0.85; }
+    .app-icon.selected { background: rgba(200,240,74,0.07); border-color: rgba(200,240,74,0.22); }
+    .app-tile {
+      width: 54px; height: 54px;
+      border-radius: 14px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: linear-gradient(160deg, var(--tile-a, #1d1d22), var(--tile-b, #121215));
+      border: 1px solid rgba(255,255,255,0.07);
+      box-shadow: 0 8px 22px rgba(0,0,0,0.45), inset 0 1px 0 rgba(255,255,255,0.06);
+      color: var(--accent);
+      transition: transform 0.15s ease, box-shadow 0.15s ease;
+    }
+    .app-tile svg { width: 26px; height: 26px; }
+    .app-icon:hover .app-tile { transform: translateY(-2px); box-shadow: 0 12px 28px rgba(0,0,0,0.5), inset 0 1px 0 rgba(255,255,255,0.08); }
+    .app-icon:active .app-tile { transform: scale(0.94); }
+    .app-label {
+      font-family: var(--mono);
+      font-size: 10.5px;
+      letter-spacing: 0.04em;
+      padding: 1px 6px;
+      border-radius: 4px;
+      text-shadow: 0 1px 3px rgba(0,0,0,0.9);
+      white-space: nowrap;
+    }
+    .app-icon.selected .app-label { background: rgba(200,240,74,0.85); color: #10100c; text-shadow: none; }
+    /* Lined up under the menu bar on screens too narrow to step aside. */
+    .app-icon.compact { gap: 4px; padding: 4px 2px; }
+    .app-icon.compact .app-tile { width: 38px; height: 38px; border-radius: 11px; }
+    .app-icon.compact .app-tile svg { width: 19px; height: 19px; }
+    .app-icon.compact .app-label { font-size: 9px; }
+
+    #icon-browser  { --tile-a: #1a2531; --tile-b: #10151c; }
+    #icon-files    { --tile-a: #2a2516; --tile-b: #17140c; }
+    #icon-settings { --tile-a: #22222b; --tile-b: #131318; }
+    #icon-home     { --tile-a: #1d2512; --tile-b: #11150a; }
+
+    /* ── Chat column ──
+       Spans the whole height but only its thread and composer take clicks,
+       so icons beside or above a short thread stay usable. The thread is
+       bottom-anchored: it starts just above the composer and climbs. */
+    #chat {
+      position: absolute;
+      left: 50%;
+      width: var(--chat-w);
+      top: var(--chat-top);
+      bottom: 0;
+      transform: translateX(-50%);
+      z-index: 3;
+      display: flex;
+      flex-direction: column;
+      justify-content: flex-end;
+      pointer-events: none;
+      transition: top 0.45s cubic-bezier(0.2, 0.85, 0.25, 1);
+    }
 
     /* ── Messages ── */
     #messages {
-      flex: 1;
+      flex: 0 1 auto;
+      min-height: 0;
+      pointer-events: auto;
       overflow-y: auto;
       overflow-x: hidden;
-      padding: 18px 16px;
+      padding: 18px 6px 12px;
       display: flex;
       flex-direction: column;
       gap: 2px;
       scroll-behavior: smooth;
       -webkit-overflow-scrolling: touch;
       overscroll-behavior: contain;
+      /* Older messages fade out as they pass under the menu bar / icons. */
+      -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 22px);
+      mask-image: linear-gradient(to bottom, transparent 0, #000 22px);
     }
+    body:not(.thread) #messages { padding: 0; }
 
     #messages::-webkit-scrollbar { width: 3px; }
     #messages::-webkit-scrollbar-track { background: transparent; }
@@ -301,53 +466,24 @@
       40% { opacity: 1; transform: scale(1); }
     }
 
-    /* Empty state */
-    #empty-state {
-      flex: 1;
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      justify-content: center;
-      gap: 14px;
-      pointer-events: none;
-      text-align: center;
-      padding: 0 32px;
-    }
-    #empty-state .eagle-wrap {
-      width: 68px; height: 68px;
-      border-radius: 16px;
-      overflow: hidden;
-      opacity: 0.2;
-      border: 1px solid rgba(200,240,74,0.15);
-    }
-    #empty-state .eagle-wrap img { width: 100%; height: 100%; object-fit: cover; display: block; }
-    #empty-state .empty-name {
-      font-family: var(--sans);
-      font-size: 14px;
-      font-weight: 700;
-      letter-spacing: 0.16em;
-      text-transform: uppercase;
-      color: var(--muted);
-      opacity: 0.45;
-    }
-    #empty-state .empty-sub {
-      font-family: var(--mono);
-      font-size: 11px;
-      color: var(--muted);
-      line-height: 1.9;
-      opacity: 0.4;
-    }
+    /* Empty state — still how the script marks an empty thread, but the
+       wallpaper draws the placeholder now, so it takes no room here. */
+    #empty-state { display: none; }
 
-    /* ── Input area ── */
+    /* ── Input area ── a floating composer, docked at the bottom. */
     #input-area {
       display: flex;
       flex-direction: column;
       flex-shrink: 0;
-      padding: 12px 16px 10px;
-      border-top: 1px solid var(--border);
-      background: rgba(13,13,15,0.97);
-      backdrop-filter: blur(12px);
-      -webkit-backdrop-filter: blur(12px);
+      pointer-events: auto;
+      margin-bottom: calc(12px + env(safe-area-inset-bottom));
+      padding: 9px;
+      border: 1px solid #2a2a31;
+      border-radius: 14px;
+      background: rgba(20,20,23,0.86);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      box-shadow: 0 14px 44px rgba(0,0,0,0.5), inset 0 1px 0 rgba(255,255,255,0.04);
     }
 
     #input-row {
@@ -724,52 +860,177 @@
     .signin.past { border-color: var(--border); border-left-color: var(--muted); background: transparent; }
     .signin.past .approval-head { color: var(--muted); }
 
-    /* ── files side panel ──
-       Everything in this user's files folder — the agent's memory and
-       schedule at the top, then whatever it wrote or was given. Opened from
-       the header: a list, and one file at a time viewed or edited in place.
-       Lives outside #app (which is capped at 860px and centred) so it can sit
-       flush against the right edge of the window at any width. */
-    #context-backdrop {
+    /* ── Windows ──
+       Apps open in these: dragged by the title bar, resized from the corner,
+       brought to the front on any press. On a phone there's no room to
+       arrange anything, so every window simply fills the screen. */
+    #windows {
       position: fixed;
-      inset: 0;
-      background: rgba(0,0,0,0.55);
-      opacity: 0;
+      left: 0; right: 0; bottom: 0;
+      top: var(--topbar-h);
+      z-index: 10;
       pointer-events: none;
-      transition: opacity 0.2s ease;
-      z-index: 60;
     }
-    #context-backdrop.open { opacity: 1; pointer-events: auto; }
-
     .ctx-export {
-    display: block; margin-top: 14px; padding: 11px 0;
-    text-align: center; font-size: 13px; cursor: pointer;
-    color: var(--muted); text-decoration: none;
-    border: 1px solid var(--border); border-radius: 8px;
-  }
-  .ctx-export:hover { color: var(--fg); border-color: var(--accent-dim); }
-  #context-panel {
-      position: fixed;
-      top: 0; right: 0; bottom: 0;
-      width: min(460px, 100%);
-      background: var(--surface);
-      border-left: 1px solid var(--border);
+      display: block; margin-top: 14px; padding: 11px 0;
+      text-align: center; font-size: 13px; cursor: pointer;
+      color: var(--muted); text-decoration: none;
+      border: 1px solid var(--border); border-radius: 8px;
+    }
+    .ctx-export:hover { color: var(--fg); border-color: var(--accent-dim); }
+
+    .win {
+      position: absolute;
       display: flex;
       flex-direction: column;
-      transform: translateX(100%);
-      transition: transform 0.22s ease;
-      z-index: 61;
-      padding-top: env(safe-area-inset-top);
-      padding-bottom: env(safe-area-inset-bottom);
-      padding-right: env(safe-area-inset-right);
+      min-width: 300px;
+      min-height: 200px;
+      background: var(--surface);
+      border: 1px solid #26262d;
+      border-radius: 11px;
+      overflow: hidden;
+      pointer-events: auto;
+      box-shadow: 0 18px 50px rgba(0,0,0,0.5), 0 0 0 1px rgba(0,0,0,0.35);
+      transition: box-shadow 0.2s, border-color 0.2s;
     }
-    #context-panel.open { transform: translateX(0); }
+    .win[hidden], .win.minimized { display: none; }
+    .win.focused {
+      border-color: #33333c;
+      box-shadow: 0 28px 70px rgba(0,0,0,0.6), 0 0 0 1px rgba(0,0,0,0.35), 0 0 0 1px rgba(200,240,74,0.05) inset;
+    }
+    .win.opening { animation: winIn 0.2s cubic-bezier(0.2, 0.9, 0.3, 1.1); }
+    .win.closing { animation: winOut 0.14s ease-in forwards; pointer-events: none; }
+    @keyframes winIn  { from { opacity: 0; transform: scale(0.94) translateY(10px); } to { opacity: 1; transform: none; } }
+    @keyframes winOut { to   { opacity: 0; transform: scale(0.96) translateY(6px); } }
+
+    .win.max {
+      left: 0 !important; top: 0 !important;
+      width: 100% !important; height: 100% !important;
+      border-radius: 0;
+      border-width: 1px 0 0;
+    }
+    @media (max-width: 719px) {
+      .win {
+        left: 0 !important; top: 0 !important;
+        width: 100% !important; height: 100% !important;
+        min-width: 0;
+        border-radius: 0;
+        border-width: 1px 0 0;
+      }
+      .win-resize, .wl.max { display: none; }
+    }
+
+    .win-bar {
+      position: relative;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      height: 36px;
+      padding: 0 12px;
+      flex-shrink: 0;
+      background: linear-gradient(#1c1c21, #16161a);
+      border-bottom: 1px solid var(--border);
+      cursor: grab;
+      touch-action: none;
+      -webkit-user-select: none;
+      user-select: none;
+    }
+    .win.max .win-bar { cursor: default; }
+    body.wm-drag, body.wm-drag * { cursor: grabbing !important; }
+    body.wm-resize, body.wm-resize * { cursor: nwse-resize !important; }
+    /* An iframe under the pointer would swallow the move events mid-drag. */
+    body.wm-drag iframe, body.wm-resize iframe { pointer-events: none; }
+    body.wm-drag, body.wm-resize { -webkit-user-select: none; user-select: none; }
+
+    .win-lights { display: flex; gap: 7px; position: relative; z-index: 1; }
+    .wl {
+      width: 12px; height: 12px;
+      border-radius: 50%;
+      border: none;
+      padding: 0;
+      background: #34343c;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: rgba(0,0,0,0.6);
+      font-size: 9px;
+      line-height: 1;
+      transition: background 0.15s;
+    }
+    .wl::after { content: attr(data-glyph); opacity: 0; font-weight: 700; }
+    .win-lights:hover .wl::after { opacity: 1; }
+    .win.focused .wl.close, .win-lights:hover .wl.close { background: #e05555; }
+    .win.focused .wl.min,   .win-lights:hover .wl.min   { background: #e0b43c; }
+    .win.focused .wl.max,   .win-lights:hover .wl.max   { background: var(--accent-dim); }
+    .win-title {
+      position: absolute;
+      left: 80px; right: 80px;
+      text-align: center;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+      font-family: var(--mono);
+      font-size: 11px;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      color: var(--muted);
+      white-space: nowrap;
+      overflow: hidden;
+      pointer-events: none;
+    }
+    .win-title svg { width: 13px; height: 13px; flex-shrink: 0; }
+    .win.focused .win-title { color: var(--text); }
+    .win.focused .win-title svg { color: var(--accent); }
+
+    .win-body {
+      flex: 1;
+      min-height: 0;
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      background: var(--bg);
+    }
+    .win-body iframe {
+      flex: 1;
+      width: 100%;
+      border: 0;
+      display: block;
+      background: var(--bg);
+    }
+    .win-resize {
+      position: absolute;
+      right: 0; bottom: 0;
+      width: 18px; height: 18px;
+      cursor: nwse-resize;
+      touch-action: none;
+      z-index: 2;
+      background:
+        linear-gradient(135deg, transparent 0 55%, var(--muted) 55% 61%, transparent 61% 72%, var(--muted) 72% 78%, transparent 78%);
+      opacity: 0.45;
+    }
+    .win-resize:hover { opacity: 0.9; }
+    .win.max .win-resize { display: none; }
+
+    /* ── Files window ──
+       Everything in this user's files folder — the agent's memory and
+       schedule at the top, then whatever it wrote or was given. A list, and
+       one file at a time viewed or edited in place. */
+    #context-panel {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      background: var(--surface);
+      padding-bottom: env(safe-area-inset-bottom);
+    }
 
     .ctx-head {
       display: flex;
       align-items: baseline;
       gap: 9px;
-      padding: 14px 16px 12px;
+      padding: 11px 16px 10px;
       border-bottom: 1px solid var(--border);
       flex-shrink: 0;
     }
@@ -788,21 +1049,6 @@
       text-overflow: ellipsis;
       white-space: nowrap;
     }
-    #ctx-close {
-      margin-left: auto;
-      background: none;
-      border: 1px solid var(--border);
-      border-radius: var(--radius);
-      color: var(--muted);
-      font-size: 12px;
-      line-height: 1;
-      padding: 6px 9px;
-      cursor: pointer;
-      flex-shrink: 0;
-      transition: border-color 0.15s, color 0.15s;
-    }
-    #ctx-close:hover { border-color: var(--accent-dim); color: var(--accent); }
-
     #ctx-text {
       flex: 1;
       width: 100%;
@@ -950,6 +1196,260 @@
     #ctx-delete:hover:not(:disabled) { border-color: var(--err); color: var(--err); }
     #ctx-delete:disabled { opacity: 0.35; cursor: default; }
 
+    /* ── Agent browser ──
+       A replay of the agent's browser tools, not a browser: the page is a few
+       dozen plain elements built from the tool's own result (title, and the
+       buttons/links/inputs it reported), laid out at a fixed 760px and scaled
+       to fit. Everything that moves — cursor, scroll, progress, scan — moves
+       by transform or opacity, so the compositor does the work. */
+    #win-agent .win-body { background: #0b0b0d; }
+    .ab-live {
+      width: 6px; height: 6px; border-radius: 50%;
+      background: var(--muted);
+      flex-shrink: 0;
+    }
+    #win-agent.working .ab-live { background: var(--accent); box-shadow: 0 0 6px var(--accent); animation: pulse 1.6s ease-in-out infinite; }
+
+    .ab-chrome {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 7px 10px;
+      background: #141418;
+      border-bottom: 1px solid var(--border);
+      flex-shrink: 0;
+    }
+    .ab-nav { display: flex; gap: 9px; color: var(--muted); font-size: 12px; line-height: 1; }
+    .ab-addr {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 11px;
+      background: #0d0d0f;
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--text);
+      white-space: nowrap;
+      overflow: hidden;
+      transition: border-color 0.15s;
+    }
+    .ab-addr svg { width: 11px; height: 11px; flex-shrink: 0; color: var(--muted); }
+    .ab-url { overflow: hidden; text-overflow: ellipsis; }
+    .ab-addr.editing { border-color: var(--accent-dim); }
+    .ab-caret { display: none; width: 1px; height: 12px; background: var(--accent); flex-shrink: 0; animation: caret 0.9s steps(1) infinite; }
+    .ab-addr.editing .ab-caret { display: block; }
+    @keyframes caret { 50% { opacity: 0; } }
+
+    .ab-view {
+      position: relative;
+      flex: 1;
+      min-height: 0;
+      overflow: hidden;
+      background: #111114;
+      contain: strict;
+    }
+    .ab-progress {
+      position: absolute;
+      left: 0; top: 0;
+      width: 100%; height: 2px;
+      background: var(--accent);
+      box-shadow: 0 0 8px var(--accent);
+      transform-origin: 0 50%;
+      transform: scaleX(0);
+      opacity: 0;
+      z-index: 4;
+    }
+    .ab-progress.run  { opacity: 1; transform: scaleX(0.75); transition: transform 2.4s cubic-bezier(0.1, 0.7, 0.2, 1), opacity 0.1s; }
+    .ab-progress.done { opacity: 0; transform: scaleX(1); transition: transform 0.25s ease-out, opacity 0.3s ease 0.25s; }
+
+    .ab-scan {
+      position: absolute;
+      left: 0; right: 0; top: 0;
+      height: 45%;
+      background: linear-gradient(to bottom, transparent, rgba(200,240,74,0.09) 70%, rgba(200,240,74,0.35) 99%, transparent);
+      transform: translateY(-100%);
+      opacity: 0;
+      pointer-events: none;
+      z-index: 3;
+    }
+    .ab-scan.on { opacity: 1; animation: abScan 1.5s ease-in-out infinite; }
+    @keyframes abScan { from { transform: translateY(-100%); } to { transform: translateY(230%); } }
+
+    .ab-cursor {
+      position: absolute;
+      left: 0; top: 0;
+      width: 18px; height: 18px;
+      z-index: 5;
+      opacity: 0;
+      pointer-events: none;
+      transform: translate(40px, 40px);
+      transition: transform 0.6s cubic-bezier(0.3, 0.75, 0.2, 1), opacity 0.25s;
+      filter: drop-shadow(0 2px 3px rgba(0,0,0,0.6));
+    }
+    .ab-cursor.on { opacity: 1; }
+    .ab-cursor svg { width: 18px; height: 18px; display: block; }
+    .ab-ripple {
+      position: absolute;
+      left: -14px; top: -14px;
+      width: 28px; height: 28px;
+      border-radius: 50%;
+      border: 2px solid var(--accent);
+      opacity: 0;
+      pointer-events: none;
+      z-index: 4;
+    }
+    .ab-ripple.go { animation: abRipple 0.45s ease-out; }
+    @keyframes abRipple { from { opacity: 0.9; scale: 0.3; } to { opacity: 0; scale: 1.4; } }
+
+    .ab-status {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      padding: 5px 11px;
+      border-top: 1px solid var(--border);
+      background: #141418;
+      font-family: var(--mono);
+      font-size: 10px;
+      color: var(--muted);
+      white-space: nowrap;
+      overflow: hidden;
+      flex-shrink: 0;
+    }
+    .ab-status span:last-child { overflow: hidden; text-overflow: ellipsis; }
+
+    /* The pretend page. Its hue comes from the site's name, so each site
+       looks a little different without anything being fetched. */
+    .abp {
+      position: absolute;
+      left: 0; top: 0;
+      width: 760px;
+      padding-bottom: 40px;
+      transform-origin: 0 0;
+      transition: transform 0.5s cubic-bezier(0.3, 0.7, 0.2, 1), opacity 0.2s;
+      color: #d6d6dc;
+      font-family: var(--sans);
+      font-size: 14px;
+      animation: abpIn 0.28s ease-out;
+    }
+    .abp.leaving { opacity: 0; }
+    @keyframes abpIn { from { opacity: 0; } to { opacity: 1; } }
+    .abp-top {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      height: 56px;
+      padding: 0 28px;
+      background: hsl(var(--h) 28% 13%);
+      border-bottom: 1px solid hsl(var(--h) 28% 20%);
+    }
+    .abp-logo {
+      width: 28px; height: 28px;
+      border-radius: 8px;
+      display: flex; align-items: center; justify-content: center;
+      background: hsl(var(--h) 62% 58%);
+      color: #111;
+      font-weight: 700;
+      font-size: 15px;
+      text-transform: uppercase;
+      flex-shrink: 0;
+    }
+    .abp-site { font-weight: 700; font-size: 15px; color: #f0f0f3; white-space: nowrap; }
+    .abp-navlinks { margin-left: auto; display: flex; gap: 18px; font-size: 13px; color: hsl(var(--h) 25% 72%); white-space: nowrap; overflow: hidden; }
+    .abp-hero { padding: 34px 28px 14px; }
+    .abp-hero h1 { font-size: 30px; line-height: 1.2; font-weight: 700; color: #f4f4f6; margin-bottom: 14px; overflow-wrap: anywhere; }
+    .abp-body { padding: 8px 28px; display: grid; grid-template-columns: 1fr 1fr; gap: 12px 26px; align-items: start; }
+    .abp-wide { grid-column: 1 / -1; }
+    .abp-line { height: 10px; border-radius: 5px; background: #25252b; margin: 9px 0; }
+    .abp-link {
+      font-size: 15px;
+      color: hsl(var(--h) 72% 72%);
+      text-decoration: underline;
+      text-underline-offset: 3px;
+      padding: 5px 0;
+      overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    }
+    .abp-btn {
+      justify-self: start;
+      max-width: 100%;
+      padding: 10px 18px;
+      border-radius: 9px;
+      background: hsl(var(--h) 62% 58%);
+      color: #101012;
+      font-weight: 600;
+      font-size: 14px;
+      overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    }
+    .abp-input {
+      display: flex;
+      align-items: center;
+      min-height: 42px;
+      padding: 0 14px;
+      border: 1px solid #3a3a44;
+      border-radius: 9px;
+      background: #0c0c0f;
+      font-size: 14px;
+      color: #77777f;
+      overflow: hidden; white-space: nowrap;
+    }
+    .abp-input .val { color: #f0f0f3; }
+    .abp-input.focus { border-color: hsl(var(--h) 62% 58%); box-shadow: 0 0 0 3px hsl(var(--h) 62% 58% / 0.2); }
+    .hit { transition: transform 0.12s, filter 0.12s, outline-color 0.2s; outline: 2px solid transparent; outline-offset: 3px; border-radius: 6px; }
+    .hit.target  { outline-color: var(--accent); }
+    .hit.pressed { transform: scale(0.95); filter: brightness(1.25); }
+    /* Loading: one sheen crossing the page, not one per block. */
+    .abp.loading::after {
+      content: '';
+      position: absolute;
+      top: 0; bottom: 0; left: 0;
+      width: 45%;
+      background: linear-gradient(90deg, transparent, rgba(255,255,255,0.045), transparent);
+      animation: abSheen 1.2s ease-in-out infinite;
+    }
+    @keyframes abSheen { from { transform: translateX(-100%); } to { transform: translateX(330%); } }
+    .abp-error { padding: 80px 60px; text-align: center; }
+    .abp-error .big { font-size: 46px; margin-bottom: 14px; }
+    .abp-error h1 { font-size: 22px; margin-bottom: 10px; color: #f0f0f3; }
+    .abp-error p { font-family: var(--mono); font-size: 12px; color: #88888f; line-height: 1.6; overflow-wrap: anywhere; }
+    /* Search results page. */
+    .abp-sbar { display: flex; align-items: center; gap: 16px; padding: 22px 28px 16px; border-bottom: 1px solid #222228; }
+    .abp-sbar .abp-input { flex: 1; border-radius: 999px; }
+    .abp-results { padding: 10px 28px; }
+    .abp-result { padding: 12px 0; }
+    .abp-r-url { font-family: var(--mono); font-size: 11.5px; color: #7fb069; margin-bottom: 3px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .abp-r-title { font-size: 17px; color: hsl(var(--h) 72% 74%); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .abp-result .abp-line { width: 88%; margin: 7px 0 0; }
+
+    /* Where the agent's browser lives on a phone: a picture-in-picture card
+       in the corner, rather than a sheet over the chat it's working for. */
+    @media (max-width: 719px) {
+      #win-agent.win {
+        left: auto !important; right: 8px;
+        top: 8px !important;
+        width: min(320px, calc(100% - 16px)) !important;
+        height: 236px !important;
+        border-radius: 11px;
+        border-width: 1px;
+      }
+    }
+
+    .app-icon.launch .app-tile { animation: iconLaunch 0.7s cubic-bezier(0.3, 0.7, 0.3, 1); }
+    @keyframes iconLaunch {
+      0%, 100% { transform: none; }
+      35% { transform: translateY(-10px) scale(1.08); }
+      65% { transform: translateY(0) scale(0.97); }
+    }
+
+    /* Softer corners inside the floating composer. */
+    #user-input, #send-btn, #stop-btn, #upload-btn, #file-preview { border-radius: 9px; }
+    #user-input { background: rgba(13,13,15,0.7); }
+
+    /* Leaving for the user picker. */
+    body.leaving #desktop, body.leaving #windows { opacity: 0; transform: scale(0.985); transition: opacity 0.2s ease, transform 0.2s ease; }
+
   </style>
 </head>
 <body>
@@ -960,97 +1460,209 @@
   <div class="splash-sub">an AI agent that doesn't burn your money</div>
 </div>
 
-<div id="app">
-  <header>
-    <div class="header-icon">
-      <img src="https://freeclaw.eedeb.dev/eagle.png" alt="FreeClaw"/>
-    </div>
-    <div class="header-dot"></div>
-    <div class="header-title">
-      <h1 id="chat-user-name">FreeClaw</h1>
-      <span class="header-tagline" id="chat-title">an AI agent that doesn't burn your money</span>
-    </div>
-    <div class="header-right">
-      <span id="token-count">~0 tokens</span>
-      <a id="browser-btn" href="/browser" title="Browser" style="display:none">🌐</a>
-      <button id="context-btn" title="Files">🗂</button>
-      <a id="settings-btn" href="/settings" title="Settings">⚙</a>
-      <button id="home-btn" title="Back to users">⌂</button>
-      <button id="reset-btn">reset</button>
-    </div>
-  </header>
+<!-- App glyphs, drawn once and reused by the icons, window titles and task pills. -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-browser" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+    <circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3c2.6 2.6 3.8 5.6 3.8 9s-1.2 6.4-3.8 9c-2.6-2.6-3.8-5.6-3.8-9S9.4 5.6 12 3z"/>
+  </symbol>
+  <symbol id="i-files" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M3 7.5A2.5 2.5 0 0 1 5.5 5H9l2 2.2h7.5A2.5 2.5 0 0 1 21 9.7v7.8a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5z"/><path d="M3 10.5h18"/>
+  </symbol>
+  <symbol id="i-settings" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="18" r="2"/>
+  </symbol>
+  <symbol id="i-agent" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M20 11.5V7a2.5 2.5 0 0 0-2.5-2.5h-12A2.5 2.5 0 0 0 3 7v10a2.5 2.5 0 0 0 2.5 2.5H11"/><path d="M3 9h17"/><path d="m14 13 7 2.6-3 1.1-1.1 3z"/>
+  </symbol>
+  <symbol id="i-home" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M3.5 11 12 4l8.5 7"/><path d="M5.5 9.5V20h13V9.5"/><path d="M10 20v-5.5h4V20"/>
+  </symbol>
+</svg>
 
-  <div id="messages">
-    <div id="empty-state">
-      <div class="eagle-wrap"><img src="https://freeclaw.eedeb.dev/eagle.png" alt=""/></div>
-      <div class="empty-name">FreeClaw</div>
-      <div class="empty-sub">search the web · run bash<br>connect MCP tools · write files</div>
-    </div>
+<header id="topbar">
+  <div class="header-icon">
+    <img src="https://freeclaw.eedeb.dev/eagle.png" alt="FreeClaw"/>
+  </div>
+  <div class="header-dot"></div>
+  <div class="header-title">
+    <h1 id="chat-user-name">FreeClaw</h1>
+    <span class="header-tagline" id="chat-title">an AI agent that doesn't burn your money</span>
+  </div>
+  <nav id="tasks" aria-label="Open windows"></nav>
+  <div class="header-right">
+    <span id="token-count">~0 tokens</span>
+    <button id="reset-btn">reset</button>
+    <span id="clock"></span>
+  </div>
+</header>
+
+<div id="desktop">
+  <div id="wallpaper" aria-hidden="true">
+    <div class="eagle-wrap"><img src="https://freeclaw.eedeb.dev/eagle.png" alt=""/></div>
+    <div class="empty-name">FreeClaw</div>
+    <div class="empty-sub">search the web · run bash<br>connect MCP tools · write files</div>
   </div>
 
-  <div id="input-area">
-    <div id="file-preview">
-      <div id="file-preview-bar"></div>
-      <span id="file-preview-name">filename.txt</span>
-      <span id="file-preview-status">ready</span>
-      <button id="file-remove-btn" title="Remove file">✕</button>
+  <!-- Double-click to open (a tap on touch screens); drag to rearrange. -->
+  <div id="icons">
+    <button class="app-icon" id="icon-browser" data-app="browser" title="Browser" hidden>
+      <span class="app-tile"><svg><use href="#i-browser"/></svg></span>
+      <span class="app-label">Browser</span>
+    </button>
+    <button class="app-icon" id="icon-files" data-app="files" title="Files">
+      <span class="app-tile"><svg><use href="#i-files"/></svg></span>
+      <span class="app-label">Files</span>
+    </button>
+    <button class="app-icon" id="icon-settings" data-app="settings" title="Settings">
+      <span class="app-tile"><svg><use href="#i-settings"/></svg></span>
+      <span class="app-label">Settings</span>
+    </button>
+    <button class="app-icon" id="icon-home" data-app="home" title="Back to users">
+      <span class="app-tile"><svg><use href="#i-home"/></svg></span>
+      <span class="app-label">Home</span>
+    </button>
+  </div>
+
+  <div id="chat">
+    <div id="messages">
+      <div id="empty-state"></div>
     </div>
-    <div id="input-row">
-      <button id="upload-btn" title="Attach file">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <line x1="12" y1="5" x2="12" y2="19"/>
-          <line x1="5" y1="12" x2="19" y2="12"/>
-        </svg>
-      </button>
-      <input type="file" id="file-input" style="display:none"/>
-      <textarea id="user-input" placeholder="Ask anything…" rows="1"></textarea>
-      <button id="send-btn" title="Send">
-        <svg viewBox="0 0 24 24" fill="none" stroke="#0d0d0f" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
-          <line x1="12" y1="19" x2="12" y2="5"/>
-          <polyline points="5 12 12 5 19 12"/>
-        </svg>
-      </button>
-      <button id="stop-btn" title="Stop generating">
-        <svg viewBox="0 0 24 24" fill="#0d0d0f" aria-hidden="true">
-          <rect x="7" y="7" width="10" height="10" rx="1.5"/>
-        </svg>
-      </button>
+
+    <div id="input-area">
+      <div id="file-preview">
+        <div id="file-preview-bar"></div>
+        <span id="file-preview-name">filename.txt</span>
+        <span id="file-preview-status">ready</span>
+        <button id="file-remove-btn" title="Remove file">✕</button>
+      </div>
+      <div id="input-row">
+        <button id="upload-btn" title="Attach file">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="12" y1="5" x2="12" y2="19"/>
+            <line x1="5" y1="12" x2="19" y2="12"/>
+          </svg>
+        </button>
+        <input type="file" id="file-input" style="display:none"/>
+        <textarea id="user-input" placeholder="Ask anything…" rows="1"></textarea>
+        <button id="send-btn" title="Send">
+          <svg viewBox="0 0 24 24" fill="none" stroke="#0d0d0f" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="12" y1="19" x2="12" y2="5"/>
+            <polyline points="5 12 12 5 19 12"/>
+          </svg>
+        </button>
+        <button id="stop-btn" title="Stop generating">
+          <svg viewBox="0 0 24 24" fill="#0d0d0f" aria-hidden="true">
+            <rect x="7" y="7" width="10" height="10" rx="1.5"/>
+          </svg>
+        </button>
+      </div>
     </div>
   </div>
 </div>
 
-<div id="context-backdrop"></div>
-<aside id="context-panel" aria-hidden="true" aria-label="Files">
-  <div class="ctx-head">
-    <button id="ctx-back" title="Back to files" hidden>←</button>
-    <span class="ctx-title" id="ctx-title">files</span>
-    <span class="ctx-user" id="ctx-user"></span>
-    <button id="ctx-close" title="Close">✕</button>
-  </div>
+<div id="windows">
+  <!-- Browser and Settings are their own pages, loaded into a frame the first
+       time the window opens and dropped again when it closes. -->
+  <section class="win" id="win-browser" data-app="browser" hidden aria-label="Browser">
+    <div class="win-bar">
+      <div class="win-lights">
+        <button class="wl close" data-glyph="×" title="Close"></button>
+        <button class="wl min" data-glyph="–" title="Minimize"></button>
+        <button class="wl max" data-glyph="+" title="Maximize"></button>
+      </div>
+      <div class="win-title"><svg><use href="#i-browser"/></svg>Browser</div>
+    </div>
+    <div class="win-body"></div>
+    <div class="win-resize"></div>
+  </section>
 
-  <div id="ctx-list-view">
-    <ul id="ctx-list"></ul>
-    <div id="ctx-list-empty" hidden></div>
-    <!-- Everything this profile is, as a zip: the conversation, context.md,
-         ping.md, uploads and the MCP choices. A plain link, not a fetch, so
-         the browser handles the download itself and a 40MB profile never has
-         to sit in a JS blob first. -->
-    <a id="ctx-export" class="ctx-export" download>Download everything (.zip)</a>
-  </div>
+  <section class="win" id="win-settings" data-app="settings" hidden aria-label="Settings">
+    <div class="win-bar">
+      <div class="win-lights">
+        <button class="wl close" data-glyph="×" title="Close"></button>
+        <button class="wl min" data-glyph="–" title="Minimize"></button>
+        <button class="wl max" data-glyph="+" title="Maximize"></button>
+      </div>
+      <div class="win-title"><svg><use href="#i-settings"/></svg>Settings</div>
+    </div>
+    <div class="win-body"></div>
+    <div class="win-resize"></div>
+  </section>
 
-  <div id="ctx-file-view" hidden>
-    <textarea id="ctx-text" spellcheck="false" autocapitalize="off" autocorrect="off"
-              placeholder="Loading…" hidden></textarea>
-    <div id="ctx-image-wrap" hidden><img id="ctx-image" alt=""/></div>
-    <div id="ctx-binary" hidden></div>
-  </div>
+  <!-- Opens itself while the agent uses its browser tools, and replays what
+       they did. Nothing in here is a real page. -->
+  <section class="win" id="win-agent" data-app="agent" hidden aria-label="Agent browser">
+    <div class="win-bar">
+      <div class="win-lights">
+        <button class="wl close" data-glyph="×" title="Close"></button>
+        <button class="wl min" data-glyph="–" title="Minimize"></button>
+        <button class="wl max" data-glyph="+" title="Maximize"></button>
+      </div>
+      <div class="win-title"><span class="ab-live"></span>Agent browser</div>
+    </div>
+    <div class="win-body">
+      <div class="ab-chrome">
+        <div class="ab-nav" aria-hidden="true"><span>←</span><span>→</span><span>↻</span></div>
+        <div class="ab-addr">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>
+          <span class="ab-url"></span><span class="ab-caret"></span>
+        </div>
+      </div>
+      <div class="ab-view">
+        <div class="ab-progress"></div>
+        <div class="ab-scan"></div>
+        <div class="ab-ripple"></div>
+        <div class="ab-cursor"><svg viewBox="0 0 24 24"><path d="M5 3l14 8.2-6.3 1.4 3.6 6.9-2.6 1.3-3.6-6.9L5 18.5z" fill="#fff" stroke="#111" stroke-width="1.4" stroke-linejoin="round"/></svg></div>
+      </div>
+      <div class="ab-status"><span class="ab-live"></span><span class="ab-status-text">Waiting for the agent…</span></div>
+    </div>
+    <div class="win-resize"></div>
+  </section>
 
-  <div class="ctx-foot">
-    <span id="ctx-status"></span>
-    <button id="ctx-delete" hidden>delete</button>
-    <button id="ctx-save" hidden>save</button>
-  </div>
-</aside>
+  <section class="win" id="win-files" data-app="files" hidden aria-label="Files">
+    <div class="win-bar">
+      <div class="win-lights">
+        <button class="wl close" data-glyph="×" title="Close"></button>
+        <button class="wl min" data-glyph="–" title="Minimize"></button>
+        <button class="wl max" data-glyph="+" title="Maximize"></button>
+      </div>
+      <div class="win-title"><svg><use href="#i-files"/></svg>Files</div>
+    </div>
+    <div class="win-body">
+      <div id="context-panel">
+        <div class="ctx-head">
+          <button id="ctx-back" title="Back to files" hidden>←</button>
+          <span class="ctx-title" id="ctx-title">files</span>
+          <span class="ctx-user" id="ctx-user"></span>
+        </div>
+
+        <div id="ctx-list-view">
+          <ul id="ctx-list"></ul>
+          <div id="ctx-list-empty" hidden></div>
+          <!-- Everything this profile is, as a zip: the conversation, context.md,
+               ping.md, uploads and the MCP choices. A plain link, not a fetch, so
+               the browser handles the download itself and a 40MB profile never has
+               to sit in a JS blob first. -->
+          <a id="ctx-export" class="ctx-export" download hidden>Download everything (.zip)</a>
+        </div>
+
+        <div id="ctx-file-view" hidden>
+          <textarea id="ctx-text" spellcheck="false" autocapitalize="off" autocorrect="off"
+                    placeholder="Loading…" hidden></textarea>
+          <div id="ctx-image-wrap" hidden><img id="ctx-image" alt=""/></div>
+          <div id="ctx-binary" hidden></div>
+        </div>
+
+        <div class="ctx-foot">
+          <span id="ctx-status"></span>
+          <button id="ctx-delete" hidden>delete</button>
+          <button id="ctx-save" hidden>save</button>
+        </div>
+      </div>
+    </div>
+    <div class="win-resize"></div>
+  </section>
+</div>
 
 <script>
   const messagesEl  = document.getElementById('messages');
@@ -1059,7 +1671,6 @@
   const stopBtn     = document.getElementById('stop-btn');
   const countEl     = document.getElementById('token-count');
   const resetBtn    = document.getElementById('reset-btn');
-  const homeBtn     = document.getElementById('home-btn');
   const chatUserEl  = document.getElementById('chat-user-name');
   const chatTitleEl = document.getElementById('chat-title');
   const splash      = document.getElementById('splash');
@@ -1569,6 +2180,13 @@
     open.target = '_blank';
     open.rel = 'noopener';
     open.textContent = 'Sign in ↗';
+    // On the desktop it opens in the Browser window instead. The href stays
+    // real, so a middle-click or ctrl-click still gets a tab of its own.
+    open.addEventListener('click', (e) => {
+      if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+      e.preventDefault();
+      openApp('browser', { src: open.getAttribute('href') });
+    });
     actions.appendChild(open);
 
     if (pending) {
@@ -1940,6 +2558,7 @@
             dropLiveBubble();
             if (thinking.parentNode) thinking.remove();
             activeToolIndicator = addToolLive(evt.name);
+            agentBrowser.call(evt.name, evt.arguments);
 
             // open_url runs entirely client-side: the backend can't reach
             // the user's browser, so it just reports the url in
@@ -2012,6 +2631,7 @@
             if (liveWrap) updateLiveLabel(liveWrap, currentProvider, evt, currentIntent);
 
           } else if (evt.type === 'tool_result') {
+            agentBrowser.result(evt.name, evt.result);
             if (activeToolIndicator) {
               markToolLiveDone(activeToolIndicator, evt.name);
               activeToolIndicator = null;
@@ -2086,6 +2706,7 @@
       addMessage('agent', '**Connection error.** Is the server running?');
     }
 
+    agentBrowser.turnEnd();
     setBusy(false);
     if (!isStandalone) inputEl.focus();
   }
@@ -2106,35 +2727,32 @@
     showEmptyState();
   });
 
-  homeBtn.addEventListener('click', () => { window.location.href = (window.__FC_PREFIX || '') + '/'; });
-
   // ── Load the conversation this session is currently pointed at ───
   let lastUpdatedAt = null;
 
-  // The browser link is only useful once the shadow-web server is switched on
+  // The browser app is only useful once the shadow-web server is switched on
   // *and* its Chromium has finished downloading — before that the page it
-  // points at can't open anything. Checked once per load rather than polled:
-  // enabling the server is a Settings action, and Settings reloads this page.
+  // opens can't show anything. Checked once per load rather than polled, and
+  // again whenever the Settings window closes, since that's where it's
+  // switched on.
   let browserLinkChecked = false;
   async function showBrowserLink(user) {
     if (browserLinkChecked || !user) return;
     browserLinkChecked = true;
-    const btn = document.getElementById('browser-btn');
-    if (!btn) return;
+    const icon = document.getElementById('icon-browser');
+    if (!icon) return;
     try {
       const res = await fetch('/api/mcp');
       if (!res.ok) return;
       const servers = (await res.json()).servers || [];
+      agentBrowser.setServers(servers.filter(s => s.browser).map(s => s.name));
       const ready = servers.some(s => s.browser && s.enabled !== false
                                    && s.browser.status === 'ready');
-      if (!ready) return;
-      // Prefixed when a host serves this FreeClaw under a path (see
-      // src/browser_mcp_shim.py); empty string on a normal install. The
-      // literal href in the markup above is rewritten by the host's proxy,
-      // but this one is assigned after that, so it has to do it itself.
-      btn.href = (window.__FC_PREFIX || '') + '/browser?user=' + encodeURIComponent(user);
-      btn.style.display = '';
-    } catch (e) { /* the link is a convenience; never break the chat over it */ }
+      if (icon.hidden === ready) {
+        icon.hidden = !ready;
+        layoutIcons();
+      }
+    } catch (e) { /* the icon is a convenience; never break the chat over it */ }
   }
 
   function applyConversation(data) {
@@ -2216,10 +2834,6 @@
   // refreshes the running conversation's system message on the way, so an
   // edit lands on the very next turn rather than waiting for a reset.
   const ctxExport    = document.getElementById('ctx-export');
-  const ctxBtn       = document.getElementById('context-btn');
-  const ctxPanel     = document.getElementById('context-panel');
-  const ctxBackdrop  = document.getElementById('context-backdrop');
-  const ctxClose     = document.getElementById('ctx-close');
   const ctxBack      = document.getElementById('ctx-back');
   const ctxHeading   = document.getElementById('ctx-title');
   const ctxListView  = document.getElementById('ctx-list-view');
@@ -2470,33 +3084,26 @@
   }
 
   // ── open / close ──
+  // The Files window's own lifecycle hooks, called by the window manager
+  // below: a fresh list each time it opens, and a chance to keep unsaved
+  // text before it closes.
   function ctxConfirmLeave() {
     return !ctxDirty()
       || confirm('Discard unsaved changes to ' + ctxOpenFile.name + '?');
   }
 
   function ctxOpen() {
-    ctxPanel.classList.add('open');
-    ctxBackdrop.classList.add('open');
-    ctxPanel.setAttribute('aria-hidden', 'false');
     ctxShowList();
   }
 
   function ctxClosePanel() {
-    if (!ctxConfirmLeave()) return;
-    ctxPanel.classList.remove('open');
-    ctxBackdrop.classList.remove('open');
-    ctxPanel.setAttribute('aria-hidden', 'true');
+    if (!ctxConfirmLeave()) return false;
     ctxImage.removeAttribute('src');
     ctxOpenFile = null;
     ctxOriginal = '';
+    return true;
   }
 
-  ctxBtn.addEventListener('click', () => {
-    if (ctxPanel.classList.contains('open')) ctxClosePanel(); else ctxOpen();
-  });
-  ctxClose.addEventListener('click', ctxClosePanel);
-  ctxBackdrop.addEventListener('click', ctxClosePanel);
   ctxBack.addEventListener('click', () => { if (ctxConfirmLeave()) ctxShowList(); });
   ctxSave.addEventListener('click', ctxDoSave);
   ctxDelete.addEventListener('click', ctxDoDelete);
@@ -2507,11 +3114,12 @@
   ctxText.addEventListener('keydown', e => {
     if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') { e.preventDefault(); ctxDoSave(); }
   });
-  // Escape backs out one level at a time: open file → list → closed.
+  // Escape backs out one level at a time: open file → list → closed. Only
+  // while Files is the window in front.
   document.addEventListener('keydown', e => {
-    if (e.key !== 'Escape' || !ctxPanel.classList.contains('open')) return;
+    if (e.key !== 'Escape' || wm.focused !== 'files') return;
     if (ctxOpenFile) { if (ctxConfirmLeave()) ctxShowList(); }
-    else ctxClosePanel();
+    else closeApp('files');
   });
   // Nothing else on the page can move these files mid-edit except the agent
   // itself (add_context, edit_file), and clobbering that silently would lose
@@ -2524,8 +3132,996 @@
   if (window.visualViewport) {
     window.visualViewport.addEventListener('resize', () => {
       messagesEl.scrollTop = messagesEl.scrollHeight;
+      scheduleLayout();
     });
   }
+
+  // ══ Desktop ═══════════════════════════════════════════════════════
+  // Purely presentation: app icons on the wallpaper, apps in windows. Nothing
+  // below talks to the server except by loading the Browser and Settings
+  // pages into frames.
+
+  const iconsEl   = document.getElementById('icons');
+  const chatEl    = document.getElementById('chat');
+  const inputArea = document.getElementById('input-area');
+  const tasksEl   = document.getElementById('tasks');
+  const clockEl   = document.getElementById('clock');
+  const rootStyle = document.documentElement.style;
+
+  // Small wrappers: storage can be missing or throw (private windows,
+  // blocked site data), and nothing here is worth failing over.
+  function loadPref(key) {
+    try { return JSON.parse(localStorage.getItem(key) || 'null') || {}; } catch (_) { return {}; }
+  }
+  function savePref(key, value) {
+    try { localStorage.setItem(key, JSON.stringify(value)); } catch (_) { /* per-browser nicety only */ }
+  }
+
+  // ── Menu bar clock ──
+  function tickClock() {
+    clockEl.textContent = new Date().toLocaleString([], {
+      weekday: 'short', hour: 'numeric', minute: '2-digit',
+    });
+  }
+  tickClock();
+  setInterval(tickClock, 15000);
+
+  // ── Icons ──────────────────────────────────────────────────────────
+  // Each icon has a home spot — scattered by default, or wherever it was last
+  // dragged — stored as fractions of the desktop so it survives a resize.
+  // When the thread grows over an icon, the icon steps aside into the margin
+  // next to the chat column; when there's no margin wide enough (a phone),
+  // all the icons line up in a row under the menu bar instead and the chat
+  // column starts below them.
+  const ICON_HOME = {
+    browser:  [0.22, 0.20],
+    files:    [0.76, 0.16],
+    settings: [0.31, 0.50],
+    home:     [0.69, 0.46],
+  };
+  // A phone has no room around the wallpaper mark, so the corners.
+  const ICON_HOME_NARROW = {
+    browser:  [0.20, 0.10],
+    files:    [0.80, 0.14],
+    settings: [0.22, 0.86],
+    home:     [0.78, 0.82],
+  };
+  const iconPos = loadPref('fc-icon-pos');
+  const ICON_GAP = 12;
+
+  const iconEls = () => [...iconsEl.querySelectorAll('.app-icon')].filter(el => !el.hidden);
+
+  function setIconXY(el, x, y) {
+    el._x = x; el._y = y;
+    el.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`;
+  }
+
+  const overlaps = (a, b, pad) =>
+    a.x < b.x + b.w + pad && a.x + a.w + pad > b.x &&
+    a.y < b.y + b.h + pad && a.y + a.h + pad > b.y;
+
+  let layoutQueued = false;
+  function scheduleLayout() {
+    if (layoutQueued) return;
+    layoutQueued = true;
+    requestAnimationFrame(() => { layoutQueued = false; layoutIcons(); });
+  }
+
+  function layoutIcons() {
+    const icons = iconEls();
+    if (!icons.length) return;
+    const topbarH = document.getElementById('topbar').offsetHeight;
+    const W = window.innerWidth;
+    const iw = icons[0].offsetWidth || 86;
+    const hasThread = document.body.classList.contains('thread');
+    const colW = chatEl.offsetWidth;
+    const gutter = (W - colW) / 2;
+    const stepAside = gutter >= iw + 16;
+
+    // No room beside the column: a tidy row under the menu bar, and the chat
+    // column starts beneath it so nothing is ever underneath the thread.
+    const strip = hasThread && !stepAside;
+    icons.forEach(el => el.classList.toggle('compact', strip));
+    if (strip) {
+      const w = icons[0].offsetWidth, h = icons[0].offsetHeight;
+      const gap = 6;
+      const total = icons.length * w + (icons.length - 1) * gap;
+      let x = Math.max(8, (W - total) / 2);
+      icons.forEach(el => { setIconXY(el, x, topbarH + 6); x += w + gap; });
+      rootStyle.setProperty('--chat-top', (topbarH + h + 10) + 'px');
+      return;
+    }
+    rootStyle.setProperty('--chat-top', 'var(--topbar-h)');
+
+    const ih = icons[0].offsetHeight;
+    const b = {
+      left: 8, right: W - 8,
+      top: topbarH + 10,
+      bottom: inputArea.getBoundingClientRect().top - 10,
+    };
+    const clampX = x => Math.min(Math.max(x, b.left), b.right - iw);
+    const clampY = y => Math.min(Math.max(y, b.top), Math.max(b.top, b.bottom - ih));
+
+    // Home spots first.
+    const defaults = W < 720 ? ICON_HOME_NARROW : ICON_HOME;
+    const placed = icons.map(el => {
+      const [fx, fy] = iconPos[el.dataset.app] || defaults[el.dataset.app] || [0.5, 0.5];
+      return {
+        el,
+        x: clampX(b.left + fx * (b.right - b.left) - iw / 2),
+        y: clampY(b.top + fy * (b.bottom - b.top) - ih / 2),
+        w: iw, h: ih,
+      };
+    });
+
+    // Then out of the thread's way: into the margin on whichever side of the
+    // column the icon was already nearer.
+    if (hasThread) {
+      const col = chatEl.getBoundingClientRect();
+      const msg = messagesEl.getBoundingClientRect();
+      const thread = { x: col.left, y: msg.top, w: col.width, h: b.bottom - msg.top + 10 };
+      for (const p of placed) {
+        if (!overlaps(p, thread, ICON_GAP)) continue;
+        p.x = (p.x + iw / 2 < W / 2)
+          ? Math.max(b.left, col.left - iw - 18)
+          : Math.min(b.right - iw, col.right + 18);
+      }
+    }
+
+    // Finally, no two icons on top of each other: sweep top to bottom pushing
+    // later ones down, and if that runs off the bottom, back up again.
+    placed.sort((a, c) => a.y - c.y);
+    for (let pass = 0; pass < 3; pass++) {
+      for (let i = 0; i < placed.length; i++) {
+        for (let j = 0; j < i; j++) {
+          const a = placed[j], c = placed[i];
+          if (overlaps(a, c, 4)) c.y = a.y + a.h + 8;
+        }
+        if (placed[i].y > b.bottom - ih) {
+          placed[i].y = b.bottom - ih;
+          for (let j = i - 1; j >= 0; j--) {
+            const a = placed[j], c = placed[j + 1];
+            if (overlaps(a, c, 4)) a.y = Math.max(b.top, c.y - a.h - 8);
+          }
+        }
+      }
+    }
+    placed.forEach(p => setIconXY(p.el, p.x, p.y));
+  }
+
+  // Whether there's a thread to make room for. showEmptyState() leaves only
+  // the #empty-state marker behind; anything else means a conversation.
+  function syncThreadState() {
+    const has = [...messagesEl.children].some(c => c.id !== 'empty-state');
+    if (document.body.classList.contains('thread') !== has) {
+      document.body.classList.toggle('thread', has);
+    }
+    scheduleLayout();
+  }
+  new MutationObserver(syncThreadState).observe(messagesEl, { childList: true });
+  if (window.ResizeObserver) {
+    // The thread climbing as replies stream in, the composer growing a line.
+    const ro = new ResizeObserver(scheduleLayout);
+    ro.observe(messagesEl);
+    ro.observe(inputArea);
+  }
+  window.addEventListener('resize', () => { scheduleLayout(); clampAllWindows(); });
+
+  // Click selects, double-click opens — a tap opens straight away on touch.
+  // Drag to move; the new spot is remembered in this browser.
+  function selectIcon(el) {
+    iconsEl.querySelectorAll('.app-icon.selected').forEach(i => { if (i !== el) i.classList.remove('selected'); });
+    if (el) el.classList.add('selected');
+  }
+  document.getElementById('desktop').addEventListener('pointerdown', e => {
+    if (!e.target.closest('.app-icon') && !e.target.closest('#chat > *')) selectIcon(null);
+  });
+
+  iconsEl.querySelectorAll('.app-icon').forEach(el => {
+    let start = null;   // { px, py, x, y, pointerType } while pressed
+    let moved = false;
+
+    el.addEventListener('pointerdown', e => {
+      if (e.button !== 0) return;
+      start = { px: e.clientX, py: e.clientY, x: el._x || 0, y: el._y || 0, type: e.pointerType };
+      moved = false;
+      el.setPointerCapture(e.pointerId);
+    });
+    el.addEventListener('pointermove', e => {
+      if (!start) return;
+      const dx = e.clientX - start.px, dy = e.clientY - start.py;
+      if (!moved && Math.hypot(dx, dy) < 5) return;
+      moved = true;
+      el.classList.add('dragging');
+      el.style.transform = `translate(${start.x + dx}px, ${start.y + dy}px)`;
+    });
+    const release = e => {
+      if (!start) return;
+      const s = start;
+      start = null;
+      el.classList.remove('dragging');
+      if (!moved) {
+        if (s.type === 'touch' || s.type === 'pen') openApp(el.dataset.app);
+        else selectIcon(el);
+        return;
+      }
+      // Remember the drop point as the new home. layoutIcons() re-clamps it
+      // and steps it aside again if it was dropped on the thread.
+      const topbarH = document.getElementById('topbar').offsetHeight;
+      const top = topbarH + 10, bottom = inputArea.getBoundingClientRect().top - 10;
+      const x = s.x + (e.clientX - s.px), y = s.y + (e.clientY - s.py);
+      iconPos[el.dataset.app] = [
+        Math.min(1, Math.max(0, (x + el.offsetWidth / 2 - 8) / (window.innerWidth - 16))),
+        Math.min(1, Math.max(0, (y + el.offsetHeight / 2 - top) / Math.max(1, bottom - top))),
+      ];
+      savePref('fc-icon-pos', iconPos);
+      selectIcon(el);
+      layoutIcons();
+    };
+    el.addEventListener('pointerup', release);
+    el.addEventListener('pointercancel', release);
+    el.addEventListener('dblclick', () => { if (!moved) openApp(el.dataset.app); });
+    el.addEventListener('keydown', e => {
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openApp(el.dataset.app); }
+    });
+  });
+
+  // ── Windows ────────────────────────────────────────────────────────
+  const APPS = {
+    browser:  { w: 1000, h: 700, src: () => '/browser' + (currentUser ? '?user=' + encodeURIComponent(currentUser) : '') },
+    settings: { w: 820,  h: 660, src: () => '/settings' },
+    // Up in the top-right corner, out of the thread's way.
+    agent:    { w: 540,  h: 400, place: d => ({ w: 540, h: 400, x: d.width - 540 - 18, y: 14 }),
+                onClose: () => { agentBrowser.closed(); return true; } },
+    files:    { w: 520,  h: 560, onOpen: ctxOpen, onClose: ctxClosePanel },
+  };
+  const wm = { z: 20, focused: null, order: [] };   // order: open apps, oldest first
+  const winGeo = loadPref('fc-win-geo');
+  const winEl = app => document.getElementById('win-' + app);
+  const isOpen = app => { const w = winEl(app); return !!w && !w.hidden; };
+  const deskRect = () => document.getElementById('windows').getBoundingClientRect();
+
+  function placeWindow(win, g) {
+    const d = deskRect();
+    const w = Math.min(Math.max(g.w, 300), d.width - 16);
+    const h = Math.min(Math.max(g.h, 200), d.height - 16);
+    // Keep at least the title bar somewhere it can be grabbed.
+    const x = Math.min(Math.max(g.x, 80 - w), d.width - 80);
+    const y = Math.min(Math.max(g.y, 0), d.height - 36);
+    Object.assign(win.style, { left: x + 'px', top: y + 'px', width: w + 'px', height: h + 'px' });
+  }
+
+  function currentGeo(win) {
+    return { x: win.offsetLeft, y: win.offsetTop, w: win.offsetWidth, h: win.offsetHeight };
+  }
+
+  function rememberGeo(app) {
+    const win = winEl(app);
+    if (!win || win.hidden || win.classList.contains('max') || window.innerWidth < 720) return;
+    winGeo[app] = currentGeo(win);
+    savePref('fc-win-geo', winGeo);
+  }
+
+  function clampAllWindows() {
+    if (window.innerWidth < 720) return;   // phones: CSS makes every window full-screen
+    document.querySelectorAll('.win:not([hidden]):not(.max)').forEach(win => placeWindow(win, currentGeo(win)));
+  }
+
+  function focusApp(app) {
+    const win = winEl(app);
+    if (!win || win.hidden) return;
+    win.style.zIndex = ++wm.z;
+    document.querySelectorAll('.win.focused').forEach(w => { if (w !== win) w.classList.remove('focused'); });
+    win.classList.add('focused');
+    wm.focused = app;
+    renderTasks();
+  }
+
+  // Hand focus to whichever visible window is on top, if any.
+  function focusTopmost() {
+    const top = [...document.querySelectorAll('.win:not([hidden]):not(.minimized):not(.closing)')]
+      .sort((a, b) => (+b.style.zIndex || 0) - (+a.style.zIndex || 0))[0];
+    document.querySelectorAll('.win.focused').forEach(w => w.classList.remove('focused'));
+    wm.focused = null;
+    if (top) focusApp(top.dataset.app); else renderTasks();
+  }
+
+  function ensureFrame(app, src) {
+    // Prefixed when a host serves this FreeClaw under a path (see
+    // src/browser_mcp_shim.py); unchanged on a normal install. The host's
+    // proxy patches fetch and link hrefs, but not an iframe's src.
+    const fix = window.__fcUrl || (u => u);
+    if (src) src = fix(src);
+    const body = winEl(app).querySelector('.win-body');
+    let frame = body.querySelector('iframe');
+    if (!frame) {
+      frame = document.createElement('iframe');
+      frame.title = app;
+      body.appendChild(frame);
+      frame.src = src || fix(APPS[app].src());
+    } else if (src) {
+      frame.src = src;
+    }
+  }
+
+  function openApp(app, opts) {
+    opts = opts || {};
+    if (app === 'home') {
+      document.body.classList.add('leaving');
+      setTimeout(() => { window.location.href = (window.__FC_PREFIX || '') + '/'; }, 180);
+      return;
+    }
+    const spec = APPS[app];
+    const win = winEl(app);
+    if (!spec || !win) return;
+    selectIcon(null);
+
+    if (spec.src) ensureFrame(app, opts.src);
+
+    if (win.hidden) {
+      const d = deskRect();
+      const n = wm.order.length;
+      const g = winGeo[app] || (spec.place && spec.place(d)) || {
+        w: spec.w, h: spec.h,
+        x: (d.width - Math.min(spec.w, d.width - 16)) / 2 + n * 26,
+        y: Math.max(12, (d.height - Math.min(spec.h, d.height - 16)) / 2 - 40) + n * 26,
+      };
+      win.hidden = false;
+      win.classList.remove('minimized', 'closing');
+      placeWindow(win, g);
+      win.classList.remove('opening');
+      void win.offsetWidth;          // restart the open animation
+      win.classList.add('opening');
+      wm.order.push(app);
+      if (spec.onOpen) spec.onOpen();
+    } else if (win.classList.contains('minimized')) {
+      win.classList.remove('minimized');
+      win.classList.remove('opening');
+      void win.offsetWidth;
+      win.classList.add('opening');
+    }
+    focusApp(app);
+  }
+
+  function closeApp(app) {
+    const spec = APPS[app];
+    const win = winEl(app);
+    if (!win || win.hidden) return;
+    if (spec.onClose && spec.onClose() === false) return;
+    rememberGeo(app);
+    win.classList.remove('opening');
+    win.classList.add('closing');
+    wm.order = wm.order.filter(a => a !== app);
+    setTimeout(() => {
+      win.hidden = true;
+      win.classList.remove('closing', 'focused', 'max');
+      // Frames go with the window, like closing a tab: the Browser page stops
+      // streaming frames and Settings starts fresh next time.
+      const frame = win.querySelector('.win-body iframe');
+      if (frame) frame.remove();
+      if (app === 'settings' && currentUser) {
+        // It may have just switched the browser on (or off).
+        browserLinkChecked = false;
+        showBrowserLink(currentUser);
+      }
+    }, 140);
+    if (wm.focused === app) wm.focused = null;
+    focusTopmost();
+  }
+
+  function minimizeApp(app) {
+    const win = winEl(app);
+    if (!win || win.hidden) return;
+    win.classList.add('minimized');
+    win.classList.remove('focused');
+    if (wm.focused === app) wm.focused = null;
+    focusTopmost();
+  }
+
+  function toggleMaxApp(app) {
+    const win = winEl(app);
+    if (!win || window.innerWidth < 720) return;
+    if (!win.classList.contains('max')) rememberGeo(app);
+    win.classList.toggle('max');
+    focusApp(app);
+  }
+
+  // ── Menu bar task pills ──
+  const APP_LABEL = { browser: 'Browser', files: 'Files', settings: 'Settings', agent: 'Agent browser' };
+  function renderTasks() {
+    tasksEl.innerHTML = '';
+    for (const app of wm.order) {
+      const win = winEl(app);
+      const btn = document.createElement('button');
+      const min = win.classList.contains('minimized');
+      btn.className = 'task' + (wm.focused === app && !min ? ' active' : '') + (min ? ' minimized' : '');
+      btn.type = 'button';
+      btn.title = APP_LABEL[app];
+      btn.innerHTML = `<svg><use href="#i-${app}"/></svg><span>${APP_LABEL[app]}</span>`;
+      btn.addEventListener('click', () => {
+        if (min) openApp(app);
+        else if (wm.focused === app) minimizeApp(app);
+        else focusApp(app);
+      });
+      tasksEl.appendChild(btn);
+    }
+  }
+
+  // ── Dragging, resizing, focusing ──
+  document.querySelectorAll('.win').forEach(win => {
+    const app = win.dataset.app;
+    const bar = win.querySelector('.win-bar');
+    const grip = win.querySelector('.win-resize');
+
+    win.addEventListener('pointerdown', () => { if (wm.focused !== app) focusApp(app); }, true);
+    win.querySelector('.wl.close').addEventListener('click', () => closeApp(app));
+    win.querySelector('.wl.min').addEventListener('click', () => minimizeApp(app));
+    win.querySelector('.wl.max').addEventListener('click', () => toggleMaxApp(app));
+    bar.addEventListener('dblclick', e => { if (!e.target.closest('.wl')) toggleMaxApp(app); });
+
+    // One pointer-capture helper serves both the title bar and the grip.
+    function track(handle, cls, onMove) {
+      handle.addEventListener('pointerdown', e => {
+        if (e.button !== 0 || e.target.closest('.wl')) return;
+        if (win.classList.contains('max') || window.innerWidth < 720) return;
+        e.preventDefault();
+        const g0 = currentGeo(win), px = e.clientX, py = e.clientY;
+        handle.setPointerCapture(e.pointerId);
+        document.body.classList.add(cls);
+        const move = ev => onMove(g0, ev.clientX - px, ev.clientY - py);
+        const up = () => {
+          document.body.classList.remove(cls);
+          handle.removeEventListener('pointermove', move);
+          handle.removeEventListener('pointerup', up);
+          handle.removeEventListener('pointercancel', up);
+          rememberGeo(app);
+        };
+        handle.addEventListener('pointermove', move);
+        handle.addEventListener('pointerup', up);
+        handle.addEventListener('pointercancel', up);
+      });
+    }
+    track(bar, 'wm-drag', (g, dx, dy) => placeWindow(win, { ...g, x: g.x + dx, y: g.y + dy }));
+    track(grip, 'wm-resize', (g, dx, dy) => placeWindow(win, { ...g, w: g.w + dx, h: g.h + dy }));
+  });
+
+  // A click inside a framed app never reaches this page, but it does take
+  // focus away from it — which is how we know to raise that window.
+  window.addEventListener('blur', () => {
+    setTimeout(() => {
+      const f = document.activeElement;
+      if (f && f.tagName === 'IFRAME') {
+        const win = f.closest('.win');
+        if (win && wm.focused !== win.dataset.app) focusApp(win.dataset.app);
+      }
+    }, 0);
+  });
+
+  // Framed pages ask for another app rather than navigating inside their
+  // own window (Settings' "open browser →", say).
+  // They also report presses, since moving between two frames doesn't blur
+  // this page and so the trick above can't see it.
+  window.addEventListener('message', e => {
+    if (e.origin !== location.origin) return;
+    const d = e.data || {};
+    if (d.type === 'freeclaw-open' && (APPS[d.app] || d.app === 'home')) {
+      openApp(d.app, { src: d.src });
+    } else if (d.type === 'freeclaw-focus') {
+      const frame = [...document.querySelectorAll('.win iframe')].find(f => f.contentWindow === e.source);
+      const win = frame && frame.closest('.win');
+      if (win && wm.focused !== win.dataset.app) focusApp(win.dataset.app);
+    }
+  });
+
+  // ── Agent browser ──────────────────────────────────────────────────
+  // Replays the agent's browser tool calls as they stream in: the address
+  // bar types, the page loads, a cursor goes and clicks what the agent
+  // clicked. Purely a picture of what happened, drawn from the tool_call
+  // arguments and the tool_result text — nothing here drives or fetches
+  // anything.
+  //
+  // Kept cheap on purpose: one page of at most a few dozen elements exists at
+  // a time (the old one is removed once it has faded), results are parsed and
+  // dropped, all motion is transform/opacity, and while the window is hidden
+  // or minimised every step runs with no delays at all.
+  const agentBrowser = (() => {
+    const win      = winEl('agent');
+    const view     = win.querySelector('.ab-view');
+    const addr     = win.querySelector('.ab-addr');
+    const urlEl    = win.querySelector('.ab-url');
+    const prog     = win.querySelector('.ab-progress');
+    const scan     = win.querySelector('.ab-scan');
+    const cursor   = win.querySelector('.ab-cursor');
+    const ripple   = win.querySelector('.ab-ripple');
+    const statusEl = win.querySelector('.ab-status-text');
+    const PAGE_W = 760;   // the pretend page's layout width, scaled to fit
+
+    // Which tool names belong to a browser. MCP tools arrive as
+    // 'mcp_<server>_<tool>' (agent.py's _sanitize_tool_name), and the servers
+    // that are browsers say so in /api/mcp. The built-in one always counts.
+    const BUILTIN = 'mcp_shadow-web_';
+    let prefixes = [BUILTIN];
+    const sanitize = n => String(n || '').replace(/[^0-9A-Za-z_-]/g, '_').replace(/^_+|_+$/g, '');
+    function setServers(names) {
+      prefixes = [BUILTIN, ...(names || []).map(n => sanitize('mcp_' + n) + '_')];
+    }
+    // Tools that work on HTML handed to them rather than on the browser.
+    const NOT_BROWSING = /^(compress_html|compress_html_to_xml|shadow_grep_html|schema_(table|form|list|page|json|csv))$/;
+    function kindOf(name) {
+      const p = prefixes.find(pre => String(name).startsWith(pre));
+      if (!p) return null;
+      const t = name.slice(p.length).toLowerCase();
+      if (NOT_BROWSING.test(t)) return null;
+      if (/search/.test(t)) return 'search';
+      if (/navigate|goto|go_to|open/.test(t)) return 'nav';
+      if (/click|press|tap/.test(t)) return 'click';
+      if (!/form_fill/.test(t) && /fill|type/.test(t)) return 'fill';
+      return 'read';
+    }
+
+    let page = null, scale = 1, scroll = 0, url = '', lastQuery = '';
+    let cur = { x: 40, y: 40 };
+    let chain = Promise.resolve(), pending = 0, gen = 0;
+    let auto = false, touched = false, dismissed = false, closeTimer = null;
+
+    // ── pacing ──
+    // Steps run strictly in order. When results pile up faster than the
+    // animation plays (quick clicks), it speeds up to catch up; when nobody can
+    // see it, it doesn't wait at all.
+    const shown = () => !win.hidden && !win.classList.contains('minimized') && !document.hidden;
+    const wait = ms => new Promise(r => setTimeout(r, !shown() ? 0 : pending > 2 ? ms * 0.3 : ms));
+    function queue(fn) {
+      const g = gen;
+      pending++;
+      chain = chain
+        .then(() => (g === gen ? fn() : null))
+        .catch(e => console.warn('[agent browser]', e))
+        .then(() => { if (g === gen) pending--; });
+    }
+
+    // ── little helpers ──
+    const clip = (s, n) => {
+      s = String(s == null ? '' : s).replace(/\s+/g, ' ').trim();
+      return s.length > n ? s.slice(0, n - 1) + '…' : s;
+    };
+    function parseUrl(u) {
+      try { return new URL(/^[a-z][a-z0-9+.-]*:/i.test(u) ? u : 'https://' + u); } catch (_) { return null; }
+    }
+    const hostOf = u => { const p = parseUrl(u || ''); return p ? p.hostname.replace(/^www\./, '') : clip(u, 60); };
+    const pretty = u => {
+      const p = parseUrl(u || '');
+      if (!p) return clip(u, 200);
+      return clip(p.hostname.replace(/^www\./, '') + (p.pathname === '/' ? '' : p.pathname) + p.search, 200);
+    };
+    function hueOf(s) { let h = 7; for (const c of String(s)) h = (h * 31 + c.charCodeAt(0)) % 360; return h; }
+    function el(tag, cls, text) {
+      const e = document.createElement(tag);
+      if (cls) e.className = cls;
+      if (text != null) e.textContent = text;   // site text only ever goes in as text
+      return e;
+    }
+    function lines(parent, n, seed) {
+      for (let i = 0; i < n; i++) {
+        const l = el('div', 'abp-line');
+        l.style.width = (52 + ((seed * 7 + i * 23) % 42)) + '%';
+        parent.append(l);
+      }
+    }
+    const status = t => { statusEl.textContent = t; };
+
+    // Tool results are JSON text from shadow-web, occasionally cut short. Only
+    // the few fields drawn below are ever used.
+    function parse(res) {
+      const t = String(res || '').trim();
+      if (!t) return null;
+      if (/^(error|mcp error|no result)/i.test(t)) return { error: clip(t, 220) };
+      if (t[0] === '{') {
+        try { const o = JSON.parse(t); if (o && typeof o === 'object') return o; } catch (_) { /* salvage below */ }
+      }
+      const pick = k => { const m = t.match(new RegExp('"' + k + '"\\s*:\\s*"([^"]{0,300})"')); return m ? m[1] : undefined; };
+      const u = pick('url'), title = pick('title');
+      return (u || title) ? { url: u, title } : null;
+    }
+
+    // shadow-web's action map: { id, label, type, href, … }. Other browser
+    // servers name things differently, so read it loosely.
+    function actionKind(a) {
+      const t = String(a.type || a.tag || a.role || '').toLowerCase();
+      if (/input|text|search|email|password|textarea|combobox|select|field/.test(t)) return 'input';
+      if (/button|submit|checkbox|radio|switch|tab|menuitem/.test(t)) return 'button';
+      if (a.href || /link|anchor|^a$/.test(t)) return 'link';
+      return 'button';
+    }
+    const sidOf = a => String(a.id ?? a.sid ?? a.ref ?? '');
+    const labelOf = a => clip(a.label || a.text || a.name || a.placeholder || a.aria_label || '', 70);
+
+    // ── page builders ──
+    function frame(host, loading) {
+      const p = el('div', 'abp' + (loading ? ' loading' : ''));
+      p.style.setProperty('--h', hueOf(host || '?'));
+      return p;
+    }
+    function topBar(host, navLinks) {
+      const top = el('div', 'abp-top');
+      top.append(el('div', 'abp-logo', (host || '?')[0]), el('div', 'abp-site', host));
+      const nav = el('div', 'abp-navlinks');
+      if (navLinks.length) navLinks.forEach(l => nav.append(el('span', null, l)));
+      else for (let i = 0; i < 3; i++) { const s = el('span', 'abp-line'); s.style.cssText = 'width:52px;margin:0'; nav.append(s); }
+      top.append(nav);
+      return top;
+    }
+    function inputNode(label, secret) {
+      const n = el('div', 'abp-input hit');
+      n.append(el('span', 'val'), el('span', 'ph', label));
+      if (secret) n.dataset.secret = '1';
+      return n;
+    }
+
+    function buildSite(u, data) {
+      const host = hostOf(u);
+      const p = frame(host, !data);
+      const actions = (data && Array.isArray(data.action_map) ? data.action_map : []).slice(0, 15);
+      const navLinks = actions.filter(a => actionKind(a) === 'link').map(labelOf)
+        .filter(l => l && l.length <= 16).slice(0, 4);
+      p.append(topBar(host, navLinks));
+
+      const hero = el('div', 'abp-hero');
+      if (data && data.title) hero.append(el('h1', null, clip(data.title, 90)));
+      else { const l = el('div', 'abp-line'); l.style.cssText = 'height:26px;width:62%;margin-bottom:16px'; hero.append(l); }
+      lines(hero, 2, host.length);
+      p.append(hero);
+
+      const body = el('div', 'abp-body');
+      if (actions.length) {
+        actions.forEach((a, i) => {
+          const kind = actionKind(a);
+          const label = labelOf(a) || (kind === 'input' ? 'Type here' : 'Untitled');
+          const node = kind === 'input'
+            ? inputNode(label, /pass/i.test(String(a.type || '') + ' ' + label))
+            : el('div', (kind === 'link' ? 'abp-link' : 'abp-btn') + ' hit', label);
+          if (kind === 'input') node.classList.add('abp-wide');
+          node.dataset.sid = sidOf(a);
+          body.append(node);
+          if (i % 5 === 4) { const t = el('div', 'abp-wide'); lines(t, 2, i); body.append(t); }
+        });
+      } else {
+        for (let i = 0; i < 6; i++) { const c = el('div'); lines(c, 3, i + host.length); body.append(c); }
+      }
+      p.append(body);
+      return p;
+    }
+
+    function buildSearch(query, data) {
+      const engine = clip((data && data.engine) || 'search', 20);
+      const p = frame(engine, !data);
+      const bar = el('div', 'abp-sbar');
+      const box = inputNode('Search the web', false);
+      box.classList.add('focus');
+      if (data) { box.querySelector('.val').textContent = clip(query, 80); box.querySelector('.ph').remove(); }
+      bar.append(el('div', 'abp-logo', engine[0]), box);
+      p.append(bar);
+
+      const list = el('div', 'abp-results');
+      const results = data && Array.isArray(data.results) ? data.results.slice(0, 8) : null;
+      if (results && results.length) {
+        results.forEach((r, i) => {
+          const item = el('div', 'abp-result');
+          const title = el('div', 'abp-r-title hit', clip(r.title || r.url || 'Result', 80));
+          title.dataset.sid = String(r.sid ?? '');
+          item.append(el('div', 'abp-r-url', pretty(r.url || '')), title);
+          lines(item, 1, i);
+          list.append(item);
+        });
+      } else if (results) {
+        list.append(el('div', 'abp-r-url', (data && data.error) ? clip(data.error, 120) : 'No results.'));
+      } else {
+        for (let i = 0; i < 5; i++) {
+          const item = el('div', 'abp-result');
+          lines(item, 2, i);
+          list.append(item);
+        }
+      }
+      p.append(list);
+      return p;
+    }
+
+    function buildError(u, msg) {
+      const p = frame(hostOf(u), false);
+      const box = el('div', 'abp-error');
+      box.append(el('div', 'big', '⚠'), el('h1', null, "This page didn't load"), el('p', null, clip(msg, 220)));
+      p.append(box);
+      return p;
+    }
+
+    // ── the view ──
+    function apply() {
+      if (page) page.style.transform = `scale(${scale}) translateY(${-scroll}px)`;
+    }
+    function measure() {
+      scale = Math.max(0.2, view.clientWidth / PAGE_W);
+      if (page) { page.style.transition = 'none'; apply(); void page.offsetWidth; page.style.transition = ''; }
+    }
+    if (window.ResizeObserver) new ResizeObserver(measure).observe(view);
+
+    function show(p) {
+      const old = page;
+      page = p;
+      scroll = 0;
+      p.style.transition = 'none';
+      view.prepend(p);
+      apply();
+      void p.offsetWidth;
+      p.style.transition = '';
+      if (old) { old.classList.add('leaving'); setTimeout(() => old.remove(), 220); }
+    }
+
+    function progress(on) {
+      prog.classList.remove('run', 'done');
+      void prog.offsetWidth;
+      prog.classList.add(on ? 'run' : 'done');
+    }
+
+    // The arrow's tip sits a few pixels into its box.
+    function cursorTo(x, y) {
+      cur = { x, y };
+      cursor.classList.add('on');
+      cursor.style.transform = `translate(${x - 4}px, ${y - 2}px)`;
+    }
+    function pointAt(node) {
+      const v = view.getBoundingClientRect(), r = node.getBoundingClientRect();
+      return { x: r.left - v.left + Math.min(r.width / 2, 40), y: r.top - v.top + r.height / 2 };
+    }
+    async function clickFx(node) {
+      ripple.style.transform = `translate(${cur.x}px, ${cur.y}px)`;
+      ripple.classList.remove('go');
+      void ripple.offsetWidth;
+      ripple.classList.add('go');
+      if (node) {
+        node.classList.add('pressed');
+        await wait(170);
+        node.classList.remove('pressed');
+      }
+    }
+    // Scroll the page (a transform, like everything else) until `node` is
+    // comfortably in view.
+    async function reveal(node) {
+      const viewH = view.clientHeight / scale;
+      const top = node.offsetTop, bottom = top + node.offsetHeight;
+      if (top >= scroll && bottom <= scroll + viewH - 16) return;
+      const next = Math.max(0, Math.min(top - viewH * 0.35, page.offsetHeight - viewH));
+      if (next === scroll) return;
+      scroll = next;
+      apply();
+      await wait(520);
+    }
+    async function typeText(node, text, perChar) {
+      const s = String(text || '');
+      if (!shown() || pending > 2 || !s) { node.textContent = s; return; }
+      const step = Math.max(1, Math.ceil(s.length / 45));   // long text types in chunks
+      for (let i = step; i < s.length + step; i += step) {
+        node.textContent = s.slice(0, i);
+        await wait(perChar);
+      }
+    }
+    // The element the agent named, or failing that something of the right
+    // sort to point at, since the page may be one we couldn't describe.
+    function targetFor(sid, selector) {
+      if (!page) return null;
+      const hits = [...page.querySelectorAll('.hit')];
+      const exact = sid != null && hits.find(n => n.dataset.sid === String(sid));
+      if (exact) return exact;
+      const loose = [...page.querySelectorAll(selector)];
+      return loose.length ? loose[Math.abs(hueOf(String(sid))) % loose.length] : null;
+    }
+
+    // ── steps ──
+    async function typeAddress(text) {
+      addr.classList.add('editing');
+      await typeText(urlEl, text, 26);
+      await wait(160);
+      addr.classList.remove('editing');
+    }
+    async function goTo(u) {
+      await typeAddress(pretty(u));
+      url = u;
+      progress(true);
+      status('Loading ' + hostOf(u) + '…');
+      cursor.classList.remove('on');
+      show(buildSite(u, null));
+    }
+    function landed(u, data) {
+      progress(false);
+      if (u) { url = u; urlEl.textContent = pretty(u); }
+      if (data && data.error && !data.title) {
+        show(buildError(url, data.error));
+        status("Couldn't load " + hostOf(url));
+        return;
+      }
+      show(buildSite(url, data));
+      status(clip((data && data.title) || hostOf(url), 90));
+    }
+
+    async function pointAndClick(node) {
+      if (node) {
+        await reveal(node);
+        node.classList.add('target');
+        const pt = pointAt(node);
+        cursorTo(pt.x, pt.y);
+        await wait(650);
+        await clickFx(node);
+        await wait(140);
+        node.classList.remove('target');
+      } else {
+        cursorTo(view.clientWidth / 2, view.clientHeight / 2);
+        await wait(650);
+        await clickFx(null);
+      }
+    }
+
+    function launchIcon() {
+      const ic = document.getElementById('icon-browser');
+      if (!ic || ic.hidden) return;
+      ic.classList.remove('launch');
+      void ic.offsetWidth;
+      ic.classList.add('launch');
+      setTimeout(() => ic.classList.remove('launch'), 800);
+    }
+
+    // ── what the chat stream calls ──
+    // Only ever for a turn this tab started. Scheduled pings run on the
+    // server's own thread and API calls (/v1/chat/completions) stream to
+    // whoever made them; neither reaches here today, and sendBtn.disabled —
+    // true only while this tab's own turn is streaming — keeps it that way if
+    // one ever did.
+    const ownTurn = () => sendBtn.disabled;
+
+    function call(name, args) {
+      const kind = kindOf(name || '');
+      if (!kind || !ownTurn()) return;
+      args = (args && typeof args === 'object') ? args : {};
+      clearTimeout(closeTimer);
+      if (win.hidden) {
+        if (dismissed) return;          // closed during this turn: stay closed
+        auto = true;
+        touched = false;
+        launchIcon();
+        openApp('agent');
+      }
+      win.classList.add('working');
+
+      if (kind === 'nav') {
+        const u = String(args.url || '');
+        if (u) queue(() => goTo(u));
+      } else if (kind === 'search') {
+        queue(async () => {
+          lastQuery = String(args.query || '');
+          await typeAddress('search?q=' + lastQuery);
+          url = '';
+          show(buildSearch(lastQuery, null));
+          status('Searching “' + clip(lastQuery, 60) + '”');
+          const box = page.querySelector('.abp-input');
+          await pointAndClick(box);
+          box.querySelector('.ph').remove();
+          await typeText(box.querySelector('.val'), clip(lastQuery, 80), 32);
+          progress(true);
+        });
+      } else if (kind === 'click') {
+        queue(async () => {
+          const node = targetFor(args.sid ?? args.ref ?? args.element, '.abp-link, .abp-btn, .abp-r-title');
+          status('Clicking ' + (node ? '“' + clip(node.textContent, 50) + '”' : 'the page'));
+          await pointAndClick(node);
+        });
+      } else if (kind === 'fill') {
+        queue(async () => {
+          const node = targetFor(args.sid ?? args.ref ?? args.element, '.abp-input');
+          const value = String(args.value ?? args.text ?? '');
+          const label = node && node.querySelector('.ph') ? node.querySelector('.ph').textContent : 'a field';
+          status('Typing into “' + clip(label, 40) + '”');
+          await pointAndClick(node);
+          if (!node) return;
+          node.classList.add('focus');
+          const ph = node.querySelector('.ph');
+          if (ph) ph.remove();
+          const shownValue = node.dataset.secret ? '•'.repeat(Math.min(value.length, 16)) : clip(value, 80);
+          await typeText(node.querySelector('.val'), shownValue, 45);
+          await wait(200);
+          node.classList.remove('focus');
+        });
+      } else {
+        queue(async () => {
+          if (args.url) await goTo(String(args.url));
+          scan.classList.add('on');
+          status(args.goal ? 'Working on: ' + clip(args.goal, 70) : 'Reading the page…');
+        });
+      }
+    }
+
+    function result(name, res) {
+      const kind = kindOf(name || '');
+      if (!kind || win.hidden || !ownTurn()) return;
+      const data = parse(res);   // dropped once this step has drawn it
+      queue(async () => {
+        scan.classList.remove('on');
+        if (kind === 'nav') {
+          landed((data && data.url) || url, data);
+        } else if (kind === 'search') {
+          progress(false);
+          show(buildSearch(lastQuery, data || { results: [] }));
+          const n = data && Array.isArray(data.results) ? data.results.length : 0;
+          status(n ? n + ' results' + (data.engine ? ' · ' + data.engine : '') : 'No results');
+        } else if (kind === 'click' || kind === 'fill') {
+          if (data && data.error) { status('Didn’t work: ' + clip(data.error, 70)); return; }
+          // A click that went somewhere: the address changes and a page loads.
+          // What's on it arrives with the next snapshot, if there is one.
+          if (kind === 'click' && data && data.url && data.url !== url) {
+            url = data.url;
+            urlEl.textContent = pretty(url);
+            progress(true);
+            status('Loading ' + hostOf(url) + '…');
+            show(buildSite(url, null));
+            await wait(700);
+            progress(false);
+            show(buildSite(url, {}));
+            status(hostOf(url));
+          }
+        } else if (data && Array.isArray(data.action_map)) {
+          landed(data.url || url, data);
+        } else if (data && data.error) {
+          status('Didn’t work: ' + clip(data.error, 70));
+        } else {
+          status(url ? 'Read ' + hostOf(url) : 'Done reading');
+        }
+      });
+    }
+
+    function turnEnd() {
+      dismissed = false;
+      if (win.hidden) return;
+      queue(async () => {
+        scan.classList.remove('on');
+        if (prog.classList.contains('run')) progress(false);
+        await wait(400);
+        cursor.classList.remove('on');
+        win.classList.remove('working');
+        status(url ? 'Done · ' + hostOf(url) : 'Done');
+        // Opened by itself and never touched: tidy itself away again.
+        if (auto && !touched) {
+          clearTimeout(closeTimer);
+          closeTimer = setTimeout(() => { if (!touched && !win.hidden) closeApp('agent'); }, 6000);
+        }
+      });
+    }
+
+    // Closing throws the page away, so an idle desktop holds nothing for it.
+    function closed() {
+      clearTimeout(closeTimer);
+      if (sendBtn.disabled) dismissed = true;
+      gen++;
+      pending = 0;
+      chain = Promise.resolve();
+      setTimeout(() => {
+        if (page) { page.remove(); page = null; }
+        url = '';
+        scroll = 0;
+        urlEl.textContent = '';
+        scan.classList.remove('on');
+        prog.classList.remove('run', 'done');
+        cursor.classList.remove('on');
+        win.classList.remove('working');
+        status('Waiting for the agent…');
+      }, 160);
+    }
+
+    // Anyone who reaches in (drags it, clicks it) is keeping it.
+    win.addEventListener('pointerdown', () => { touched = true; clearTimeout(closeTimer); });
+
+    return { call, result, turnEnd, closed, setServers };
+  })();
+
+  syncThreadState();
+  layoutIcons();
+  // Web fonts change the label widths; settle once they're in.
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(scheduleLayout);
 
 </script>
 </body>
