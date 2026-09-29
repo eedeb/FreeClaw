@@ -125,6 +125,14 @@ FreeClaw can connect to external [Model Context Protocol](https://modelcontextpr
 
 Add one from the chat UI: click the **+ MCP** button in the header to open the servers sidebar, then enter the server's URL and (optionally) an auth token. FreeClaw connects over the Streamable HTTP transport, fetches the server's tools, and makes them available to the agent immediately — no restart required.
 
+### App Store
+
+The **App Store** icon on the desktop is the easier way in. It lists well-known servers (Composio, GitHub, Linear, Stripe, Supabase, Notion, Context7, Firecrawl and more) with their endpoint already filled in, where to get a key, and a link to each one's setup guide; the catalog lives in `src/mcp_catalog.py`. Its **Add custom server** tab takes any HTTP(S) or stdio server by hand. Only servers that can connect with a key are listed: FreeClaw can't complete an OAuth sign-in, so OAuth-only servers are left out.
+
+Every installed server shows up on the desktop as an app, with its vendor's icon (or its first letter). Double-click one to switch it on or off for you; a switched-off app is greyed out, and an app glows while the agent is calling one of its tools. Deleting is done from the App Store's **Installed** tab.
+
+The App Store can store two things Settings can't: a custom header for the key (Composio wants `x-consumer-api-key`), and environment variables handed to one stdio server only. Both go in `.env` under `MCP_EXTRAS`.
+
 Connections are stored in your `.env` file as the parallel `MCP_NAMES`, `MCP_URLS`, and `MCP_TOKENS` lists, so you can also review or edit them by hand.
 
 ---
