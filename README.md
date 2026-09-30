@@ -48,14 +48,15 @@ You can type these directly into the chat box:
 ## Features
 
 - **Smart intent classification** — a local `Classy` classifier reads your message and tags its intent (greeting, search, coding, logic, banter, etc.) before any API call is made
-- **Adaptive model routing** — small talk, greetings, and personal questions are handled by `openai/gpt-oss-20b`; everything else (search, coding, logic, file work) uses the larger `openai/gpt-oss-120b`
-- **Minimal context windowing** — the number of past messages sent per turn scales with how complex the intent tag is, keeping token usage low for simple exchanges
-- **Multi-provider fallback** — add any OpenAI-compatible endpoint from Settings → Providers (URL, API key, model); the agent tries them in the order you list them, falling through to the next if one fails or is rate-limited
-- **Persistent memory** — the agent keeps durable facts about you in `context.md`, stored alongside your other files and read/updated with the same file tools it uses for everything else, without that history bloating the active context window
+- **Adaptive turns** — the intent tag decides how much chat history is sent, the sampling temperature, and which tools are offered: small talk gets a short verbatim window and only memory and file tools, precision work runs colder with the full toolset. Scheduled pings skip the classifier and always get every tool
+- **Two-tier context windowing** — the last few messages go in full, tool calls and results included; behind them, roughly the last ten exchanges go in as plain text with the tool traffic stripped (and long messages clipped), which is cheap. Anything older is summarised as a one-line-per-message digest, and `search_history` brings back exact wording from anywhere in the conversation — or from past conversations, which are archived on reset instead of deleted
+- **Multi-provider fallback** — add any OpenAI-compatible endpoint from Settings → Providers (URL, API key, model); the agent tries them in the order you list them, falling through to the next if one fails or is rate-limited — including when a provider accepts the request and then drops the response stream before a single token arrives
+- **Persistent memory, paged in when it outgrows the prompt** — the agent keeps durable facts about you in `context.md`, filed under `##` headers alongside your other files. The **About** and **Preferences** sections always go in full, and every other section is inlined too while it fits a ~6k-character budget; beyond that, sections are listed by name and entry count. `search_context` opens a section by name or finds entries by keyword, and `add_context` saves. A correction made with `edit_file` reaches the prompt on the very next turn
 - **Web search & scraping** — queries DuckDuckGo for instant answers, news, and snippets, then scrapes and cleans the top non-JS-heavy result pages, all stitched into one capped, structured block of context for the model — no extra LLM call required
 - **Bash execution** — can run shell commands on the host machine and return the output
 - **File, page & image tools** — can create, read, edit (find/replace), delete, and list files in its sandboxed static folder; can publish a live HTML page at a public URL; can describe an uploaded image in detail using a vision model
-- **MCP servers** — connect external [Model Context Protocol](https://modelcontextprotocol.io) servers straight from the web UI (a **+ MCP** button opens a sidebar for the server URL and token); their tools are fetched over the Streamable HTTP transport and merged into the agent's toolset automatically, no restart required
+- **Scheduled pings, one-off or recurring** — the agent can schedule a future action for itself with `add_ping`, writing it to `ping.md`, and remove one with `cancel_ping`; the upcoming ones are listed in its prompt every turn, so it always knows what's scheduled. A background thread delivers each as a turn with every tool available when its time comes (a late delivery says so), so the exchange is waiting the next time you open the chat. Times in the past are refused rather than fired immediately, and a delivery that fails is noted in the chat and retried once. Pass `repeat` as `hourly`, `daily`, or `weekly` and it reschedules itself on every fire. Nothing runs while nothing is due — there's no polling loop spending tokens on your behalf
+- **MCP servers, remote or local** — connect external [Model Context Protocol](https://modelcontextprotocol.io) servers from **Settings → MCP Servers**, over HTTP *or* as a local process on stdio (which is how most published MCP servers ship). Their tools are merged into the agent's toolset automatically, no restart required
 - **Password-protected UI** — the web chat sits behind a login screen so it's safe to expose on your local network
 - **TTS-aware mode** — optional response formatting tuned for text-to-speech output (used automatically by the REST API)
 
@@ -203,9 +204,10 @@ Warnings and errors are also mirrored to the console, so they show up live under
 
 FreeClaw is built around one principle: **use the cheapest model that can do the job.**
 
-- Greetings, small talk, and personal questions → `openai/gpt-oss-20b`, no tools, minimal context
-- Search, coding, logic, and everything else → `openai/gpt-oss-120b`, full tools, context trimmed to a handful of recent messages
-- Long-term facts → saved once to `context.md` instead of being re-sent every turn
+- Greetings, small talk, and personal questions → a trimmed toolset and a short verbatim window
+- Search, coding, logic, and everything else → tools included, context trimmed to a handful of recent messages
+- Long-term facts → saved once to `context.md` under a header, sent from the cached part of the prompt, and reduced to header names only once memory outgrows its budget
+- Older conversation → plain text with tool traffic stripped, then a one-line digest, then a free keyword search (`search_history`) rather than a summarising model call
 - A free, no-LLM scraping pipeline does the heavy lifting for search instead of spending a model call on it
 
 This keeps API costs near zero for everyday use.
