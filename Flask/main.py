@@ -17,6 +17,7 @@ import src.mcp_catalog as mcp_catalog
 import src.session as sessions
 import src.shell as shell
 import src.discord_link as discord_link
+import src.subagents as subagents
 import src.telemetry as telemetry
 import src.uploads as uploads
 import src.wizard as wizard
@@ -254,6 +255,14 @@ def display_name(stored):
     return accounts.split(stored)[1] if accounts.enabled() else stored
 
 
+def subagent_public(stored):
+    """subagents.info for `stored`, its parent named as the person sees it."""
+    info = subagents.info(stored) if stored else None
+    if not info:
+        return None
+    return {**info, 'parent': display_name(info['parent'])}
+
+
 def may_use(stored):
     """Whether this session may address the stored user `stored`."""
     if not accounts.enabled():
@@ -339,6 +348,11 @@ def visible_users():
 # .env) so tools are ready even for the very first request against an existing
 # conversation — which doesn't otherwise trigger agent.reset(). A flaky MCP
 # server must never stop the app from booting.
+# Sub-agents run beside the conversation that started them, as users of their
+# own the homepage shows (src/subagents.py). Before the tool list below is
+# built: the spawn tool's description depends on it.
+agent.set_subagent_launcher(subagents.launch)
+
 try:
     agent.refresh_tools()
 except Exception as e:
@@ -524,7 +538,8 @@ def api_list_users():
     if not logged_in():
         return jsonify({'error': 'Unauthorized'}), 401
     try:
-        users = [{'name': name} for name in visible_users()]
+        users = [{'name': name, 'subagent': subagent_public(stored_name(name))}
+                 for name in visible_users()]
         # The path is a debugging aid for someone running FreeClaw on their own
         # machine — "no users? here's the folder I'm looking in". A subscriber
         # on a hosted box can't act on it and shouldn't be shown the server's
@@ -569,6 +584,9 @@ def api_delete_user(name):
     name = stored_name(name)
     if not name or not user_exists(name):
         return jsonify({'error': 'No such user'}), 404
+    if subagents.info(name):
+        return jsonify({'error': "It's still working, and is deleted when it finishes. "
+                                 "Open it and press Stop to end it now."}), 409
     with _session_lock(name):
         shutil.rmtree(user_dir(name), ignore_errors=True)
         _forget_browser(name)
@@ -1053,7 +1071,8 @@ def api_get_conversation_meta():
     # A turn under way that this page may not have started (a phone call,
     # another device, a ping): the page follows it at /api/turn/live.
     return jsonify({'updated_at': data.get('updated_at'),
-                    'live': live_turns.current(name) is not None})
+                    'live': live_turns.current(name) is not None,
+                    'subagent': subagent_public(name)})
 
 
 @app.route('/api/turn/live', methods=['GET'])
@@ -1118,6 +1137,10 @@ def chat():
     user_input = data.get('message', '').strip()
     if not user_input:
         return jsonify({'error': 'Empty message'}), 400
+    helping = subagents.info(name)
+    if helping:
+        return jsonify({'error': f"This is a sub-agent working for {helping['parent']}, and it "
+                                 f"takes no messages. Talk to {helping['parent']} instead."}), 409
 
     # Slash-commands stay as quick, plain JSON responses — no need to stream these.
     if user_input.lower() == '/reset':
@@ -3649,6 +3672,13 @@ def start_ping_scheduler():
         _ping_scheduler_started = True
     threading.Thread(target=_ping_scheduler_loop, daemon=True, name="ping-scheduler").start()
     logger.info("Ping scheduler started (polling every %ss)", PING_POLL_SECONDS)
+    # Here because this is what every way of running the app calls once at
+    # startup: sub-agents the last run left behind are reported and cleared.
+    try:
+        if subagents.recover():
+            logger.info("Reported sub-agents a restart cut off")
+    except Exception:
+        logger.exception("Couldn't clear sub-agents left from the last run")
 
 
 if __name__ == '__main__':
