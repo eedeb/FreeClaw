@@ -10,7 +10,9 @@ import shutil
 import tempfile
 import time
 
+import src.accounts as accounts
 import src.agent as agent
+import src.agent_names as agent_names
 import src.approvals as approvals
 import src.session as sessions
 from src.logging_setup import get_logger
@@ -152,17 +154,23 @@ def user_exists(name):
     return name in list_users()
 
 
-def create_user(name):
-    # Through _write_atomic rather than a plain open(), which is also how
-    # these two files get mode 0600 from the start: on a shared install every
-    # account's files belong to the same uid, so the group and other bits an
-    # ordinary create would leave on buy nothing and widen what a second
-    # service on the box can read. Every later write already went this way.
+def create_user(name, person=""):
+    """Make agent `name`. `person` is the name of whoever it works for, if
+    given; either way its context.md starts by telling it both (agent_names),
+    by the name the person sees (no account prefix).
+
+    Through _write_atomic rather than a plain open(), which is also how
+    these two files get mode 0600 from the start: on a shared install every
+    account's files belong to the same uid, so the group and other bits an
+    ordinary create would leave on buy nothing and widen what a second
+    service on the box can read. Every later write already went this way."""
     ctx_path = user_context_path(name)  # creates static/<user>/files/ too
     if not os.path.exists(ctx_path):
         # Seeded with headings (agent.CONTEXT_TEMPLATE) rather than blank, so
         # the model has somewhere to file each new fact from the first turn.
-        _write_atomic(ctx_path, agent.CONTEXT_TEMPLATE, prefix=".ctx-")
+        shown = accounts.split(name)[1] if accounts.enabled() else name
+        _write_atomic(ctx_path, agent_names.with_names(agent.CONTEXT_TEMPLATE, shown, person),
+                      prefix=".ctx-")
     ping_path = user_ping_path(name)
     if not os.path.exists(ping_path):
         _write_atomic(ping_path, "", prefix=".ping-")
