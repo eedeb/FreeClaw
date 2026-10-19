@@ -1860,11 +1860,16 @@ def developer_page():
         return 'Not found', 404
     if not logged_in():
         return redirect(url_for('login'))
-    name = safe_username(request.args.get('user', '')) or current_user()
-    if not name or not user_exists(name):
+    # stored_name, as every route here resolves names: the page asks by the
+    # name it displays ("FreeClaw"), and with accounts on it is stored
+    # namespaced ("elliot__FreeClaw"). safe_username looked up the bare name,
+    # found nobody, and sent the window to the home page.
+    asked = request.args.get('user', '')
+    name = stored_name(asked) if asked else current_user()
+    if not name or not user_exists(name) or not may_use(name):
         return redirect(url_for('index'))
     mcp_client.developer_workspace(name)
-    return render_template('developer.html', user=name)
+    return render_template('developer.html', user=display_name(name))
 
 
 @app.route('/api/dev/tree', methods=['GET'])
