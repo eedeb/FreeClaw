@@ -759,6 +759,9 @@ INLINE_TYPES = {
     # A <video> plays its bytes and runs nothing, the same as an <img>.
     '.mp4': 'video/mp4', '.m4v': 'video/mp4', '.webm': 'video/webm',
     '.mov': 'video/quicktime', '.ogv': 'video/ogg',
+    # And an <audio> likewise.
+    '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.m4a': 'audio/mp4', '.aac': 'audio/aac',
+    '.ogg': 'audio/ogg', '.oga': 'audio/ogg', '.opus': 'audio/ogg', '.flac': 'audio/flac',
 }
 
 
@@ -777,7 +780,7 @@ def send_user_file(root, rel):
         where it can read nothing and speak for nobody.
       * `nosniff` stops a browser deciding for itself that our
         application/octet-stream was really HTML.
-      * everything that is not a displayable image or video is an
+      * everything that is not a displayable image, video or audio is an
         attachment, so the browser saves it instead of running it.
 
     The download name is the stored one (a uuid). It is not the name the
