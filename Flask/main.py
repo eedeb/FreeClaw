@@ -756,6 +756,9 @@ INLINE_TYPES = {
     '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg',
     '.gif': 'image/gif', '.webp': 'image/webp', '.bmp': 'image/bmp',
     '.ico': 'image/x-icon', '.svg': 'image/svg+xml',
+    # A <video> plays its bytes and runs nothing, the same as an <img>.
+    '.mp4': 'video/mp4', '.m4v': 'video/mp4', '.webm': 'video/webm',
+    '.mov': 'video/quicktime', '.ogv': 'video/ogg',
 }
 
 
@@ -774,8 +777,8 @@ def send_user_file(root, rel):
         where it can read nothing and speak for nobody.
       * `nosniff` stops a browser deciding for itself that our
         application/octet-stream was really HTML.
-      * everything that is not a displayable image is an attachment, so the
-        browser saves it instead of running it.
+      * everything that is not a displayable image or video is an
+        attachment, so the browser saves it instead of running it.
 
     The download name is the stored one (a uuid). It is not the name the
     person originally chose — that is theirs to retype — but it also cannot
