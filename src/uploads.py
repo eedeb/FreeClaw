@@ -448,7 +448,17 @@ def inspect(path, ext):
     # are something else. Not pedantry: the file panel and the agent both act
     # on the extension, and "it is not what it says it is" is the shape of
     # most of what gets uploaded to a place like this on purpose.
-    if declared and kind != declared:
+    #
+    # Two exceptions, both things people upload every day by accident. A PDF's
+    # header may sit a little way in (the format allows up to 1024 bytes ahead
+    # of it; plenty start with a blank line or a byte-order mark). And one
+    # kind of picture named as another (a PNG a website saved as .jpg, a WebP
+    # a phone called .jpeg): whatever opens a picture goes by its bytes, and
+    # it is checked below as what it really is.
+    if kind is None and declared == "pdf" and b"%PDF-" in head[:1024]:
+        kind = "pdf"
+    mislabelled_image = kind in _IMAGE_KINDS and declared in _IMAGE_KINDS
+    if declared and kind != declared and not mislabelled_image:
         # .tgz and .gz both map to gzip but a plain .tar.gz named .tgz is
         # fine; only report a mismatch when we positively identified something.
         what = f"a {kind} file" if kind else "not a recognisable one"
