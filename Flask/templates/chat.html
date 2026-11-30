@@ -2804,7 +2804,7 @@
         done.disabled = false;
         inputEl.value = card.reply;
         // Mid-turn the send button is disabled; the text waits in the box.
-        if (!sendBtn.disabled) sendMessage();
+        if (!pageBusy()) sendMessage();
         else inputEl.focus();
       });
       actions.appendChild(done);
@@ -3041,9 +3041,13 @@
   // ── Send ────────────────────────────────────────────────
 
   // Swaps the composer between "ready to send" and "a turn is running".
-  // sendBtn.disabled stays the single source of truth for whether a turn is in
-  // flight — the file-drop handler and the ping poller both already read it.
+  // pageBusy() is the one test for "this tab has a turn (or an upload) in
+  // flight": the poller, the live-turn follower and the conversation buttons
+  // read it. It used to be sendBtn.disabled, until Send stayed on mid-turn
+  // (messages sent while it works): then this tab followed its own turn as if
+  // it came from another device, and drew it twice.
   let turnRunning = false;
+  function pageBusy() { return turnRunning || uploading; }
   function setBusy(busy) {
     turnRunning = busy;
     // Send stays while it works: a message typed now reaches the running
@@ -3629,7 +3633,7 @@
   // Follow a turn under way that this page didn't start (see streamTurn).
   let watchingLive = false;
   async function watchLive() {
-    if (watchingLive || sendBtn.disabled) return;
+    if (watchingLive || pageBusy()) return;
     watchingLive = true;
     setBusy(true);
     try {
@@ -3708,7 +3712,7 @@
   // poll a tiny endpoint instead and only pull the full conversation (and
   // re-render) once its updated_at actually moves.
   async function checkForUpdates() {
-    if (sendBtn.disabled) return; // a live turn is streaming — don't clobber it
+    if (pageBusy()) return; // a live turn is streaming — don't clobber it
     try {
       const res = await fetch('/api/conversation/meta');
       if (!res.ok) {
@@ -3728,7 +3732,7 @@
       // The user can hit send while these two fetches are in flight; re-check
       // before touching the DOM so we don't wipe their just-sent bubble and
       // the thinking dots out from under a turn that's already started.
-      if (sendBtn.disabled) return;
+      if (pageBusy()) return;
       lastUpdatedAt = data.updated_at;
       applyConversation(data);
     } catch (_) { /* transient network hiccup — next tick will retry */ }
@@ -4002,7 +4006,7 @@
       const fresh = document.createElement('button');
       fresh.textContent = 'New chat';
       fresh.title = 'Start a new chat; this one is kept below';
-      fresh.disabled = sendBtn.disabled || !c.messages;
+      fresh.disabled = pageBusy() || !c.messages;
       fresh.addEventListener('click', async () => {
         resetBtn.click();
         setTimeout(convosLoad, 400);
@@ -4013,7 +4017,7 @@
       go.className = 'primary';
       go.textContent = 'Continue';
       go.title = 'Pick this conversation up again; the current one is kept here';
-      go.disabled = sendBtn.disabled;
+      go.disabled = pageBusy();
       go.addEventListener('click', () => convoContinue(c, go));
       const del = document.createElement('button');
       del.className = 'danger';
@@ -4055,7 +4059,7 @@
   }
 
   async function convoContinue(c, btn) {
-    if (sendBtn.disabled) { convosSay('Wait for the agent to finish first.', true); return; }
+    if (pageBusy()) { convosSay('Wait for the agent to finish first.', true); return; }
     btn.disabled = true;
     convosSay('Opening “' + c.title + '”…');
     try {
@@ -4255,7 +4259,7 @@
     ctxSave.disabled = true;
     // The PUT takes this conversation's lock, which a streaming turn holds
     // until it finishes — say so rather than look hung.
-    ctxSetStatus(sendBtn.disabled ? 'Saving — waiting for the current turn…' : 'Saving…', '');
+    ctxSetStatus(pageBusy() ? 'Saving — waiting for the current turn…' : 'Saving…', '');
     const sent = ctxText.value;
     try {
       const res = await fetch(ctxFileUrl(file.name), {
@@ -5152,10 +5156,10 @@
     // ── what the chat stream calls ──
     // Only ever for a turn this tab started. Scheduled pings run on the
     // server's own thread and API calls (/v1/chat/completions) stream to
-    // whoever made them; neither reaches here today, and sendBtn.disabled —
+    // whoever made them; neither reaches here today, and pageBusy() —
     // true only while this tab's own turn is streaming — keeps it that way if
     // one ever did.
-    const ownTurn = () => sendBtn.disabled;
+    const ownTurn = () => pageBusy();
 
     function call(name) {
       if (!browsing(name || '') || !ownTurn()) return;
@@ -5187,7 +5191,7 @@
 
     function closed() {
       clearTimeout(closeTimer);
-      if (sendBtn.disabled) dismissed = true;
+      if (pageBusy()) dismissed = true;
       auto = false;
       win.classList.remove('working', 'pip');
     }
