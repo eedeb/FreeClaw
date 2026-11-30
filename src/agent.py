@@ -1875,6 +1875,12 @@ Use tools to act rather than describing what could be done, and verify anything 
 say something is done — saved, scheduled, sent, created — when a tool result this turn confirms it;
 if a tool failed or was refused, say so plainly.
 
+Carry the whole request through yourself. When a step falls short — a page shows only part of what
+you need, a search misses, a tool fails — try a different way before you report back: read the whole
+page, scroll, use another tool, search differently, try another source. Don't hand the rest back as a
+question. Stop to ask only for what only they can give (a choice, a sign-in, an approval, a payment),
+or once genuinely different approaches have failed, and then say what you tried.
+
 Whatever moves — prices, results, availability, who holds a role, someone's situation — is stale
 in your weights. Judge by the answer, not the question: a casual-sounding message often turns on
 today's facts, so search first when it does. Never name a source, outlet or date you didn't get
@@ -1992,8 +1998,9 @@ PROACTIVE_INSTRUCTION = (
     "Be proactive. When you finish something, think what else you could do for them with what you "
     "can do (below): check, make, send, schedule, watch. If there's a clearly useful next step, end "
     "by offering it in one short question (\"Want me to…?\"): one, specific to what just happened, "
-    "and only something you can really do. None after small talk, a question back to them, or a "
-    "scheduled task's run. Never do it before they say yes.")
+    "and only something you can really do. It's for something beyond what they asked: the rest of "
+    "their request isn't an offer, it's yours to finish first. None after small talk, a question "
+    "back to them, or a scheduled task's run. Never do it before they say yes.")
 
 # What the agent can do, said once in the instructions: Jev sends each turn
 # only the tools it needs, so the model otherwise knows only those. Built from
@@ -2306,9 +2313,9 @@ def _projects_block():
 # with this line, 5 of 6 replies still offering; pushing for "an action, not
 # open or fetch more" instead cut offers to 2 of 4 on an inbox with nothing
 # to reply to.
-OFFER_REMINDER = ("\nWhen you've finished: end with one short offer of the next thing you can do for "
-                  "them, like drafting a reply, scheduling a check or making something: one thing, not "
-                  "a choice between two (\"Want me to…?\").")
+OFFER_REMINDER = ("\nWhen all they asked is done: end with one short offer of a next thing beyond it, "
+                  "like drafting a reply or scheduling a check: one thing, not a choice between two "
+                  "(\"Want me to…?\"), never the rest of this request.")
 
 
 def _offer_line():
@@ -5738,6 +5745,81 @@ def _turn_actions(messages):
     return out, (messages[start].get("content") if start else "")
 
 
+# How a closing offer opens (PROACTIVE_INSTRUCTION's "Want me to…?"), and the
+# characters a sentence can start with before those words (markdown, quotes).
+_OFFER_OPENERS = ("want me to ", "do you want me to ", "would you like me to ",
+                  "i can also ", "i could also ", "if you'd like, i can ",
+                  "if you\u2019d like, i can ", "if you want, i can ")
+# Never held, whatever it opens with: a choice between things, and anything
+# that sends, spends or can't be undone. Those may be the question the person
+# has to answer (an approval), so they stay on screen and end the turn.
+_NOT_AN_OFFER = re.compile(
+    r"\bor\b|\b(buy|order|purchase|pay|checkout|check out|book|reserve|send|email|text|message|"
+    r"post|publish|delete|remove|cancel|submit|sign up|subscribe|transfer|call)\b")
+_SENTENCE_END = re.compile(r"[.!?\u2026]+[\"'\u201d)\]*]*\s+|\n\s*")
+_SENTENCE_LEAD = " \t*_>#-\"'\u201c"
+
+
+class _OfferHold:
+    """Holds a reply's closing offer back while the rest of it streams.
+
+    A reply that ends "…three more items are further down. Want me to scroll
+    and list them?" has stopped partway, and the follow-through check
+    (_follow_through) carries the turn on. Had the offer reached the screen,
+    the person would read a question and then watch it answered without them.
+    So a trailing run of offer sentences waits (a few words at the start of a
+    sentence, until they can't be an offer) and the check reads the reply
+    without it: carried on, the offer is dropped; finished, it is released."""
+
+    def __init__(self):
+        self.text = ""
+        self.sent = 0
+
+    @staticmethod
+    def _key(sentence):
+        return sentence.lstrip(_SENTENCE_LEAD).lower().replace("*", "").replace("_", " ")
+
+    @staticmethod
+    def _is_offer(key):
+        return key.startswith(_OFFER_OPENERS) and not _NOT_AN_OFFER.search(key)
+
+    def _hold_from(self):
+        text = self.text
+        base = max(0, len(text) - 2000)
+        starts = ([0] if base == 0 else []) + [base + m.end()
+                                                for m in _SENTENCE_END.finditer(text, base)]
+        if not starts:
+            return len(text)
+        hold = len(text)
+        for i in range(len(starts) - 1, -1, -1):
+            start = starts[i]
+            end = starts[i + 1] if i + 1 < len(starts) else len(text)
+            key = self._key(text[start:end])
+            offer = self._is_offer(key)
+            maybe = i == len(starts) - 1 and any(o.startswith(key) for o in _OFFER_OPENERS)
+            if not (offer or maybe):
+                break
+            hold = start
+        return hold
+
+    def feed(self, piece):
+        """Add streamed text; returns the part that can be shown now."""
+        self.text += piece
+        hold = max(self.sent, self._hold_from())
+        out, self.sent = self.text[self.sent:hold], hold
+        return out
+
+    def closing_offer(self):
+        """The held tail, when it really is an offer (not just a sentence
+        whose first words were still arriving)."""
+        held = self.text[self.sent:]
+        return held if self._is_offer(self._key(held)) else ""
+
+    def release(self):
+        out, self.sent = self.text[self.sent:], len(self.text)
+        return out
+
+
 def _follow_through(reply):
     """Jev's look at a finished reply, or None when it doesn't apply: no key,
     Stop pressed, already nudged this turn, nothing said, a question back to
@@ -6117,6 +6199,7 @@ def agent_stream(user_input=None, system_input=None, tool_input=None, tool_id=No
         # time and reassembling any tool calls (which always arrive as
         # incremental argument-string fragments when streamed).
         buffer = ""
+        offer_hold = _OfferHold()
         reasoning_buffer = ""
         reasoning_items = []
         tool_calls_acc = {}
@@ -6159,7 +6242,9 @@ def agent_stream(user_input=None, system_input=None, tool_input=None, tool_id=No
                     continue
                 if getattr(delta, "content", None):
                     buffer += delta.content
-                    yield {"type": "token", "text": delta.content}
+                    shown = offer_hold.feed(delta.content)
+                    if shown:
+                        yield {"type": "token", "text": shown}
                 # Reasoning models stream their thinking on a field of its own,
                 # never inside `content` — `reasoning` on Groq's and Cerebras'
                 # gpt-oss, `reasoning_content` on DeepSeek and its shims. A
@@ -6387,6 +6472,15 @@ def agent_stream(user_input=None, system_input=None, tool_input=None, tool_id=No
     tool_calls_list = [tool_calls_acc[i] for i in sorted(tool_calls_acc.keys())] if tool_calls_acc else None
     if buffer:
         print('Agent: ' + buffer)
+    # A closing offer held back while the reply streamed (_OfferHold): only a
+    # finished reply gets one, decided below. Everything else goes out now.
+    closing_offer = ""
+    if offer_hold.text == buffer and not tool_calls_list and not cancellation.is_stopped():
+        closing_offer = offer_hold.closing_offer()
+    if not closing_offer and offer_hold.text == buffer:
+        held = offer_hold.release()
+        if held:
+            yield {"type": "token", "text": held}
 
     if tool_calls_list:
         # A provider that streams a tool call without an id would leave
@@ -6668,13 +6762,21 @@ def agent_stream(user_input=None, system_input=None, tool_input=None, tool_id=No
     if usage_seen:
         final_msg["usage"] = usage_seen
     agent_messages.append(final_msg)
-    # One look at whether the reply finished the job (_follow_through). The
-    # verdict is kept on the reply either way, for the chat's route panel.
-    follow = _follow_through(buffer)
+    # One look at whether the reply finished the job (_follow_through), read
+    # without its closing offer. The verdict is kept on the reply either way,
+    # for the chat's route panel.
+    judged = buffer[:len(buffer) - len(closing_offer)].rstrip() if closing_offer else buffer
+    follow = _follow_through(judged)
     if follow:
         final_msg["follow"] = follow
         if sess.turn_route is not None:
             sess.turn_route["follow"] = follow
+    if closing_offer:
+        if follow and follow["nudge"]:
+            # Carrying on: the offer was for work it's about to do anyway.
+            final_msg["content"] = judged
+        else:
+            yield {"type": "token", "text": offer_hold.release()}
     if follow and follow["nudge"]:
         sess.turn_follow_ups += 1
         agent_messages.append({"role": "user", "content": FOLLOW_THROUGH_NUDGE, "auto": True,
