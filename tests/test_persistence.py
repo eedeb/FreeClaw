@@ -105,6 +105,36 @@ class TestTurn(unittest.TestCase):
         self.assertTrue(messages[-1]["content"].endswith("Friday?"))
 
 
+class TestWithSteering(unittest.TestCase):
+    def test_a_held_offer_goes_out_before_a_message_sent_mid_reply(self):
+        import src.steering as steering
+        sess = sessions.Session(name="persist-steer")
+        sess.messages.append({"role": "system", "content": "s"})
+        steering.start(sess)
+        calls = []
+
+        def fake_create(**kw):
+            calls.append(1)
+            if len(calls) == 1:
+                steering.add(sess, "actually, just the total")
+                return iter([chunk("Four items, $47.56. Want me to check the prices Friday?", finish="stop")]), "t"
+            return iter([chunk("The total is $47.56.", finish="stop")]), "t"
+
+        with sessions.use(sess), \
+                mock.patch.object(agent, "_create_completion", fake_create), \
+                mock.patch.object(agent, "_jev_route", lambda *a, **k: None), \
+                mock.patch.object(agent, "_follow_through", lambda *a, **k: None), \
+                mock.patch.object(agent, "_refresh_volatile", lambda *a, **k: None), \
+                mock.patch.object(agent, "_refresh_stale_context", lambda *a, **k: None), \
+                mock.patch.object(agent.advisor, "after_reply", lambda *a, **k: None), \
+                mock.patch.object(agent.Classy, "classify", lambda *a, **k: (["Followup"], [1.0])):
+            events = list(agent.agent_stream(user_input="what's in my cart"))
+        kinds = [(e["type"], e.get("text")) for e in events if e["type"] in ("token", "steer")]
+        offer = kinds.index(("token", "Want me to check the prices Friday?"))
+        self.assertLess(offer, kinds.index(("steer", "actually, just the total")))
+        steering.shut(sess)
+
+
 class TestExtent(unittest.TestCase):
     def test_lines(self):
         self.assertEqual(extent_line(0, 800, 3200), "This is the top of the page; it goes on for about 3 more screens below.")
