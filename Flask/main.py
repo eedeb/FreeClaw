@@ -2634,15 +2634,41 @@ def api_bridge_message():
                                  "(What your agent remembers about you is kept; "
                                  "this only clears the chat.)"})
 
+    # A turn already running for this user (started in the app, on the web,
+    # or by an earlier Discord message) takes this one mid-turn
+    # (src/steering.py) instead of waiting for it to finish and then starting
+    # over. The reply is that turn's, once it's done, which answers both.
+    if steering.add(sessions.existing(name), text, 'bridge'):
+        try:
+            with _session_lock(name):
+                messages = (load_conversation(name) or {}).get('messages') or []
+        except Exception as e:                    # noqa: BLE001 — answered, not raised
+            logger.exception("Bridge couldn't read the reply for %s", name)
+            return jsonify({'error': str(e)}), 500
+        reply = next((m['content'] for m in reversed(messages)
+                      if m.get('role') == 'assistant' and m.get('content')), '')
+        return jsonify({'user': display_name(name), 'reply': reply, 'steered': True})
+
     try:
         with _session_lock(name):
             sess = activate_session(name, interactive=False)
             had_title = _has_title(name)
-            # interactive=False: nobody is watching a screen to answer a bash
-            # approval, and a turn that blocks on one would hold the bridge
-            # open until it timed out.
-            for _event in agent.agent_stream(user_input=text):
-                pass
+            # Messages sent from elsewhere while this runs are taken mid-turn.
+            steering.start(sess)
+            try:
+                # interactive=False: nobody is watching a screen to answer a
+                # bash approval, and a turn that blocks on one would hold the
+                # bridge open until it timed out.
+                for _event in agent.agent_stream(user_input=text):
+                    pass
+                while True:
+                    late = steering.close(sess)
+                    if not late:
+                        break
+                    for _event in agent.agent_stream(user_input=steering.joined(late)):
+                        pass
+            finally:
+                steering.shut(sess)
             messages = agent.get_messages()
             title = None if had_title else derive_title(messages)
             save_conversation(name, messages, title=title)
