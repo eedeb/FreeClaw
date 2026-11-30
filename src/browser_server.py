@@ -422,6 +422,29 @@ def _log(message):
     print(f"[browser-server] {message}", file=sys.stderr, flush=True)
 
 
+def extent_line(y, vh, h):
+    """A page's scroll position in screens: "" when it all fits in one."""
+    try:
+        y, vh, h = float(y or 0), float(vh or 0), float(h or 0)
+    except (TypeError, ValueError):
+        return ""
+    if vh <= 0 or h <= vh * 1.05:
+        return ""
+    above = max(0.0, y / vh)
+    below = max(0.0, (h - y - vh) / vh)
+
+    def screens(n):
+        if n < 0.75:
+            return "a little more"
+        k = max(1, round(n))
+        return f"about {k} more screen{'s' if k != 1 else ''}"
+    if below < 0.05:
+        return "This is the bottom of the page."
+    if above < 0.05:
+        return f"This is the top of the page; it goes on for {screens(below)} below."
+    return f"Scrolled partway down the page; it goes on for {screens(below)} below."
+
+
 def _number(value, name):
     try:
         return float(value)
@@ -1126,6 +1149,21 @@ class Browser:
             title = ""
         return {"url": page.url, "title": title}
 
+    async def extent(self):
+        """Where the view is on the page, as a line for the model, or "" when
+        the whole page fits. A screenshot shows one screen of it; this says
+        whether there's more, and how much, above or below."""
+        page = self.current()
+        if page is None:
+            return ""
+        try:
+            y, vh, h = await page.evaluate(
+                "() => { const e = document.scrollingElement || document.documentElement;"
+                " return [scrollY, innerHeight, Math.max(e.scrollHeight, document.body ? document.body.scrollHeight : 0)]; }")
+        except Exception:                                    # noqa: BLE001 — mid-navigation
+            return ""
+        return extent_line(y, vh, h)
+
     # ── the mouse ──
 
     async def glide(self, x, y):
@@ -1394,6 +1432,9 @@ class Tools:
             lines.append("It opened in a new tab; you're on that tab now (back closes it).")
         title = where.get("title") or "(untitled)"
         lines.append(f"{title} | {where.get('url') or 'about:blank'}")
+        extent = await self.b.extent()
+        if extent:
+            lines.append(extent)
         content = [{"type": "text", "text": "\n".join(lines)}]
         if image:
             data = await self.b.shot()
