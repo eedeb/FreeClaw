@@ -1098,7 +1098,9 @@ def chat():
                             break
                         cancellation.begin_turn(sess)
                         for item in late:
-                            events.put({'type': 'steer', 'text': item['text'], 'late': True})
+                            note = {'type': 'steer', 'text': item['text'], 'late': True}
+                            live.publish(note)
+                            events.put(note)
                         for event in live.watch(agent.agent_stream(user_input=steering.joined(late))):
                             events.put(event)
                     messages = agent.get_messages()
