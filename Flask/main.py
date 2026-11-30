@@ -17,6 +17,8 @@ import src.mcp_client as mcp_client
 import src.mcp_catalog as mcp_catalog
 import src.routines as routines
 import src.session as sessions
+import src.side_questions as side_questions
+import src.steering as steering
 import src.subagents as subagents
 import src.undo as undo
 import src.telemetry as telemetry
@@ -1077,6 +1079,8 @@ def chat():
                 # from the previous one, so a press that raced the end of its
                 # own turn can't kill this one.
                 cancellation.begin_turn(sess)
+                # Messages typed while it works are taken mid-turn (/api/steer).
+                steering.start(sess)
                 had_title = _has_title(name)
                 # Published for any other page watching (live_turns): this
                 # chat open on another device, or the web chat while someone
@@ -1085,6 +1089,18 @@ def chat():
                                      live_turns.source_of(user_input, "chat")) as live:
                     for event in live.watch(agent.agent_stream(user_input=user_input)):
                         events.put(event)
+                    # Sent too late for the turn to pick up (as it was ending,
+                    # or after a Stop): answered now, as the next message,
+                    # before anything else can take the conversation.
+                    while True:
+                        late = steering.close(sess)
+                        if not late:
+                            break
+                        cancellation.begin_turn(sess)
+                        for item in late:
+                            events.put({'type': 'steer', 'text': item['text'], 'late': True})
+                        for event in live.watch(agent.agent_stream(user_input=steering.joined(late))):
+                            events.put(event)
                     messages = agent.get_messages()
                     title = None if had_title else derive_title(messages)
                     updated_at = save_conversation(name, messages, title=title)
@@ -1118,6 +1134,11 @@ def chat():
                 # Finished, failed or stopped — either way the flag must not
                 # outlive the turn that owns it.
                 cancellation.end_turn(sessions.for_user(name))
+                left = steering.shut(sessions.for_user(name))
+                if left:
+                    logger.warning("Turn for user=%s ended with %d message(s) sent mid-turn unanswered",
+                                   name, len(left))
+                    events.put({'type': 'steer_dropped', 'texts': [i['text'] for i in left]})
                 events.put(finished)
 
     # In the app context, as the turn ran before: anything in it that reaches
@@ -1159,6 +1180,56 @@ def chat():
         mimetype='text/event-stream',
         headers={'Cache-Control': 'no-cache', 'X-Accel-Buffering': 'no'}
     )
+
+
+@app.route('/api/steer', methods=['POST'])
+def api_steer():
+    """A message typed while this user's turn is running (src/steering.py).
+    The turn reads it at its next step. 409 when no turn is taking messages
+    (it finished as this was sent): the page sends it to /chat instead.
+
+    Doesn't take the conversation's lock, like /api/stop: the turn holds it."""
+    if not logged_in():
+        return jsonify({'error': 'Unauthorized'}), 401
+    name = current_user()
+    if not name:
+        return jsonify({'error': 'No active conversation'}), 400
+    data = request.get_json(silent=True)
+    text = str((data.get('message') if isinstance(data, dict) else None) or '').strip()
+    if not text:
+        return jsonify({'error': 'Empty message'}), 400
+    if not steering.add(sessions.existing(name), text, 'chat'):
+        return jsonify({'error': 'No turn is running.', 'idle': True}), 409
+    return jsonify({'ok': True})
+
+
+@app.route('/api/btw', methods=['POST'])
+def api_btw():
+    """A side question (src/side_questions.py): answered from the
+    conversation and memory with no tools, and never saved into the
+    conversation. Works while a turn runs, without disturbing it."""
+    if not logged_in():
+        return jsonify({'error': 'Unauthorized'}), 401
+    name = current_user()
+    if not name:
+        return jsonify({'error': 'No active conversation'}), 400
+    data = request.get_json(silent=True)
+    question = str((data.get('question') if isinstance(data, dict) else None) or '').strip()
+    if side_questions.is_side_question(question):
+        question = side_questions.question_of(question)
+    if not question:
+        return jsonify({'error': 'Ask something after /btw.'}), 400
+    live = sessions.existing(name)
+    if live is not None and live.messages:
+        messages = list(live.messages)
+    else:
+        try:
+            messages = load_conversation(name).get('messages') or []
+        except (OSError, ValueError):
+            messages = []
+    static_dir = os.path.join(conv_files_dir(name), '')
+    out = side_questions.answer(name, question, messages, static_dir, name.split('__')[-1])
+    return jsonify(out), (200 if 'answer' in out else 502)
 
 
 @app.route('/api/stop', methods=['POST'])

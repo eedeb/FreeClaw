@@ -781,6 +781,17 @@
        the one control in that corner is always the one that makes sense
        right now. Only shown while something is actually running. */
     #stop-btn { display: none; background: var(--text); color: var(--bg); }
+    .message.user.steer-pending .bubble { opacity: 0.6; }
+    #side-answers { display: flex; flex-direction: column; gap: 8px; margin: 0 auto 8px; width: 100%; max-width: 760px; }
+    #side-answers:empty { display: none; }
+    .side-answer { position: relative; border: 1px solid var(--border, rgba(127,127,127,.3)); border-radius: 14px;
+                   background: var(--surface-2, rgba(127,127,127,.08)); padding: 10px 36px 10px 14px; font-size: 14px;
+                   max-height: 40vh; overflow: auto; }
+    .side-answer .side-q { font-weight: 600; margin-bottom: 4px; }
+    .side-answer .side-tag { font-size: 11px; opacity: .65; margin-top: 6px; }
+    .side-answer .side-close { position: absolute; top: 6px; right: 8px; border: 0; background: none; color: inherit;
+                               font-size: 16px; cursor: pointer; opacity: .6; }
+    .side-answer .side-a p { margin: 0 0 6px; }
     #stop-btn.visible { display: flex; }
     #stop-btn:active { transform: scale(0.92); }
     #stop-btn:disabled { opacity: 0.5; cursor: default; }
@@ -1653,6 +1664,7 @@
         <div id="empty-state"></div>
       </div>
 
+      <div id="side-answers" aria-live="polite"></div>
       <div id="input-area">
         <div id="file-preview">
           <div id="file-preview-bar"></div>
@@ -1681,7 +1693,7 @@
           </button>
         </div>
       </div>
-      <p class="composer-note">Enter to send · Shift+Enter for a new line</p>
+      <p class="composer-note">Enter to send · Shift+Enter for a new line · /btw to ask on the side</p>
     </div>
   </main>
 </div>
@@ -2277,7 +2289,7 @@
     const label = document.createElement('div');
     label.className = 'msg-label';
     const provider = opts && opts.provider;
-    if (role === 'user') label.textContent = 'you';
+    if (role === 'user') label.textContent = opts && opts.steered ? 'you · while it worked' : 'you';
     else fillAgentLabel(label, provider, opts && opts.usage, opts && opts.intent,
                         opts && opts.sourced, opts && opts.route);
     const bubble = document.createElement('div');
@@ -2614,7 +2626,7 @@
           ? msg.content
           : (msg.content || []).filter(b => b.type === 'text').map(b => b.text).join('\n');
         const { text, imageUrl } = extractFileTag(rawText);
-        addMessage('user', text, imageUrl, { countTokens: false });
+        addMessage('user', text, imageUrl, { countTokens: false, steered: !!msg.steered });
       } else if (msg.role === 'assistant') {
         // Thinking first — it streamed ahead of everything else this message
         // produced, so it renders in the same order it was seen live.
@@ -3022,7 +3034,7 @@
     // working must not mark the page idle. That let a second message go out
     // mid-turn, and had the poller start following this page's own turn as
     // if it had come from somewhere else.
-    sendBtn.disabled = turnRunning;
+    sendBtn.disabled = false;
     if (!isStandalone) inputEl.focus();
   });
 
@@ -3034,9 +3046,19 @@
   let turnRunning = false;
   function setBusy(busy) {
     turnRunning = busy;
-    sendBtn.disabled = busy || uploading;
+    // Send stays while it works: a message typed now reaches the running
+    // turn at its next step (/api/steer). Stop sits beside it.
+    sendBtn.disabled = uploading;
     stopBtn.classList.toggle('visible', busy);
-    sendBtn.style.display = busy ? 'none' : 'flex';
+    sendBtn.title = busy ? 'Send — it reads this at its next step' : 'Send';
+    // The box's own placeholder comes back when the turn ends.
+    if (busy && inputEl.dataset.idlePlaceholder === undefined) {
+      inputEl.dataset.idlePlaceholder = inputEl.placeholder;
+      inputEl.placeholder = 'Add to what it\'s doing, or /btw to ask on the side…';
+    } else if (!busy && inputEl.dataset.idlePlaceholder !== undefined) {
+      inputEl.placeholder = inputEl.dataset.idlePlaceholder;
+      delete inputEl.dataset.idlePlaceholder;
+    }
     subTextEl.textContent = busy ? 'Working…' : 'Agent ready';
     document.body.classList.toggle('busy', busy);
     // Re-armed per turn: it's disabled after a press to stop a second click
@@ -3055,13 +3077,84 @@
     } catch (_) {}
   });
 
+  // ── Side questions (/btw) ──
+  // Answered from the conversation and memory with no tools, shown above the
+  // message box and never saved into the conversation (src/side_questions.py).
+  const sideEl = document.getElementById('side-answers');
+  async function askSide(question) {
+    if (!question) { addSystemNote('Ask something after /btw — e.g. /btw what was that address?'); return; }
+    const card = document.createElement('div');
+    card.className = 'side-answer';
+    const q = document.createElement('div');
+    q.className = 'side-q';
+    q.textContent = question;
+    const a = document.createElement('div');
+    a.className = 'side-a';
+    a.textContent = 'Thinking…';
+    const tag = document.createElement('div');
+    tag.className = 'side-tag';
+    tag.textContent = 'Side question · not added to the conversation';
+    const close = document.createElement('button');
+    close.className = 'side-close';
+    close.title = 'Dismiss';
+    close.textContent = '✕';
+    close.addEventListener('click', () => card.remove());
+    card.append(close, q, a, tag);
+    while (sideEl.children.length >= 3) sideEl.firstElementChild.remove();
+    sideEl.appendChild(card);
+    try {
+      const res = await fetch('/api/btw', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                                            body: JSON.stringify({ question }) });
+      const data = await res.json();
+      if (data.answer) a.innerHTML = marked.parse(data.answer);
+      else a.textContent = data.error || 'No answer.';
+    } catch (_) {
+      a.textContent = "Couldn't reach the agent.";
+    }
+  }
+
   async function sendMessage() {
     const text = inputEl.value.trim();
     if (!text && !pendingFile) return;
-    // One turn at a time. Enter reaches here even while the button is hidden,
-    // and a second /chat stream drawing into the same thread as the first
-    // leaves both garbled. What was typed stays in the box for when it's done.
-    if (uploading || turnRunning) return;
+    if (uploading) return;
+    // "/btw …": a side question, answered beside the chat and never added to
+    // it, whether or not a turn is running.
+    if (!pendingFile && /^\/btw(\s|$)/i.test(text)) {
+      inputEl.value = '';
+      inputEl.style.height = 'auto';
+      askSide(text.replace(/^\/btw\s*/i, ''));
+      return;
+    }
+    // One turn at a time: a message sent while one runs goes into it, at its
+    // next step, rather than starting a second stream into the same thread.
+    // A file waits for the turn to end (it stays attached).
+    if (turnRunning) {
+      if (pendingFile) {
+        addSystemNote('The file goes with your next message, once this step of the work is done.');
+        return;
+      }
+      inputEl.value = '';
+      inputEl.style.height = 'auto';
+      const bubble = addMessage('user', text, null, { steered: true });
+      bubble.classList.add('steer-pending');
+      // The working dots belong after it.
+      const dots = messagesEl.querySelector('.message.agent.thinking');
+      if (dots) messagesEl.appendChild(dots);
+      messagesEl.scrollTop = messagesEl.scrollHeight;
+      let res = null;
+      try {
+        res = await fetch('/api/steer', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                                          body: JSON.stringify({ message: text }) });
+      } catch (_) {}
+      if (res && res.ok) return;
+      // The turn ended as it was sent: send it as a message of its own.
+      bubble.remove();
+      inputEl.value = text;
+      const wait = setInterval(() => {
+        if (!turnRunning) { clearInterval(wait); sendMessage(); }
+      }, 200);
+      return;
+    }
 
     let agentMessage = text;
     let displayImageUrl = null;
@@ -3238,7 +3331,21 @@
           let evt;
           try { evt = JSON.parse(line.slice(5).trim()); } catch { continue; }
 
-          if (evt.type === 'follow_through' || (evt.type === 'advisor' && evt.resume)) {
+          if (evt.type === 'steer') {
+            // A message sent mid-turn was just read: what's written after
+            // this answers it, in a bubble of its own below it.
+            finishReasoning();
+            liveWrap = null; liveBubble = null; liveText = '';
+            const waiting = messagesEl.querySelector('.message.user.steer-pending');
+            if (waiting) waiting.classList.remove('steer-pending');
+            else addMessage('user', evt.text, null, { steered: true });
+            if (!thinking.parentNode) thinking = addThinking();
+            else messagesEl.appendChild(thinking);
+
+          } else if (evt.type === 'steer_dropped') {
+            addSystemNote('Not answered (the turn stopped first): ' + (evt.texts || []).join(' · '));
+
+          } else if (evt.type === 'follow_through' || (evt.type === 'advisor' && evt.resume)) {
             // The reply so far stays; the agent carries on below it.
             finishReasoning();
             liveWrap = null; liveBubble = null; liveText = '';

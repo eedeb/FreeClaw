@@ -32,6 +32,8 @@ import src.responses_api as responses_api
 import src.scraper as scraper
 import src.session as sessions
 import src.shell as shell
+import src.skills as skills
+import src.steering as steering
 from src.logging_setup import get_logger
 
 load_dotenv()
@@ -684,7 +686,8 @@ def _cache_breakpoint_messages(messages):
 # "ts" is when a user message was sent or a reply finished, so search_history
 # and the digest of older messages can say *when* something was said.
 _INTERNAL_MESSAGE_KEYS = ("provider", "usage", "reasoning", "reasoning_items",
-                          "intent", "sourced", "images", "ts", "route", "auto", "auto_kind", "follow", "advisor")
+                          "intent", "sourced", "images", "ts", "route", "auto", "auto_kind", "follow", "advisor",
+                          "steered")
 
 # Optional request extras that most OpenAI-compatible endpoints accept and some
 # reject outright:
@@ -2270,6 +2273,16 @@ def _toolbox_block():
         return ""
 
 
+def _skills_block():
+    """The saved skills' names and descriptions (src/skills.py). In the live
+    tail, like the projects below, so saving one costs this line and not the
+    cached prompt."""
+    try:
+        return skills.block(_sess().static_dir)
+    except Exception:                                        # noqa: BLE001 — the tail stands
+        return ""
+
+
 def _projects_block():
     """The user's Developer projects, while the app is on.
 
@@ -2329,7 +2342,7 @@ def _volatile_tail():
     the schedule, what was saved this conversation, the projects, the toolbox,
     this turn's notes, and the reminder to offer a next step."""
     return (_now_line() + _pings_block() + _new_sections_line()
-            + _live_context_block() + _projects_block() + _toolbox_block()
+            + _live_context_block() + _skills_block() + _projects_block() + _toolbox_block()
             + _plan_block() + _sess().turn_notes + _offer_line() + "\n")
 
 
@@ -2723,8 +2736,9 @@ def _plan_block():
 def build_context_tools():
     """Memory and recall. The system prompt carries as much of context.md as
     fits and the names of the rest; these read the rest, write to it, and reach
-    back past the history window into what was actually said."""
-    return [
+    back past the history window into what was actually said. And the skill
+    tool beside them: memory of how to do a job (src/skills.py)."""
+    return [skills.TOOL] + [
         {
             "type": "function",
             "function": {
@@ -4208,6 +4222,8 @@ def _run_tool(command_name, args_dict, bash_approved=False):
             return (f"{filename} isn't a text file, so it can't be read this way. "
                     "For a picture, use get_image_description.")
 
+    if command_name == 'skill':
+        return skills.run(_sess().static_dir, args_dict)
     if command_name == 'search_context':
         # 'header' is what this argument was called before it took keywords
         # too; still read, so a model working from an older call shape lands.
@@ -5787,6 +5803,10 @@ def _wait_to_resume(seconds):
     return True
 
 
+# The model asked for when a provider names none of its own.
+DEFAULT_MODEL = "openai/gpt-oss-120b"
+
+
 def agent_stream(user_input=None, system_input=None, tool_input=None, tool_id=None, tool_name=None,
                  ping=False, resume=False, auto_kind=None):
     """Generator version of the agent loop. Yields small dict events as the
@@ -5819,7 +5839,7 @@ def agent_stream(user_input=None, system_input=None, tool_input=None, tool_id=No
     agent_messages = sess.messages
     _refresh_volatile()
     # Default model id — any provider with its own model set overrides it.
-    model = "openai/gpt-oss-120b"
+    model = DEFAULT_MODEL
     temp = 1
     check_tools = tools_for(_tools_user())
     if user_input and system_input:
@@ -6017,6 +6037,9 @@ def agent_stream(user_input=None, system_input=None, tool_input=None, tool_id=No
         yield {"type": "tool_result", "name": tool_name, "result": tool_input}
         _append_tool_response(tool_id, tool_name, tool_input)
         agent_input = tool_input
+        # Anything the person sent while that tool ran (src/steering.py) is
+        # read now, with the result, before the model carries on.
+        yield from _take_steering(sess)
         if sess.turn_prefix:
             # Continue from exactly where this turn's first request began, with
             # exactly the tools it was given. Re-deriving either would hand the
@@ -6668,6 +6691,13 @@ def agent_stream(user_input=None, system_input=None, tool_input=None, tool_id=No
     if usage_seen:
         final_msg["usage"] = usage_seen
     agent_messages.append(final_msg)
+    # A message the person sent while this reply was being written: the turn
+    # carries on with it instead of ending (src/steering.py). Ahead of the
+    # follow-through look, which would judge a reply they've already moved on from.
+    if sess.turn_prefix and not cancellation.is_stopped() and steering.pending(sess):
+        yield from _take_steering(sess)
+        yield from agent_stream(resume=True)
+        return
     # One look at whether the reply finished the job (_follow_through). The
     # verdict is kept on the reply either way, for the chat's route panel.
     follow = _follow_through(buffer)
@@ -6719,6 +6749,25 @@ def agent_stream(user_input=None, system_input=None, tool_input=None, tool_id=No
     # rather than an ordinary finish.
     if cancellation.is_stopped():
         yield {"type": "stopped"}
+
+
+def _take_steering(sess):
+    """Put the messages waiting for this turn into the conversation, as the
+    person's, telling the page (a "steer" event each). A new instruction
+    starts the turn's repeat counts over, as a new message does."""
+    if getattr(sess, "depth", 0):
+        return
+    waiting = steering.take(sess)
+    for item in waiting:
+        sess.messages.append(steering.as_message(item))
+        yield {"type": "steer", "text": item["text"]}
+    if waiting:
+        # Just the repeat counts: the turn's undo record and tool list carry on.
+        sess.consecutive_tool_calls = 0
+        sess.last_tool_name = None
+        sess.identical_tool_calls = 0
+        sess.last_call_signature = None
+        sess.turn_answers = {}
 
 
 def agent(user_input=None, system_input=None, tool_input=None, tool_id=None, tool_name=None,
