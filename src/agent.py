@@ -2984,7 +2984,7 @@ def build_search_tools():
                 # in the system prompt, almost word for word. Both are sent on
                 # every search-capable request, so the pair was paid for twice
                 # a turn to say one thing; the prompt keeps it.
-                "description": f"Searches the public internet. Max {WEB_SEARCH_TURN_LIMIT} per turn; the {WEB_SEARCH_TURN_LIMIT + 1}th is refused, so make them different queries, not rephrasings."# Best sites: " + site_guide,
+                "description": f"Searches the public internet. Max {WEB_SEARCH_TURN_LIMIT} per turn; the {WEB_SEARCH_TURN_LIMIT + 1}th is refused, so make them different queries, not rephrasings.",  # Best sites: " + site_guide
                 "parameters": {
                     "type": "object",
                     "properties": {
