@@ -1961,17 +1961,8 @@ FAST_BROWSER_INSTRUCTION = (
     "Clicking through a site: after navigate, use browser_do for any run of clicks and typing that "
     "gets you to a page (a search, filters, sorting, paging, opening a result) instead of click, "
     "type and scroll one at a time; each of your own steps is a full turn with a screenshot, and "
-    "browser_do does the whole run in one. When a task goes back and forth between deciding and "
-    "clicking (a game, a quiz, a form, a step-by-step flow), make each decision yourself, then give "
-    "browser_do that one decision and the clicks up to the next one: \"type Canberra in the answer "
-    "box, submit it, and go on to the next question\". browser_do is a click-bot, not a thinker: it "
-    "can't read a question, knows no facts and can't come up with an answer, a name or a choice, so "
-    "anything that needs knowledge or judgment you decide and spell out in the goal word for word. "
-    "\"Pick a good answer\" or \"play the remaining rounds\" fails; \"type Canberra, click Submit\" "
-    "works. One decision per browser_do. It ends on a screenshot of what comes next, where you make "
-    "the next decision. Click "
-    "or type yourself only for a single precise action, for what browser_do can't do (reading and "
-    "comparing, a sign-in form), or when it stopped short.")
+    "browser_do does the whole run in one. Click or type yourself only for a single precise action, "
+    "for what browser_do can't do (reading and comparing, a sign-in form), or when it stopped short.")
 
 
 # Added when the Developer server is in the user's tools (src/dev_server.py).
@@ -3116,11 +3107,7 @@ def build_fast_browser_tools():
                     "where to get to, as on-page steps — \"search for 65 inch tcl tv and sort by "
                     "price low to high\", \"open the Mystery category, page 2\" — never what to "
                     "conclude: it can't read or compare, so do that yourself from what it shows "
-                    "you. It's a click-bot that can't think: it knows no facts and can't come up "
-                    "with an answer, a name or a choice. Decide those yourself and put them in the "
-                    "goal word for word, one decision per call (\"type Canberra in the answer box, "
-                    "submit it, and go on to the next question\"). It never buys, pays, sends or deletes. Open the site with "
-                    "navigate first. "
+                    "you. It never buys, pays, sends or deletes. Open the site with navigate first. "
                     "Use it rather than click/type/scroll for anything more than one step: it does "
                     "the run in one call where each of yours is a full turn with a screenshot. "
                     "One click (open this link) is just click."),
