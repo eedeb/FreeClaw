@@ -3182,8 +3182,20 @@ def _browser_do(args_dict):
         except ValueError:
             raise RuntimeError(result[:300])
 
+    def look():
+        # The screen as the model would see it, for jev.browser_box: the
+        # screenshot covers the whole viewport, so Jev's fractions of it are
+        # fractions of the viewport fast_step clicks in.
+        from src.browser_server import VIEWPORT
+        shot = mcp_client.call_tool(server, "screenshot", {})
+        for url in getattr(shot, "images", ()) or ():
+            if str(url).startswith("data:image/") and ";base64," in str(url):
+                return (base64.b64decode(str(url).split(";base64,", 1)[1]),
+                        VIEWPORT["width"], VIEWPORT["height"])
+        return None
+
     summary, log = fast_browser.run(goal, step, _fast_type_text, cancellation.is_stopped,
-                                    args_dict.get("max_steps"))
+                                    args_dict.get("max_steps"), look=look)
     logger.info("browser_do steps: %s", json.dumps(log)[:2000])
     try:
         shot = mcp_client.call_tool(server, "screenshot", {})
