@@ -33,8 +33,9 @@ def route(server_p, tool_p=0.9, request="Check my inbox, put it on a site and se
     (a group left out goes unanswered) and `tool_p` for every tool."""
     seen = {}
 
-    def fake_ask(state, questions, key=None, timeout=None):
+    def fake_ask(state, questions, key=None, timeout=None, model=None):
         seen["questions"] = questions
+        seen["model"] = model
         answers = {"tag": {"choice": "Files"}, "style": {"choice": "exact"}}
         for qid in questions:
             if qid.startswith("t_"):
@@ -45,6 +46,7 @@ def route(server_p, tool_p=0.9, request="Check my inbox, put it on a site and se
 
     with mock.patch.object(jev, "api_key", lambda: "k"), mock.patch.object(jev, "ask", fake_ask):
         r = jev.route(request, MESSAGES, len(MESSAGES), TOOLS, [], SERVERS)
+    assert seen["model"] == jev.JEV_ROUTE_MODEL
     return r, seen["questions"]
 
 

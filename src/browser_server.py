@@ -520,7 +520,7 @@ TOOLS = [
     {"name": "fast_step",
      "description": "Internal to browser_do.",
      "inputSchema": {"type": "object", "properties": {
-         "action": {"type": "string", "enum": ["observe", "click", "type", "select", "scroll", "back"]},
+         "action": {"type": "string", "enum": ["observe", "click", "type", "select", "scroll", "back", "probe"]},
          **_XY, "text": {"type": "string"}, "enter": {"type": "boolean"},
          "label": {"type": "string"}, "ref": {"type": "integer"}, "link": {"type": "boolean"}}}},
     {"name": "request_captcha_help",
@@ -530,6 +530,27 @@ TOOLS = [
 ]
 
 TOOL_NAMES = frozenset(t["name"] for t in TOOLS)
+
+
+# What is at x,y, for fast_step's probe: the control a click there would
+# press (its nearest clickable ancestor), its label, and the form it would
+# submit. "frame" when it's inside an iframe this page can't see into.
+_PROBE_JS = r"""
+([x, y]) => {
+    const hit = document.elementFromPoint(x, y);
+    if (!hit) return {};
+    const el = hit.closest("a,button,input,select,textarea,label,summary,[role=button],[role=link]," +
+                           "[role=menuitem],[role=tab],[role=option],[onclick]") || hit;
+    const label = (s) => String(s || "").replace(/\s+/g, " ").trim().slice(0, 120);
+    const form = el.form || el.closest("form");
+    return {
+        tag: el.tagName.toLowerCase(),
+        text: label(el.getAttribute("aria-label") || el.innerText || el.value || el.title || el.alt),
+        form: form ? label(form.getAttribute("aria-label") || form.id || form.action) : "",
+        frame: hit.tagName === "IFRAME",
+    };
+}
+"""
 
 
 # The size of the scrollable panel under x,y, for scroll — or null when it's
@@ -1674,6 +1695,13 @@ class Tools:
     async def t_fast_step(self, action="observe", x=None, y=None, text="", enter=False, label="",
                           ref=0, link=False):
         page = await self.b.ensure()
+        if action == "probe":
+            # What a click at x,y would press, before it's pressed: the fast
+            # loop's screenshot picks (jev.browser_box) are checked against
+            # the same never-press rules as its picks from the control list.
+            x, y = self._xy(x, y)
+            hit = await page.evaluate(_PROBE_JS, [x, y])
+            return [{"type": "text", "text": json.dumps(hit or {})}]
         url_before = page.url
         what = str(label or "")[:40]
         stale = False

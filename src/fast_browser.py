@@ -12,13 +12,20 @@ each step is:
   3. the browser clicks it — or, for a text field, types what a small model
      says to type there.
 
+Where the controls as text don't have it — a canvas game, a map, a picture
+that is a button — or Jev isn't sure of a pick, the loop looks instead: a
+screenshot goes to Jev with a Box question (jev.browser_box), and the browser
+clicks the middle of the box Jev draws, once what's under that point has
+passed the same never-press check as the list (a "probe").
+
 until Jev says the goal is met, the loop is unsure, stuck or out of steps.
 The main model then gets one screenshot and a list of what was done, and
 carries on from there.
 
 What it never does: press anything that spends money, sends a message or
 deletes (jev.RISKY_CONTROL) — those controls are never offered — and keep
-going when Jev isn't confident: an unsure step hands back rather than guesses.
+going when Jev isn't confident: an unsure step it can't settle by looking
+hands back rather than guesses.
 """
 import json
 import time
@@ -33,6 +40,10 @@ DEFAULT_STEPS = 8
 _APPLYING_KINDS = {"link", "radio", "checkbox", "switch", "option", "menuitem",
                    "menuitemradio", "menuitemcheckbox", "tab"}
 MAX_STEPS = 15
+# A look when the list's pick was "scroll" has to be surer than one when the
+# list had nothing: scrolling on is a fine move on a long results page, and a
+# look then should only win when it plainly sees the thing to press.
+SIGHT_AFTER_SCROLL = {"confidence": 0.75, "there": 0.85}
 TIME_BUDGET_SECONDS = 120
 
 # Why the loop stopped, as the main model reads it.
@@ -63,11 +74,13 @@ def _describe(element):
     return f'{element.get("kind")} "{(element.get("text") or "")[:50]}"'
 
 
-def run(goal, step, type_text, cancelled, max_steps=DEFAULT_STEPS):
+def run(goal, step, type_text, cancelled, max_steps=DEFAULT_STEPS, look=None):
     """Drive toward `goal`. `step(args)` runs fast_step and returns its parsed
     JSON (raising on a browser error); `type_text(goal, element, page)`
     returns what to type into a field, or None; `cancelled()` is the Stop
-    button. Returns (summary text, log of steps)."""
+    button; `look()` returns (JPEG bytes, width, height) of the screen in
+    click coordinates, or None (no looking). Returns (summary text, log of
+    steps)."""
     try:
         max_steps = max(1, min(int(max_steps or DEFAULT_STEPS), MAX_STEPS))
     except (TypeError, ValueError):
@@ -102,12 +115,53 @@ def run(goal, step, type_text, cancelled, max_steps=DEFAULT_STEPS):
     # passed on, since only this summary reaches the agent.
     notes = []
     raw_step = step
+    # Points clicked by sight, per page as it looked: the same point on the
+    # same screen again is the look not getting anywhere.
+    looked = set()
 
     def step(args):
         page = raw_step(args)
         if page.get("note") and page["note"] not in notes:
             notes.append(page["note"])
         return page
+
+    def by_sight(page, strict=False):
+        """A click found by looking at the screen: (x, y, element) or None."""
+        if look is None or cancelled():
+            return None
+        try:
+            shot = look()
+        except Exception:                                    # noqa: BLE001
+            logger.exception("browser_do couldn't take a screenshot to look at")
+            return None
+        if not shot:
+            return None
+        image, width, height = shot
+        answer = jev.browser_box(goal, image, done_so_far)
+        if not answer:
+            return None
+        log.append({"url": page.get("url"), "move": "look",
+                    **{k: v for k, v in answer.items() if k != "box"}})
+        edges = answer.get("box")
+        if not edges or (strict and any(answer.get(k, 0) < v for k, v in SIGHT_AFTER_SCROLL.items())):
+            return None
+        x = min(width - 1, max(0, int((edges["left"] + edges["right"]) / 2 * width)))
+        y = min(height - 1, max(0, int((edges["top"] + edges["bottom"]) / 2 * height)))
+        seen = tuple((e.get("text"), e.get("y")) for e in page.get("elements") or ())
+        key = (_page_of(page.get("url")), seen, x // 16, y // 16)
+        if key in looked:
+            return None
+        try:
+            hit = raw_step({"action": "probe", "x": x, "y": y})
+        except Exception:                                    # noqa: BLE001
+            return None
+        if any(jev.RISKY_CONTROL.search(hit.get(k) or "") for k in ("text", "form")):
+            log[-1]["refused"] = (hit.get("text") or "")[:40]
+            return None
+        looked.add(key)
+        log[-1]["point"] = [x, y]
+        return x, y, {"kind": hit.get("tag") or "spot",
+                      "text": hit.get("text") or f"the spot at {x},{y}", "x": x, "y": y}
 
     try:
         page = step({"action": "observe"})
@@ -131,24 +185,34 @@ def run(goal, step, type_text, cancelled, max_steps=DEFAULT_STEPS):
         log.append({"url": page.get("url"), **{k: v for k, v in decision.items() if k not in ("element",)},
                     **({"control": _describe(decision["element"])} if decision.get("element") else {})})
         move = decision["move"]
-        if move in ("done", "stop", "unsure"):
+        # Not sure from the list, or the list says the thing isn't in it:
+        # look at the screen before handing back or scrolling on.
+        sight = by_sight(page, strict=move == "scroll") if move in ("unsure", "scroll") else None
+        if move in ("done", "stop", "unsure") and not sight:
             ending = move
             break
         element = decision.get("element") or {}
-        # A repeat is the same move on the same page *as it looked*: scrolling
-        # twice to reach a button at the bottom is progress, because what's on
-        # screen changed in between.
-        seen = tuple((e.get("text"), e.get("y")) for e in page.get("elements") or ())
-        sig = (page.get("url"), move, element.get("text"), element.get("x"), element.get("y"), seen)
-        if sig == last_sig:
-            ending = "repeat"
-            break
-        last_sig = sig
-        made = (urlsplit(page.get("url") or "").path, move, element.get("text"), decision.get("option"))
-        if move in ("click", "select", "type") and len(moves) >= 2 and made == moves[-2] != moves[-1]:
-            ending = "repeat"
-            break
-        moves.append(made)
+        if not sight:
+            # A repeat is the same move on the same page *as it looked*:
+            # scrolling twice to reach a button at the bottom is progress,
+            # because what's on screen changed in between.
+            seen = tuple((e.get("text"), e.get("y")) for e in page.get("elements") or ())
+            sig = (page.get("url"), move, element.get("text"), element.get("x"), element.get("y"), seen)
+            made = (urlsplit(page.get("url") or "").path, move, element.get("text"), decision.get("option"))
+            if sig == last_sig or (move in ("click", "select", "type") and len(moves) >= 2
+                                   and made == moves[-2] != moves[-1]):
+                # The list's moves aren't getting anywhere: one look first.
+                sight = by_sight(page)
+                if not sight:
+                    ending = "repeat"
+                    break
+            else:
+                last_sig = sig
+                moves.append(made)
+        if sight:
+            x, y, element = sight
+            move = "click"
+            last_sig = None
         args = {"action": move}
         if move in ("click", "type", "select"):
             args.update({"x": element.get("x"), "y": element.get("y"), "ref": element.get("ref") or 0,
@@ -195,7 +259,7 @@ def run(goal, step, type_text, cancelled, max_steps=DEFAULT_STEPS):
             last_sig = None
             continue
         done_so_far.append(
-            {"click": f"clicked {_describe(element)}",
+            {"click": f"clicked {_describe(element)}" + (" (seen on the screen)" if sight else ""),
              "type": f"typed \"{args.get('text', '')}\" into {_describe(element)}"
                      + (" and pressed Enter" if args.get("enter") else ""),
              "select": f"chose \"{args.get('text', '')}\" in {_describe(element)}",
