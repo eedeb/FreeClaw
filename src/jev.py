@@ -534,6 +534,7 @@ RISKY_CONTROL = re.compile(
 STEP_DONE_THRESHOLD = 0.7
 STEP_MIN_CONFIDENCE = 0.35
 STEP_DONE_PICK = 0.6
+STEP_NOT_DONE = 0.3      # a "done" pick with the goal-met answer under this isn't believed
 
 
 # Where on a 1280x800 page a control is, in words. A shop's "Price" facet in
@@ -660,7 +661,19 @@ def browser_step(goal, page, done_so_far, can_go_back=True, avoid=()):
     if done >= STEP_DONE_THRESHOLD or (pick == "done" and p >= STEP_DONE_PICK and done >= 0.5):
         return {**out, "move": "done"}
     if pick == "done":
-        return {**out, "move": "unsure"}
+        # Picked "done" while the separate answer says plainly it isn't: the
+        # last step only looked like the end (an answer typed, not yet
+        # submitted: "done" 0.58, met 0.13, the DIVE button 0.26). The best
+        # of the other moves, by its share of what's left, if that's clear.
+        shares = nxt.get("probabilities") or {}
+        rest = {k: float(v or 0) for k, v in shares.items() if k != "done" and k in options}
+        if done > STEP_NOT_DONE or not rest or p >= 1:
+            return {**out, "move": "unsure"}
+        pick = max(rest, key=rest.get)
+        p = rest[pick] / (1 - p)
+        out["p"] = round(p, 2)
+        if p < STEP_MIN_CONFIDENCE:
+            return {**out, "move": "unsure"}
     if pick in ("stop", "scroll", "back"):
         return {**out, "move": pick}
     if not pick or p < STEP_MIN_CONFIDENCE or pick not in options:

@@ -111,6 +111,11 @@ def run(goal, step, type_text, cancelled, max_steps=DEFAULT_STEPS, look=None):
     # The page around it changes (the suggestions), so the repeat check
     # above doesn't see it.
     typed = set()
+    # Fields typed into since the last click, per page: not offered again
+    # until something is pressed. A field typed into stays a field to type
+    # into in the list, and Jev picked it again instead of the button that
+    # submits it (a game's answer box: typed, typed again, handed back).
+    filled = {}
     # What the browser said along the way (a site's bot check it cleared):
     # passed on, since only this summary reaches the agent.
     notes = []
@@ -177,8 +182,9 @@ def run(goal, step, type_text, cancelled, max_steps=DEFAULT_STEPS, look=None):
         if page.get("blocker"):
             ending = "check"
             break
+        here = _page_of(page.get("url"))
         decision = jev.browser_step(goal, page, done_so_far, can_go_back=depth > 0,
-                                    avoid=wrong.get(_page_of(page.get("url")), ()))
+                                    avoid=set(wrong.get(here, ())) | filled.get(here, set()))
         if decision is None:
             ending = "nojev" if not log else "unsure"
             break
@@ -253,6 +259,10 @@ def run(goal, step, type_text, cancelled, max_steps=DEFAULT_STEPS, look=None):
             depth += 1
             forward.append((_page_of(url_before),
                             jev.control_key(element) if move in ("click", "select") and element else None))
+        if move == "type":
+            filled.setdefault(_page_of(url_before), set()).add(jev.control_key(element))
+        elif move in ("click", "select", "back"):
+            filled.clear()
         if page.get("stale"):
             # Nothing was done: the control had gone. Decide again on the
             # page as it is now (this still counts against the step budget).
