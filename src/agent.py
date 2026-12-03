@@ -1962,9 +1962,11 @@ FAST_BROWSER_INSTRUCTION = (
     "gets you to a page (a search, filters, sorting, paging, opening a result) instead of click, "
     "type and scroll one at a time; each of your own steps is a full turn with a screenshot, and "
     "browser_do does the whole run in one. When a task goes back and forth between deciding and "
-    "clicking (a game, a quiz, a form, a step-by-step flow), decide yourself, then hand your answer "
-    "and everything up to the next decision to one browser_do (\"type Canberra in the answer box, "
-    "submit, and go on to the next question\"); it ends on a screenshot of what comes next. Click "
+    "clicking (a game, a quiz, a form, a step-by-step flow), make each decision yourself, then give "
+    "browser_do that one decision and the clicks up to the next one: \"type Canberra in the answer "
+    "box, submit it, and go on to the next question\". One decision per browser_do: never ask it to "
+    "choose answers or to go through several rounds; it only clicks and types what you give it. It "
+    "ends on a screenshot of what comes next, where you make the next decision. Click "
     "or type yourself only for a single precise action, for what browser_do can't do (reading and "
     "comparing, a sign-in form), or when it stopped short.")
 
@@ -3111,9 +3113,10 @@ def build_fast_browser_tools():
                     "where to get to, as on-page steps — \"search for 65 inch tcl tv and sort by "
                     "price low to high\", \"open the Mystery category, page 2\" — never what to "
                     "conclude: it can't read or compare, so do that yourself from what it shows "
-                    "you. Your own decision can go in the goal (\"type Canberra in the answer box, "
-                    "submit, and go on to the next question\"). It never buys, pays, sends or "
-                    "deletes. Open the site with navigate first. "
+                    "you. Your own decision can go in the goal, one per call (\"type Canberra in the "
+                    "answer box, submit it, and go on to the next question\"); it never chooses "
+                    "answers itself. It never buys, pays, sends or deletes. Open the site with "
+                    "navigate first. "
                     "Use it rather than click/type/scroll for anything more than one step: it does "
                     "the run in one call where each of yours is a full turn with a screenshot. "
                     "One click (open this link) is just click."),
