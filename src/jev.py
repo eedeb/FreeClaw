@@ -55,6 +55,11 @@ JEV_URL = os.environ.get("JEV_URL", "https://api.typesafe.ai/v1/systemone")
 # Pinned, not jev-latest: the thresholds below were set against this version,
 # and a moving alias would change what 0.3 means without anyone noticing.
 JEV_MODEL = os.environ.get("JEV_MODEL", "jev-1.13.0")
+# Routing on 1.14 since 2026-12-02: on the 15 routing evals x3 it sent every
+# needed tool 45/45 (1.13: 44/45), with a few more unneeded servers (12 vs 9),
+# same speed and price. The follow-through check and the fast loop's steps
+# stay on JEV_MODEL until they're measured on it too.
+JEV_ROUTE_MODEL = os.environ.get("JEV_ROUTE_MODEL", "jev-1.14.0")
 
 # Jev answers in 150–450ms from a normal connection. Past this the turn stops
 # waiting and routes the old way — a slow router is worse than a coarse one.
@@ -140,7 +145,7 @@ def enabled():
     return bool(api_key())
 
 
-def ask(state, questions, key=None, timeout=TIMEOUT_SECONDS):
+def ask(state, questions, key=None, timeout=TIMEOUT_SECONDS, model=None):
     """Send one state and its questions. Returns the `answers` dict, or None on
     any failure (logged, never raised)."""
     key = key or api_key()
@@ -149,7 +154,7 @@ def ask(state, questions, key=None, timeout=TIMEOUT_SECONDS):
     try:
         r = httpx.post(JEV_URL, timeout=timeout,
                        headers={"Authorization": f"Bearer {key}"},
-                       json={"model": JEV_MODEL, "state": state, "questions": questions})
+                       json={"model": model or JEV_MODEL, "state": state, "questions": questions})
         if r.status_code != 200:
             logger.warning("Jev returned %s: %s", r.status_code, r.text[:300])
             return None
@@ -385,7 +390,8 @@ def route(user_input, messages, end, tools, sections, servers=()):
     servers = list(servers)
     questions = _questions(cands, units, sections, servers)
     started = time.monotonic()
-    answers = ask(_state(user_input, cands, units, sections, servers), questions, key=key)
+    answers = ask(_state(user_input, cands, units, sections, servers), questions, key=key,
+                  model=JEV_ROUTE_MODEL)
     ms = int((time.monotonic() - started) * 1000)
     if not answers:
         return None
