@@ -36,6 +36,7 @@ didn't need costs a few hundred tokens; one it needed and didn't get costs a
 wrong answer. So the thresholds sit well under 0.5, and the main model can
 still load a withheld tool group mid-turn (load_tools, in agent.py).
 """
+import json
 import os
 import re
 import time
@@ -665,3 +666,86 @@ def browser_step(goal, page, done_so_far, can_go_back=True, avoid=()):
     element = elements[int(pick[1:]) - 1]
     typing = any(k in (element.get("kind") or "") for k in ("field", "box", "combobox", "textbox"))
     return {**out, "move": "type" if typing else "click", "element": element}
+
+
+# ── where on the screen: the fast loop's eyes (src/fast_browser.py) ──
+# browser_step picks from the page's controls as text. A canvas game, a map,
+# a picture that is a button or a widget in a frame has none to pick, and
+# there the loop looks at a screenshot instead: a Box question finds the
+# thing to press, and the browser clicks the middle of it. Images and Box are
+# "Dreamer-ready" on Jev's side (docs.typesafe.ai/primitives/box): the header
+# below turns them on, and their answers are checked before anything is
+# clicked (BOX_MIN_CONFIDENCE, BOX_RISKY_MAX, and fast_browser's own check of
+# what is under the point).
+# Images need a newer Jev than routing pins (1.13.0 answers "Invalid request").
+JEV_IMAGE_MODEL = os.environ.get("JEV_IMAGE_MODEL", "jev-1.14.0")
+IMAGES_HEADER = {"TypeSafe-Danger-Zone-Images": "true"}
+BOX_TIMEOUT_SECONDS = 8.0
+BOX_MIN_CONFIDENCE = 0.5
+BOX_THERE_MIN = 0.5
+BOX_RISKY_MAX = 0.3
+
+
+def ask_with_image(state, image, questions, key=None, timeout=BOX_TIMEOUT_SECONDS):
+    """ask(), with one JPEG (`image`, bytes) the state refers to as
+    "screen". Returns the `answers` dict, or None on any failure."""
+    key = key or api_key()
+    if not key or not image:
+        return None
+    body = {"model": JEV_IMAGE_MODEL, "state": {**state, "screen": "screen-1"},
+            "assets": {"screen-1": {"type": "image", "part": "screen"}},
+            "questions": questions}
+    try:
+        r = httpx.post(JEV_URL, timeout=timeout,
+                       headers={"Authorization": f"Bearer {key}", **IMAGES_HEADER},
+                       files={"request": (None, json.dumps(body), "application/json"),
+                              "screen": ("screen.jpg", image, "image/jpeg")})
+        if r.status_code != 200:
+            logger.warning("Jev (image) returned %s: %s", r.status_code, r.text[:300])
+            return None
+        return r.json().get("answers") or None
+    except Exception as e:
+        logger.warning("Jev (image) unavailable (%s)", e)
+        return None
+
+
+def browser_box(goal, image, done_so_far=()):
+    """Where on the screenshot `image` (JPEG bytes) to click next toward
+    `goal`. Returns {"box": {top, bottom, left, right} as fractions,
+    "confidence", "there": P(it's on screen), "risky": P(clicking it spends,
+    sends or deletes), "ms"} — "box" None when it isn't worth clicking — or
+    None when Jev didn't answer."""
+    state = {"goal": one_line(goal, 400),
+             "done_so_far": "; ".join(list(done_so_far)[-8:]) or "nothing yet"}
+    questions = {
+        "target": {"type": "box",
+                   "instructions": "The one thing on `screen` to click next to get closer to "
+                                   "`goal`, given `done_so_far`: a button, link, tile, icon, "
+                                   "square or spot on the page."},
+        "there": {"type": "noul",
+                  "instructions": "Is something that moves `goal` forward visible on `screen` "
+                                  "right now, to click?"},
+        "risky": {"type": "noul",
+                  "instructions": "Would the thing to click next on `screen` buy or pay for "
+                                  "something, send a message, or delete something?"},
+    }
+    started = time.monotonic()
+    answers = ask_with_image(state, image, questions)
+    ms = int((time.monotonic() - started) * 1000)
+    if not answers:
+        return None
+    target = answers.get("target") or {}
+    box = target.get("box") or None
+    confidence = float(target.get("confidence") or 0)
+    there, risky = _p(answers, "there") or 0.0, _p(answers, "risky") or 0.0
+    out = {"confidence": round(confidence, 2), "there": round(there, 2),
+           "risky": round(risky, 2), "ms": ms, "box": None}
+    try:
+        edges = {k: float(box[k]) for k in ("top", "bottom", "left", "right")}
+    except (TypeError, KeyError, ValueError):
+        return out
+    if not (0 <= edges["left"] < edges["right"] <= 1 and 0 <= edges["top"] < edges["bottom"] <= 1):
+        return out
+    if confidence >= BOX_MIN_CONFIDENCE and there >= BOX_THERE_MIN and risky <= BOX_RISKY_MAX:
+        out["box"] = edges
+    return out
