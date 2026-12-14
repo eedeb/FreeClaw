@@ -35,6 +35,7 @@ import src.premium as premium
 import src.tool_universe as tool_universe
 import src.turn_tools as turn_tools
 import src.advisor_hide as advisor_hide
+import src.citation_marks as citation_marks
 import src.scraper as scraper
 import src.session as sessions
 import src.shell as shell
@@ -7064,3 +7065,6 @@ tool_universe.install(_sys.modules[__name__], jev)
 # the page (src/advisor_hide.py).
 turn_tools.install(_sys.modules[__name__])
 advisor_hide.install(_sys.modules[__name__], jev, advisor)
+
+# OpenAI's web-search citation markers out of saved replies (src/citation_marks.py).
+citation_marks.install(_sys.modules[__name__])

@@ -1,0 +1,125 @@
+/* ── Talon ─────────────────────────────────────────────────────────────────
+   The house look of the hosted agent: every account's pages, unless its tier
+   has a skin of its own (Mark 6) or the account picked a theme in Settings
+   (those load after this and win). Linked last in <head> by nginx
+   (control/provisioner.py theme_substitutions); no FreeClaw code changes.
+
+   Since the sidebar redesign (FreeClaw #45) every template paints from one
+   token block and follows the system's light or dark setting, and the lime
+   lives only in those tokens. So this is tokens and type, nothing else:
+   warm paper by day, night graphite after dark, and Talon gold.
+
+   !important on the variables only: the page's own <style> comes after this
+   file in the document, and would otherwise win at equal specificity. */
+
+@font-face {
+  font-family: "Geist";
+  font-style: normal;
+  font-weight: 300 800;
+  font-display: swap;
+  src: url(fonts/geist.woff2) format("woff2");
+}
+@font-face {
+  font-family: "Geist Mono";
+  font-style: normal;
+  font-weight: 400 600;
+  font-display: swap;
+  src: url(fonts/geist-mono.woff2) format("woff2");
+}
+
+/* Night: the default, and what dark mode gets. */
+:root {
+  --bg:            #0d0d0f !important;
+  --sidebar:       #111114 !important;
+  --surface:       #151518 !important;
+  --surface-2:     #1b1b1f !important;
+  --surface-3:     #242429 !important;
+  --border:        #232328 !important;
+  --border-strong: #313137 !important;
+  --text:          #f1efea !important;
+  --text-2:        #b6b3ab !important;
+  --muted:         #807d76 !important;
+  --accent:        #f4b740 !important;
+  --accent-dim:    #d99a22 !important;
+  --accent-ink:    #1c1405 !important;
+  --accent-text:   #f6c25c !important;
+  --accent-soft:   rgba(244, 183, 64, .12) !important;
+  --accent-line:   rgba(244, 183, 64, .34) !important;
+  --user-bg:       #3a2b0e !important;
+  --user-text:     #ffecc4 !important;
+  --agent-bg:      #1b1b1f !important;
+  --code-bg:       #09090b !important;
+  --code-text:     #f3dcae !important;
+  --err:           #f0685a !important;
+  --err-soft:      rgba(240, 104, 90, .12) !important;
+  --warn:          #f4b740 !important;
+  --shadow-lg:     0 24px 64px rgba(0, 0, 0, .55), 0 0 0 1px rgba(0, 0, 0, .4) !important;
+  --radius:        12px !important;
+  --sans: "Geist", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif !important;
+  --mono: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace !important;
+}
+
+/* Day: warm paper rather than clinical white. */
+@media (prefers-color-scheme: light) {
+  :root {
+    --bg:            #fbfaf7 !important;
+    --sidebar:       #f4f2ed !important;
+    --surface:       #ffffff !important;
+    --surface-2:     #f3f1ec !important;
+    --surface-3:     #e9e6df !important;
+    --border:        #e7e3db !important;
+    --border-strong: #d6d1c6 !important;
+    --text:          #16161a !important;
+    --text-2:        #4d4c52 !important;
+    --muted:         #85837d !important;
+    --accent:        #f4b740 !important;
+    --accent-dim:    #e3a42a !important;
+    --accent-ink:    #1c1405 !important;
+    --accent-text:   #8f5a00 !important;
+    --accent-soft:   rgba(244, 183, 64, .16) !important;
+    --accent-line:   rgba(201, 138, 18, .38) !important;
+    --user-bg:       #fbecc9 !important;
+    --user-text:     #3a2900 !important;
+    --agent-bg:      #f3f1ec !important;
+    --code-bg:       #f6f4ef !important;
+    --code-text:     #5a3d00 !important;
+    --err:           #d4493b !important;
+    --err-soft:      rgba(212, 73, 59, .09) !important;
+    --warn:          #b97a06 !important;
+    --scrim:         rgba(22, 22, 26, .28) !important;
+    --shadow-sm:     0 1px 2px rgba(40, 30, 10, .07) !important;
+    --shadow-lg:     0 24px 60px rgba(40, 30, 10, .14), 0 0 0 1px rgba(40, 30, 10, .06) !important;
+  }
+}
+
+::selection { background: rgba(244, 183, 64, .32); }
+body { font-feature-settings: "ss01", "cv11"; -webkit-font-smoothing: antialiased; }
+
+/* The mark is an app icon now (a tile with its own edge and light), so the
+   crops and frames the bare eagle needed would double it up. */
+.sb-logo, .hello img, .header-icon, .logo, .splash-icon, #empty-state .eagle-wrap,
+#overlay .ntp-logo, .overlay .ntp-logo {
+  background: none !important; border: none !important; box-shadow: none !important;
+  overflow: visible !important;
+}
+.sb-logo img, .hello img, .header-icon img, .logo img, .splash-icon img,
+#empty-state .eagle-wrap img, #overlay .ntp-logo img {
+  object-fit: contain !important; border-radius: 22.5% !important;
+  box-shadow: 0 8px 24px -10px rgba(0, 0, 0, .45);
+}
+.sb-brand, .splash-name, .empty-name { letter-spacing: -.02em; font-weight: 650; }
+
+/* The approval card. Upstream styles it as a warning (it was built for shell
+   commands); on Talon it is the product's signature moment, "may I send
+   this?", so it wears the accent: a gold edge, a calm wash, and "allow once"
+   as the obvious button. Deny keeps its red on hover. */
+.approval:not(.settled):not(.signin) {
+  border-color: var(--accent-line) !important;
+  border-left: 3px solid var(--accent) !important;
+  background: var(--accent-soft) !important;
+}
+.approval:not(.settled):not(.signin) .approval-head { color: var(--accent-text) !important; }
+.approval:not(.settled) .approval-btn:first-child {
+  background: var(--accent) !important; border-color: var(--accent) !important; color: var(--accent-ink) !important;
+}
+.approval:not(.settled) .approval-btn:first-child:hover { background: var(--accent-dim) !important; }
