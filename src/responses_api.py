@@ -317,7 +317,10 @@ def _messages_to_input(messages, phase=True, freeform=()):
             # Encrypted reasoning from the request that produced this message,
             # replayed exactly as it was issued. Opaque to us on purpose.
             for item in m.get("reasoning_items") or []:
-                items.append(item)
+                # Only OpenAI's own: a turn that fell back from Claude carries
+                # Claude's thinking blocks here, which this API can't take.
+                if isinstance(item, dict) and item.get("type") == "reasoning":
+                    items.append(item)
             text = _content_text(m.get("content"))
             if text:
                 item = {"role": "assistant", "content": text}

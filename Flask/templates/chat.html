@@ -1508,6 +1508,7 @@
     }
   </style>
   {% include "_scrollbars.html" %}
+  {% include "_premium.html" %}
 </head>
 <body>
 
@@ -1642,6 +1643,7 @@
       </div>
       <nav id="tasks" aria-label="Open windows"></nav>
       <div class="header-right">
+        <style>#video-call-btn{display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;border-radius:999px;flex-shrink:0;text-decoration:none;color:var(--accent-text);background:var(--accent-soft);transition:filter .15s}#video-call-btn:hover{filter:brightness(1.25)}#video-call-btn svg{width:15px;height:15px;display:block}</style><a href="call" id="video-call-btn" title="Video call your agent" aria-label="Video call"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="3" y="6" width="13" height="12" rx="2.5"/><path d="M16 10l5-3v10l-5-3z"/></svg></a>  <!-- src/video_calls.py -->
         <span id="token-count">~0 tokens</span>
         <span id="clock"></span>
       </div>
@@ -2665,7 +2667,13 @@
         const text = typeof msg.content === 'string'
           ? msg.content
           : (msg.content || []).filter(b => b.type === 'text').map(b => b.text).join('\n');
-        if (text && text.trim()) {
+        if (text.startsWith('🧠 ')) {   // the nightly memory update, as a card (src/routine_runs.py)
+          endSteps();
+          const nl = text.indexOf('\n');
+          addOpenNote(nl > 0 ? text.slice(0, nl) : text, nl > 0 ? text.slice(nl + 1) : '');
+          continue;
+        }
+        if (text && text.trim() && !(msg.follow && msg.follow.hidden)) {   // hidden: src/advisor_hide.py
           endSteps();
           addMessage('agent', text, null,
                      { countTokens: false, provider: msg.provider, usage: msg.usage,
@@ -2847,7 +2855,8 @@
 
     const head = document.createElement('div');
     head.className = 'approval-head';
-    head.textContent = evt.where ? `run this command in ${evt.where}?` : 'run this command?';
+    head.textContent = evt.kind === 'action' ? (evt.title || 'allow this?')   // src/app_permissions.py
+      : evt.where ? `run this command in ${evt.where}?` : 'run this command?';
 
     const cmd = document.createElement('div');
     cmd.className = 'tool-code';
@@ -2860,13 +2869,15 @@
     note.className = 'approval-note';
     note.textContent = 'Always-allow applies to you only, on this machine. '
       + 'Manage saved rules in Settings → Bash Approvals.';
+    if (evt.kind === 'action') note.textContent = 'Always allow remembers this action for this agent. '
+      + 'Change it in Settings → Permissions.';
 
     // "Always allow this exact command" is offered for anything; the broader
     // program-level rule only when the server says the command is simple
     // enough for one to be safe (evt.program is null otherwise).
     const choices = [
       { decision: 'once', label: 'allow once' },
-      { decision: 'always_exact', label: 'always allow this command' },
+      { decision: 'always_exact', label: evt.kind === 'action' ? 'always allow this' : 'always allow this command' },
     ];
     if (evt.program) {
       choices.push({ decision: 'always_program', label: `always allow all "${evt.program}" commands` });
@@ -3352,6 +3363,7 @@
           } else if (evt.type === 'follow_through' || (evt.type === 'advisor' && evt.resume)) {
             // The reply so far stays; the agent carries on below it.
             finishReasoning();
+            if (evt.hide && liveWrap) liveWrap.style.display = 'none';   // the advisor replaced it (src/advisor_hide.py)
             liveWrap = null; liveBubble = null; liveText = '';
             if (evt.type === 'advisor') addOpenNote(ADVISOR_NOTE, evt.advice);
             else addSystemNote(FOLLOW_NOTE);
@@ -3369,6 +3381,12 @@
             // A Jev-routed turn: what it was sent, for the tag's panel.
             currentRoute = evt.route;
             if (liveWrap) updateLiveLabel(liveWrap, currentProvider, null, currentIntent);
+            // Jev chose, or added to, this chat's servers (src/tool_universe.py):
+            // the switches on the left follow.
+            if (evt.route && evt.route.universe && (evt.route.universe.first || (evt.route.universe.added || []).length)) {
+              refreshMcpApps();
+              window.postMessage({type: 'freeclaw-mcp-changed'}, location.origin);
+            }
 
           } else if (evt.type === 'intent') {
             // Fires once per user turn, before the first token, so the label
@@ -3657,6 +3675,10 @@
     syncUpdatedAt();  // the reset itself bumped updated_at — don't re-render on it
     clearFile();
     showEmptyState();
+    // A new conversation has chosen nothing: the switches show the person's own again
+    // (src/tool_universe.py).
+    refreshMcpApps();
+    window.postMessage({type: 'freeclaw-mcp-changed'}, location.origin);
   });
 
   // ── Load the conversation this session is currently pointed at ───
@@ -4946,7 +4968,8 @@
       sw.dataset.server = name;
       sw.setAttribute('aria-checked', on ? 'true' : 'false');
       sw.setAttribute('aria-label', label + (on ? ' on' : ' off'));
-      sw.title = on ? `${label} is on. Switch it off to leave its tools out and save tokens.`
+      sw.title = s.chat_off ? `${label} is off for this chat: Jev left it out because this chat doesn't look like it needs it. Switch it on to add it.`
+                : on ? `${label} is on. Switch it off to leave its tools out and save tokens.`
                     : `${label} is off: your agent doesn't see its tools. Switch it on to use it.`;
       el.classList.toggle('off', !on);
     });
@@ -5207,5 +5230,7 @@
   syncThreadState();
 
 </script>
+{% include "_reactions.html" %}
+{% include "_held_actions.html" %}
 </body>
 </html>

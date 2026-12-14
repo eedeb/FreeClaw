@@ -2,11 +2,9 @@
 
 > **An AI agent that doesn't burn your money.**
 
-<p align="center">
-  <img src="https://freeclaw.eedeb.dev/demo.gif" alt="FreeClaw answering a question by searching the web, in its dark-themed chat UI" width="720">
-</p>
+FreeClaw is a cost-efficient, tool-using AI agent that runs on your own machine. It comes with a password-protected web UI you can chat with from any browser on your network, with a live 3D eagle in the corner acting out what your agent is doing. It remembers things about you, searches the web, browses sites, runs code, connects to your apps (Gmail, Calendar, Slack, GitHub and 1,000+ more) and to any MCP server, watches videos, takes video calls, and reads and writes files — and does it all while routing as much traffic as possible to small, cheap models.
 
-FreeClaw is a cost-efficient, tool-using AI agent that runs on your own machine. It comes with a password-protected, dark-themed web UI you can chat with from any browser on your network. It remembers things about you, searches the web, runs bash commands, connects to external tools through MCP servers, reads images, and reads/writes files — and does it all while routing as much traffic as possible to small, cheap models.
+It's the same agent as [Talon](https://askmytalon.com), FreeClaw's hosted version, self-hosted: paste two keys in **Settings → Quick setup** and it runs the way Talon does.
 
 ---
 
@@ -135,6 +133,22 @@ re-installing merges into your existing `.env` rather than overwriting it.
 
 ---
 
+## Quick Setup
+
+Open **Settings → Providers → ⚡ Quick setup → Talon setup** and paste:
+
+| Key | What it's for |
+|---|---|
+| **OpenAI** *or* **Claude** API key | The models. OpenAI: `gpt-6-luna` as the agent, `gpt-6.2-sol` as the advisor, `gpt-6.1-terra` behind the Terra button. Claude: `claude-sonnet-5-5` as the agent, `claude-opus-5-5` as the advisor and behind the button (labelled Opus) |
+| **[Jev](https://console.typesafe.ai/keys)** API key | Routing: which tools, history and memory each message gets, and how hard to think |
+| **[Composio](https://platform.composio.dev)** API key *(optional)* | Your apps, connected from the App Store |
+
+Each key is checked before anything is saved, and the providers you already had stay on as fallbacks. That's it: prompt caching, thinking harder only on turns that need it, the advisor and the Terra button are all on.
+
+Want to tune it? Everything quick setup sets is an ordinary setting: the fallback providers and their order (**Settings → Providers**), the advisor and its model (**Settings → Advisor**), the Terra button's model, label and provider (**Settings → Terra button**). No Jev key means the local **Classy** classifier routes every message instead. The **Free providers** tab sets up Groq, NVIDIA and OpenRouter's free tiers.
+
+---
+
 ## Using FreeClaw
 
 Once installed, open the URL the installer printed — something like `http://192.168.x.x:6767`. You'll be asked for the password you set (or, on Windows, the one it generated for you), then dropped into the FreeClaw chat UI:
@@ -143,6 +157,9 @@ Once installed, open the URL the installer printed — something like `http://19
 - Agent responses are rendered with full markdown — code blocks, lists, bold, links, etc.
 - A live **token count** is shown in the top right so you can keep an eye on usage — the provider's own exact figure where available, hover it for the breakdown (see [Token Counts](#token-counts))
 - Use the **attach button** to upload a file — FreeClaw can read it back, including describing images in detail
+- The **Terra button** beside Send puts every message on the bigger model until you turn it off; the agent's scheduled tasks follow it
+- Press and hold a message to **react** to it
+- The **video call** button in the header opens a full-screen call with the eagle (see [Video Calls](#video-calls))
 - Hit **Reset** to clear the conversation and start fresh
 
 ### Chat commands
@@ -159,6 +176,17 @@ You can type these directly into the chat box:
 
 ## Features
 
+- **The advisor** — a second, stronger model checks the agent's work only when something looks off (a loop, failures piling up, a reply Jev flags) and gives one piece of advice; when it fixes a reply that asked your permission for no reason, the old reply is hidden
+- **Thinking when it matters** — every step runs at low effort, and a turn Jev judges hard (or one where steps keep failing) thinks harder, so you pay for reasoning only where it helps
+- **The Terra button** — a bigger model for the messages that need one, one tap away. Only the agent's own steps switch; titles and summaries stay on the cheap model
+- **Claude as a provider** — Anthropic's API through the official SDK, with caching, adaptive thinking and effort. Pick **Claude API** when adding a provider, or the Claude choice in Quick setup
+- **A chat's tools decided once** — with Jev, a conversation's first message decides which MCP servers it carries, and the list only grows after that, so the prompt cache holds. File and memory tools go out on every turn
+- **Connected apps** — **App Store → Connected apps**: search Composio's 1,000+ apps and tap Connect. Each FreeClaw user is their own Composio user, so one person's Gmail is never another's. Every other MCP server works as before
+- **Permissions** — **Settings → Permissions**: sending (emails, messages, posts) and changing things (events, files) in your apps are each *Allowed*, *Ask me first* or *Never*. A card or Social Security number is never sent; bank, ID and health details are always asked about. A scheduled task can't ask, so what it needs you for waits in the chat until you say **go ahead**
+- **Routines** — **Tasks → Routines**: a morning briefing (only from apps you've connected, the one thing that matters today first, never what it couldn't read), midday and evening checks that speak up only when something needs you, and a nightly *Getting to know you* that keeps the agent's notes about you current
+- **Watches videos** — `watch_video` takes a link (YouTube, TikTok, Reddit, X, Vimeo…) or a file you sent: its details, a transcript (the site's captions, or OpenAI on your key), frames the model can see, and how it moves. Decoding runs inside bubblewrap's walls where `bwrap` is installed
+- **Exact maths and images** — `calculate` does arithmetic and table totals exactly instead of guessing; `generate_image` makes images on your OpenAI key (never from a scheduled task)
+- **The look** — Talon's theme with the live 3D eagle in the chat's corner, holiday themes that dress him (Christmas, Halloween, Thanksgiving), or FreeClaw's classic look: **Settings → Theme**
 - **Smart intent classification** — a local `Classy` classifier reads your message and tags its intent (greeting, search, coding, logic, banter, etc.) before any API call is made
 - **Adaptive turns** — the intent tag decides how much chat history is sent, the sampling temperature, and which tools are offered: small talk gets a short verbatim window and only memory and file tools, precision work runs colder with the full toolset. Scheduled pings skip the classifier and always get every tool
 - **Precise routing with Jev (optional)** — add a [Jev](https://console.typesafe.ai/keys) key in **Settings → Jev** and each message is read by TypeSafe's decision model first (~0.2s). It chooses which MCP server is the way to do the request (learning from what each has been used for), picks each tool the turn gets — built-in and MCP alike — exactly which earlier messages it sees (any of them, with the tool results behind a reply only when they're needed), which memory sections are opened, and how exact the answer must be (the temperature). Hover or tap the tag on a reply to see exactly what that turn was sent. The model can still load a withheld tool group mid-turn. Leave the key blank and the local classifier routes as before
@@ -169,7 +197,7 @@ You can type these directly into the chat box:
 - **Multi-provider fallback** — add any OpenAI-compatible endpoint from Settings → Providers (URL, API key, model); the agent tries them in the order you list them, falling through to the next if one fails or is rate-limited — including when a provider accepts the request and then drops the response stream before a single token arrives
 - **Persistent memory, paged in when it outgrows the prompt** — the agent keeps durable facts about you in `context.md`, filed under `##` headers alongside your other files. The **About** and **Preferences** sections always go in full, and every other section is inlined too while it fits a ~6k-character budget; beyond that, sections are listed by name and entry count. `search_context` opens a section by name or finds entries by keyword, and `add_context` saves. A correction made with `edit_file` reaches the prompt on the very next turn
 - **Web search & scraping** — queries DuckDuckGo for instant answers, news, and snippets, then scrapes and cleans the top non-JS-heavy result pages, all stitched into one capped, structured block of context for the model — no extra LLM call required
-- **Bash execution, gated on your approval** — can run shell commands on the host machine, but only ones you've okayed. The prompt is raised by FreeClaw itself, not by the model: see [Bash Approvals](#bash-approvals)
+- **Bash execution, gated on your approval** — can run shell commands on the host machine, but only ones you've okayed. Commands that only read (`ls`, `cat`, `grep`, `git status`…) run without asking; anything that writes, deletes, reaches the network or runs another program asks. The prompt is raised by FreeClaw itself, not by the model: see [Bash Approvals](#bash-approvals)
 - **File, page & image tools** — can create, read, edit (find/replace), delete, and list files in its sandboxed static folder; can publish a live HTML page at a public URL; can describe an uploaded image in detail using a vision model
 - **Scheduled pings, one-off or recurring** — the agent can schedule a future action for itself with `add_ping`, writing it to `ping.md`, and remove one with `cancel_ping`; the upcoming ones are listed in its prompt every turn, so it always knows what's scheduled. A background thread delivers each as a turn with every tool available when its time comes (a late delivery says so), so the exchange is waiting the next time you open the chat. Times in the past are refused rather than fired immediately, and a delivery that fails is noted in the chat and retried once. Pass `repeat` as `hourly`, `daily`, or `weekly` and it reschedules itself on every fire. Nothing runs while nothing is due — there's no polling loop spending tokens on your behalf
 - **MCP servers, remote or local** — connect external [Model Context Protocol](https://modelcontextprotocol.io) servers from **Settings → MCP Servers**, over HTTP *or* as a local process on stdio (which is how most published MCP servers ship). Their tools are merged into the agent's toolset automatically, no restart required
@@ -232,6 +260,20 @@ FreeClaw/
 │       └── login.html        # Password login screen
 ├── src/
 │   ├── agent.py              # Core agent loop — intent classification, provider fallback, tool dispatch
+│   ├── quick_setup.py        # Settings → Quick setup: Talon's models from an OpenAI or Claude key
+│   ├── thinking.py           # Effort per turn: low, or high on the turns that need it
+│   ├── premium.py            # The Terra button
+│   ├── anthropic_api.py      # The Claude provider (Anthropic's SDK, translated to and from FreeClaw's format)
+│   ├── tool_universe.py      # A chat's MCP servers, decided on its first message
+│   ├── turn_tools.py         # Tools sent on every turn; add_context limits
+│   ├── composio_apps.py      # App Store → Connected apps (Composio, on your key)
+│   ├── composio_helpers.py   # Composio's tools, shorter and clearer
+│   ├── app_permissions.py    # Settings → Permissions (+ sensitive_data.py, held_actions.py)
+│   ├── command_safety.py     # Commands that run without asking
+│   ├── routine_runs.py       # Talon's routines, and how a scheduled run is kept on track
+│   ├── watch_video.py        # watch_video
+│   ├── video_calls.py        # /call (+ call_camera.py: take_picture)
+│   ├── themes.py             # Talon's look, the holiday themes, the eagle
 │   ├── approvals.py          # Bash approval gate — per-user allow rules, blocking prompts (no LLM involvement)
 │   ├── cli.py                # Terminal chat client (the `freeclaw` command)
 │   ├── users.py              # User/conversation storage, shared by the web app and CLI
@@ -242,6 +284,8 @@ FreeClaw/
 │   ├── dev_git.py            # Git for the Developer app: clone/status/diff/commit/push/pull/branch for GitHub repos
 │   └── logging_setup.py      # Central logger — full tracebacks go to logs/freeclaw.log
 ├── tests/                    # Not installed — `python -m unittest discover -s tests`
+├── eagle/                    # The live 3D eagle (talon-eagle.js for the chat, talon-embed.js for calls) — see eagle/README.md
+├── themes/                   # Talon's theme and the holiday ones
 ├── models/
 │   └── data.pth              # Classy intent classifier weights
 ├── logs/
@@ -383,11 +427,19 @@ this conversation's saves, digest of
 older messages
 ```
 
-That alone is enough for providers that cache automatically (OpenAI, DeepSeek, Groq, Cerebras, xAI) — they need no request-side opt-in, just a stable prefix.
+That alone is enough for providers that cache automatically (OpenAI, DeepSeek, Groq, Cerebras, xAI) — they need no request-side opt-in, just a stable prefix. On OpenAI's own API FreeClaw also sends a per-agent `prompt_cache_key` (so an agent's requests land where its cache is) and, for `gpt-6*` models, 24-hour cache retention, and spaces a turn's steps a moment apart so each one finds the last one's cache written. With Jev, a conversation's tool list is decided on its first message and only grows, since a tool appearing or vanishing would throw the cached prefix away.
 
 Anthropic, Gemini and Qwen models instead need an explicit breakpoint, so FreeClaw marks the boundary above with `cache_control: ephemeral` when the model id looks like one of those. There's nothing to configure: the models that need it are the ones whose names say so, and an endpoint that objects is handled by the same retry that covers token counts (see below). A provider behind an opaque model id just misses out.
 
 Whether it's working is visible in the token counts below — cache reads are reported alongside them, for any provider that reports usage at all.
+
+---
+
+## Video Calls
+
+The camera button in the chat's header opens **/call**: the eagle fills the screen and acts out the call — listening, thinking, each tool it runs, and talking with its beak moving to its voice. Your browser turns what you say into text (Chrome, Edge or Safari); each sentence of the reply is spoken by OpenAI's `gpt-4o-mini-tts` on your OpenAI key (about 1.5¢ a minute of speech), streamed as it's made. Talk over it to cut in. Without an OpenAI provider the call uses your browser's own voice.
+
+On a call, "what is this?" works: the agent can take a picture with your camera (`take_picture`) — only on a call, and the picture isn't saved. Pick the voice (Cedar or Marin) and whether your camera starts on in **Settings → Video calls**.
 
 ---
 
@@ -465,6 +517,15 @@ Settings live in a `.env` file in the project root, created for you during insta
 | `VISION_PROVIDER` | No | Name of the configured provider (from **Settings → Providers**) used to describe uploaded images — pick it in **Settings → Vision Model** |
 | `MCP_NAMES` / `MCP_URLS` / `MCP_TOKENS` / `MCP_ENABLED` / `MCP_TRANSPORTS` / `MCP_COMMANDS` | No | Connected MCP servers — managed from **Settings → MCP Servers**. `MCP_TRANSPORTS` is `http` or `stdio` per entry (missing = `http`); `MCP_COMMANDS` holds the command line for stdio ones. `MCP_ENABLED` is the default a user inherits until they switch a server on or off for themselves |
 | `CUSTOM_DOMAIN` | No | Overrides the auto-detected local IP for file/page links the agent returns. Set it from **Settings → Custom Domain** if you reach FreeClaw through a name rather than an address |
+| `COMPOSIO_API_KEY` | No | Turns on **App Store → Connected apps** — set it there or in Quick setup |
+| `FC_PREMIUM_MODEL` / `FC_PREMIUM_LABEL` / `FC_PREMIUM_PROVIDER` | No | The Terra button: its model (blank: no button), what it's called, and which provider switches to it — **Settings → Terra button** |
+| `FC_THEME` / `FC_EAGLE` / `FC_WORDMARK` | No | The look — `talon` (default), `christmas`, `halloween`, `thanksgiving` or `classic`; the 3D eagle on or off; the name on screen — **Settings → Theme** |
+| `FC_TOOL_UNIVERSE` | No | `off` sends every MCP server's tools on every turn instead of deciding a chat's on its first message |
+| `FC_SAFE_COMMANDS` | No | `off` makes read-only commands ask for approval like any other |
+| `FC_VIDEOS` / `FC_VIDEO_SANDBOX` / `FC_TRANSCRIBE_MODEL` | No | `watch_video` off; skip bubblewrap; the transcription model (default `gpt-4o-mini-transcribe`) |
+| `FC_VOICE` / `FC_VOICE_MODEL` / `FC_VOICE_DEFAULT` | No | Video calls' AI voice off (the browser's own is used); its model (default `gpt-4o-mini-tts`); `cedar` or `marin` |
+| `FC_IMAGES` | No | `off` removes `generate_image` |
+| `FC_ANTHROPIC_FALLBACKS` | No | `""` stops the Claude provider asking Anthropic to retry a refused request on another model |
 | `FC_DISABLE_DEVELOPER` | No | `1` switches the [Developer app](#developer-app) off entirely: no sidebar entry, no routes, no coding tools for the agent. Also off whenever `FC_DISABLE_BASH` is set. Read from the process environment, so set it where FreeClaw is started |
 | `FC_DEBUG` | No | `0` turns off Werkzeug's reloader and interactive debugger. Defaults to on when you run `python -m Flask.main` yourself; every supervisor sets it to `0`, because the reloader forks a second process and would leave the supervisor watching the wrong one |
 | `FC_TELEMETRY` | No | `1` sends the one-off anonymous install ping described under [Telemetry](#telemetry). Off unless you opted in during install |

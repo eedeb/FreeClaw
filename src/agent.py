@@ -29,7 +29,16 @@ import src.mcp_catalog as mcp_catalog
 import src.mcp_client as mcp_client
 import src.pdfs as pdfs
 import src.responses_api as responses_api
+import src.anthropic_api as anthropic_api
 import src.thinking as thinking
+import src.premium as premium
+import src.tool_universe as tool_universe
+import src.turn_tools as turn_tools
+import src.advisor_hide as advisor_hide
+import src.citation_marks as citation_marks
+import src.calc_tool as calc_tool
+import src.image_gen as image_gen
+import src.routine_runs as routine_runs
 import src.scraper as scraper
 import src.session as sessions
 import src.shell as shell
@@ -173,7 +182,7 @@ _PROVIDER_ENABLED_KEY = "PROVIDER_ENABLED"
 # thing every OpenAI-compatible endpoint accepts) or "responses". See
 # src/responses_api.py for why the second one has to exist at all.
 _PROVIDER_APIS_KEY = "PROVIDER_APIS"
-PROVIDER_APIS = ("chat", "responses")
+PROVIDER_APIS = ("chat", "responses", "anthropic")
 
 # Which configured provider (by name) get_image_description uses — chosen in
 # Settings → Vision Model, stored as a single scalar env var (unlike the
@@ -300,16 +309,34 @@ _provider_clients = {}
 _last_provider = None
 
 
-def _client_for(name, key, base_url):
-    # Cache checked against both the key and the URL, so a key rotated or an
+# The providers whose requests are translated from chat completions (the
+# Responses API, Claude's Messages API): they keep our internal message keys
+# (the translation rebuilds the payload field by field, and needs
+# reasoning_items) and get none of the chat-only extras.
+_TRANSLATED_APIS = ("responses", anthropic_api.API)
+
+# What get_image_description asks the vision model to do, whichever API it's on.
+_VISION_SYSTEM = (
+    "You are describing an image for another AI agent that cannot see "
+    "it. Your description is the only thing it will have. Transcribe "
+    "every piece of text verbatim — labels, numbers, buttons, error "
+    "messages, signs, handwriting — then describe the layout, the "
+    "subjects, and anything else it would need in order to act. Say "
+    "what is cut off or too small to read; never guess at it."
+)
+
+
+def _client_for(name, key, base_url, api=None):
+    # Cache checked against the key, the URL and the API, so a key rotated or an
     # endpoint edited at runtime (e.g. via /api/providers) gets a fresh client
     # instead of reusing one built against the old value.
     cached = _provider_clients.get(name)
-    if cached is None or cached[0] != (key, base_url):
-        _provider_clients[name] = ((key, base_url), OpenAI(
-            api_key=key, base_url=base_url,
-            timeout=_PROVIDER_TIMEOUT, max_retries=0,
-        ))
+    if cached is None or cached[0] != (key, base_url, api):
+        if api == anthropic_api.API:
+            client = anthropic_api.client_for(key, base_url, timeout=_PROVIDER_TIMEOUT)
+        else:
+            client = OpenAI(api_key=key, base_url=base_url, timeout=_PROVIDER_TIMEOUT, max_retries=0)
+        _provider_clients[name] = ((key, base_url, api), client)
     return _provider_clients[name][1]
 
 
@@ -383,7 +410,7 @@ def _send(client, api, call_kwargs):
     a stream of chat-completions chunks out — so everything around this call
     stays identical for the two. See src/responses_api.py for the translation
     and why a provider would need it."""
-    if api == "responses" and not call_kwargs.get(responses_api.EFFORT_KEY):
+    if api in _TRANSLATED_APIS and not call_kwargs.get(responses_api.EFFORT_KEY):
         # Thinking hard (src/thinking.py): this turn's own steps at a higher effort.
         effort = thinking.effort_for(_sess(), call_kwargs)
         if effort:
@@ -395,6 +422,9 @@ def _send(client, api, call_kwargs):
             _cache_wait(name)
     if api == "responses":
         return responses_api.create(client, call_kwargs)
+    if api == anthropic_api.API:
+        return anthropic_api.create(client, call_kwargs, effort_key=responses_api.EFFORT_KEY,
+                                    base_effort=responses_api.REASONING_EFFORT)
     return client.chat.completions.create(**call_kwargs)
 
 
@@ -1287,7 +1317,7 @@ def _prepare_kwargs(kwargs, model_override, extra_body, api="chat", images=False
     if call_kwargs.get(advisor.ADVISOR_KEY):
         if advisor.model():
             call_kwargs = {**call_kwargs, "model": advisor.model()}
-        if api != "responses":
+        if api not in _TRANSLATED_APIS:
             call_kwargs = {k: v for k, v in call_kwargs.items() if k != advisor.ADVISOR_KEY}
     if extra_body:
         call_kwargs = {**call_kwargs, "extra_body": extra_body}
@@ -1306,7 +1336,7 @@ def _prepare_kwargs(kwargs, model_override, extra_body, api="chat", images=False
         # recognises, so nothing can leak through it anyway — and it needs
         # `reasoning_items`, which stripping here would throw away before it
         # ever got there.
-        if api != "responses":
+        if api not in _TRANSLATED_APIS:
             # Our assistant messages carry non-standard bookkeeping keys (which
             # provider answered, what it reported for token usage) — strip them
             # before they go over the wire; some providers 400 on unrecognized
@@ -1400,12 +1430,19 @@ def _create_completion(exclude=(), **kwargs):
         # in the meantime comes back into play too.
         waiting = sidelined()
 
+    first_provider = prepared[0][0] if prepared else None
     for name, base_url, key, plain_kwargs, image_kwargs, api in prepared:
         if name in waiting:
             reason, explanation = waiting[name]
             logger.info("Skipping provider '%s': %s", name, explanation)
             failures.append((name, reason, explanation))
             continue
+        # The Terra button (src/premium.py): this turn's own steps on the
+        # premium model, on the premium provider only. Both variants, so a
+        # retry without the optional extras keeps it.
+        plain_kwargs = premium.swap(name, first_provider, plain_kwargs, _sess())
+        if image_kwargs is not None:
+            image_kwargs = premium.swap(name, first_provider, image_kwargs, _sess())
 
         call_kwargs = plain_kwargs
         applied = []
@@ -1429,7 +1466,7 @@ def _create_completion(exclude=(), **kwargs):
             # stream_options and the cache_control breakpoints are
             # chat-completions fields; build_request assembles the Responses
             # equivalents itself, so there is nothing to add for those.
-            if api != "responses":
+            if api not in _TRANSLATED_APIS:
                 call_kwargs, extras = _apply_optional_extras(
                     call_kwargs, call_kwargs.get("model"))
                 applied.extend(extras)
@@ -1439,7 +1476,7 @@ def _create_completion(exclude=(), **kwargs):
         # variant would set this provider's ceiling at a size it never refused.
         sent_kwargs = call_kwargs
         try:
-            c = _client_for(name, key, base_url)
+            c = _client_for(name, key, base_url, api)
             try:
                 result = _send(c, api, call_kwargs)
             except Exception as e:
@@ -4442,7 +4479,14 @@ def _run_tool(command_name, args_dict, bash_approved=False):
         mime_types = {"jpg": "image/jpeg", "jpeg": "image/jpeg", "png": "image/png", "gif": "image/gif", "webp": "image/webp"}
         mime_type = mime_types.get(ext, "image/jpeg")
 
-        vision_client = _client_for(provider["name"], provider["key"], provider["url"])
+        vision_client = _client_for(provider["name"], provider["key"], provider["url"], provider.get("api"))
+        if provider.get("api") == anthropic_api.API:
+            try:
+                return anthropic_api.describe_image(vision_client, provider["model"], _VISION_SYSTEM, mime_type, image_data) \
+                    or "The vision model gave no description."
+            except Exception as e:
+                logger.exception("Vision provider '%s' failed", vision_provider_name)
+                return f"Image description failed — vision provider '{vision_provider_name}' returned an error: {e}"
         try:
             # Always chat completions, even for a provider marked "responses".
             # This is a one-shot description with no tools, and it's the tools
@@ -4459,14 +4503,7 @@ def _run_tool(command_name, args_dict, bash_approved=False):
                         # the picture, and an honest note where the text was
                         # too small to read instead of a plausible guess at it.
                         "role": "system",
-                        "content": (
-                            "You are describing an image for another AI agent that cannot see "
-                            "it. Your description is the only thing it will have. Transcribe "
-                            "every piece of text verbatim — labels, numbers, buttons, error "
-                            "messages, signs, handwriting — then describe the layout, the "
-                            "subjects, and anything else it would need in order to act. Say "
-                            "what is cut off or too small to read; never guess at it."
-                        )
+                        "content": _VISION_SYSTEM
                     },
                     {
                         "role": "user",
@@ -7008,3 +7045,81 @@ def __getattr__(name):
 # and Jev's routing call asked whether it needs the strongest thinking.
 import sys as _sys  # noqa: E402
 thinking.install(_sys.modules[__name__], jev)
+
+
+def _premium_parent_dir(name):
+    """A sub-agent's parent's folder, whose Terra switch it follows."""
+    import src.subagents as subagents
+    import src.users as users
+    data = subagents.info(name) if name else None
+    return users.user_dir(data["parent"]) if data else None
+
+
+# The Terra button (src/premium.py): whether each turn is on the premium model.
+premium.install(_sys.modules[__name__], parent_dir=_premium_parent_dir)
+
+
+# Which MCP servers a conversation carries (src/tool_universe.py): Jev decides
+# on its first message, and the set only ever grows, so the cache survives.
+tool_universe.install(_sys.modules[__name__], jev)
+
+# calculate (exact arithmetic, table totals) and generate_image, among the file
+# tools: before turn_tools, so they go out on every turn with the rest.
+calc_tool.install(_sys.modules[__name__])
+image_gen.install(_sys.modules[__name__])
+
+# Tools every routed turn gets (files, memory, spawn_subagent) and add_context
+# bounded per turn (src/turn_tools.py); a reply the advisor replaced, hidden on
+# the page (src/advisor_hide.py).
+turn_tools.install(_sys.modules[__name__])
+advisor_hide.install(_sys.modules[__name__], jev, advisor)
+
+# OpenAI's web-search citation markers out of saved replies (src/citation_marks.py).
+citation_marks.install(_sys.modules[__name__])
+
+# Talon's routines (the brief, the midday and evening checks, the nightly notes)
+# and how a scheduled run is kept on track (src/routine_runs.py).
+import src.routines as _routines  # noqa: E402
+routine_runs.install(_sys.modules[__name__], _routines)
+
+# Connected apps: each user's Composio session is an MCP server in their list
+# (src/composio_apps.py); every other server stays as it is.
+import src.composio_apps as _composio_apps  # noqa: E402
+_composio_apps.install(mcp_client)
+
+# Settings → Permissions: app actions asked about, allowed or refused; sensitive
+# details never sent; steps a scheduled run can't take kept for you
+# (src/app_permissions.py, src/sensitive_data.py, src/held_actions.py).
+import src.app_permissions as _app_permissions  # noqa: E402
+import src.held_actions as _held_actions  # noqa: E402
+
+
+def _perm_user_dir(name):
+    import src.users as users          # here: src.users imports this module
+    return users.user_dir(name)
+
+
+_app_permissions.install(_sys.modules[__name__], approvals, held=_held_actions,
+                         user_dir_of=_perm_user_dir,
+                         log=lambda m: logger.info("permissions: %s", m))
+
+# Developer extras: read-only commands run without asking (src/command_safety.py);
+# code a run starts reaches connected apps under the same Permissions, and
+# Composio's remote workbench is left for the Developer app's own.
+import src.command_safety as _command_safety  # noqa: E402
+import src.workbench as _workbench  # noqa: E402
+_command_safety.install(approvals)
+if _app_permissions.workbench_check not in _workbench.CHECKS:
+    _workbench.CHECKS.append(_app_permissions.workbench_check)
+_app_permissions.remote_code_off = lambda: not dev_server.disabled()
+
+# Composio's tools leaner and clearer: short descriptions, compact searches,
+# "not connected" said as what it is (src/composio_helpers.py).
+import src.composio_helpers as _composio_helpers  # noqa: E402
+_composio_helpers.install(_sys.modules[__name__], mcp_client,
+                          log=lambda m: logger.info("composio: %s", m))
+
+# watch_video: a link or a file, its details, what's said and frames you can see
+# (src/watch_video.py); decoding in bubblewrap's walls where there is bwrap.
+import src.watch_video as _watch_video  # noqa: E402
+_watch_video.install(_sys.modules[__name__], log=lambda m: logger.info("video: %s", m))

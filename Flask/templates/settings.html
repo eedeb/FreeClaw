@@ -308,10 +308,14 @@
 
   <nav class="sec-nav" aria-label="Sections">
     <a href="#providers">Providers</a>
+    <a href="#videocalls" id="nav-videocalls" hidden>Video calls</a>
     <a href="#vision">Vision</a>
     <a href="#jev">Jev</a>
     <a href="#advisor">Advisor</a>
+    <a href="#terra">Terra</a>
+    <a href="#theme">Theme</a>
     <a href="#mcp">MCP servers</a>
+    <a href="#permissions">Permissions</a>
     <a href="#approvals">Approvals</a>
     <a href="#environment">Environment</a>
     <a href="#update-section" id="sec-nav-update" hidden>Update</a>
@@ -360,6 +364,83 @@
     </div>
   </section>
 
+<!-- ── VIDEO CALLS ── (src/video_calls.py) -->
+  <section id="videocalls" hidden>
+    <div class="sec-head"><h2>Video calls</h2></div>
+    <div class="sec-desc">How calls with your agent start: the voice it talks in and whether your camera is on. The first call asks; after that a call starts straight away with these.</div>
+    <div class="form">
+      <div id="vc-voices" style="display:flex;gap:8px;flex-wrap:wrap"></div>
+      <div class="form-check" style="margin-top:12px">
+        <input id="vc-camera" class="toggle" type="checkbox" title="Turn my camera on when a call starts"/>
+        <div class="form-label"><b>Turn my camera on when a call starts</b> — your agent sees a picture only when you ask it to look.</div>
+      </div>
+      <div id="vc-cost" class="sec-desc" style="margin-top:10px"></div>
+      <div id="vc-msg" class="msg"></div>
+    </div>
+  </section>
+  <script>
+  (function () {
+    const sec = document.getElementById('videocalls'), box = document.getElementById('vc-voices'),
+          cam = document.getElementById('vc-camera'), msg = document.getElementById('vc-msg'),
+          nav = document.getElementById('nav-videocalls');
+    let state = null, ctx = null;
+    function say(text, ok) { msg.textContent = text; msg.className = 'msg ' + (ok ? 'ok' : 'err'); }
+    async function save(body, done) {
+      try {
+        const r = await fetch('/api/voice', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                                              body: JSON.stringify(body) });
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(d.error || 'That didn\u2019t save.');
+        Object.assign(state, d); draw(); say(done, true);
+      } catch (e) { draw(); say(e.message, false); }
+    }
+    async function hear(id, btn) {
+      btn.disabled = true;
+      try {
+        ctx = ctx || new (window.AudioContext || window.webkitAudioContext)();
+        if (ctx.state === 'suspended') await ctx.resume();
+        const r = await fetch('/api/voice/speak', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                                                    body: JSON.stringify({ text: state.preview, voice: id }) });
+        if (!r.ok) throw new Error(((await r.json().catch(() => ({}))).error) || 'The voice didn\u2019t load.');
+        const bytes = new Uint8Array(await r.arrayBuffer()), n = bytes.length >> 1;
+        const rate = parseInt(r.headers.get('X-Audio-Rate') || '24000', 10);
+        const buf = ctx.createBuffer(1, n, rate), ch = buf.getChannelData(0), view = new DataView(bytes.buffer);
+        for (let i = 0; i < n; i++) ch[i] = view.getInt16(i * 2, true) / 32768;
+        const src = ctx.createBufferSource(); src.buffer = buf; src.connect(ctx.destination);
+        await new Promise(ok => { src.onended = ok; src.start(); });
+      } catch (e) { say(e.message, false); }
+      btn.disabled = false;
+    }
+    function draw() {
+      box.textContent = '';
+      for (const v of state.voices || []) {
+        const tile = document.createElement('div');
+        const on = v.id === state.voice;
+        tile.style.cssText = 'display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:12px;cursor:pointer;min-width:200px;'
+          + 'border:1px solid ' + (on ? 'var(--accent)' : 'var(--border)') + ';background:' + (on ? 'var(--accent-soft)' : 'var(--surface-2)');
+        tile.innerHTML = '<div style="flex:1"><b></b><div style="font-size:12px;color:var(--muted)"></div></div>'
+          + '<button type="button" class="ghost" style="padding:4px 10px">\u25B6 Hear</button>';
+        tile.querySelector('b').textContent = v.name;
+        tile.querySelector('b + div').textContent = v.note;
+        const btn = tile.querySelector('button');
+        btn.onclick = (e) => { e.stopPropagation(); hear(v.id, btn); };
+        tile.onclick = () => { if (v.id !== state.voice) save({ voice: v.id }, v.name + ' it is.'); };
+        box.appendChild(tile);
+      }
+      cam.checked = !!state.camera;
+      document.getElementById('vc-cost').textContent = 'The voice is OpenAI\u2019s (' + state.model + '), on your key: about '
+        + state.credits_per_minute + ' a minute while your agent is talking. A call button is in the chat\u2019s header.';
+    }
+    fetch('/api/voice', { cache: 'no-store' }).then(r => r.ok ? r.json() : null).then(d => {
+      if (!d || !d.enabled || !(d.voices || []).length) return;
+      state = d; sec.hidden = false; if (nav) nav.hidden = false; draw();
+      if (location.hash === '#videocalls') sec.scrollIntoView();
+    }).catch(() => {});
+    cam.addEventListener('change', () => save({ camera: cam.checked },
+      cam.checked ? 'Calls start with your camera on.' : 'Calls start with your camera off.'));
+  })();
+  </script>
+
   <!-- ── VISION MODEL ── -->
   <section id="vision">
     <div class="sec-head"><h2>Vision model</h2></div>
@@ -398,6 +479,60 @@
       <input id="adv-model" placeholder="Model, e.g. gpt-6.2-sol" autocomplete="off" spellcheck="false"/>
       <button id="adv-save" class="primary">Save advisor</button>
       <div id="adv-msg" class="msg"></div>
+    </div>
+  </section>
+
+  <!-- ── TERRA ── -->
+  <section id="terra">
+    <div class="sec-head"><h2>Terra button</h2></div>
+    <div class="sec-desc">A bigger model beside your usual one. The button next to Send puts every message on it, and
+      the agent's scheduled tasks too, until it's turned off. Only the provider named here switches models; the ones after
+      it keep theirs. Quick setup sets <span class="mono">gpt-6.1-terra</span> on OpenAI. Leave the model blank for no button.</div>
+    <div class="form">
+      <div class="grid2">
+        <input id="terra-model" placeholder="Model, e.g. gpt-6.1-terra" autocomplete="off" spellcheck="false"/>
+        <input id="terra-label" placeholder="Button label (default: from the model)" autocomplete="off" spellcheck="false"/>
+      </div>
+      <input id="terra-provider" placeholder="Provider (default: your first one)" autocomplete="off" spellcheck="false"/>
+      <button id="terra-save" class="primary">Save Terra</button>
+      <div id="terra-msg" class="msg"></div>
+    </div>
+  </section>
+
+  <!-- ── THEME ── -->
+  <section id="theme">
+    <div class="sec-head"><h2>Theme</h2></div>
+    <div class="sec-desc">How FreeClaw looks: Talon's look with the live 3D eagle in the chat's corner, acting out
+      what your agent is doing; a holiday theme on top of it, which dresses him; or FreeClaw's own classic look.</div>
+    <div class="form">
+      <select id="theme-select"></select>
+      <div class="form-check">
+        <input id="theme-eagle" class="toggle" type="checkbox" title="The eagle"/>
+        <div class="form-label"><b>The 3D eagle</b> in the chat</div>
+      </div>
+      <input id="theme-word" placeholder="Name on screen (default: FreeClaw)" maxlength="40" autocomplete="off" spellcheck="false"/>
+      <button id="theme-save" class="primary">Save theme</button>
+      <div id="theme-msg" class="msg"></div>
+    </div>
+  </section>
+
+  <!-- ── PERMISSIONS ── (src/app_permissions.py) -->
+  <section id="permissions">
+    <div class="sec-head"><h2>Permissions</h2></div>
+    <div class="sec-desc">What your agent may do in the apps you added (connected apps and MCP servers you installed)
+      without asking. Reading is always allowed; FreeClaw's own tools (the browser, files) aren't affected. A scheduled
+      task can't ask, so a step it needs you for waits in the chat until you say go ahead. Whatever's set here, a card
+      or Social Security number is never sent, and bank, ID or health details are asked about.</div>
+    <div class="form">
+      <div class="form-label">For the agent <b id="perm-user">…</b></div>
+      <div class="grid2">
+        <label><div class="form-label"><b>Sending</b> to other people (email, messages, posts, invites)</div>
+          <select id="perm-send"><option value="allow">Allowed</option><option value="ask">Ask me first</option><option value="never">Never</option></select></label>
+        <label><div class="form-label"><b>Changing</b> things (events, files, pages, drafts, deleting)</div>
+          <select id="perm-change"><option value="allow">Allowed</option><option value="ask">Ask me first</option><option value="never">Never</option></select></label>
+      </div>
+      <div id="perm-allowed"></div>
+      <div id="perm-msg" class="msg"></div>
     </div>
   </section>
 
@@ -508,15 +643,19 @@
     </div>
     <div id="qs-talon">
       <div class="modal-desc">
-        Two keys and FreeClaw runs the way Talon does: <b id="qs-base">Luna</b> as the model, the
+        Two keys and FreeClaw runs the way Talon does: <b id="qs-base">gpt-6-luna</b> as the model, the
         <b>advisor</b> (<span id="qs-adv">Sol</span>) stepping in when a turn goes wrong, <b id="qs-prem">Terra</b>
-        behind the composer's button, <b>Jev</b> routing each message, prompt caching kept for a day, and harder
+        behind the composer's button, <b>Jev</b> routing each message, prompt caching, and harder
         thinking on the turns that need it. Your other providers stay, as fallbacks after it.
       </div>
+      <div class="form-label">Models from</div>
+      <div class="qs-tabs qs-presets" id="qs-presets"></div>
       <div class="form-label">Jev API key — <a href="https://console.typesafe.ai/keys" target="_blank" rel="noopener">get one</a></div>
       <input id="qs-jev" type="password" placeholder="Jev API key" autocomplete="new-password" spellcheck="false"/>
       <div class="form-label" id="qs-key-label">OpenAI API key — <a id="qs-get" href="https://platform.openai.com/api-keys" target="_blank" rel="noopener">get one</a></div>
       <input id="qs-key" type="password" placeholder="sk-…" autocomplete="new-password" spellcheck="false"/>
+      <div class="form-label">Composio API key <span style="color:var(--muted)">(optional: your apps, from the App Store)</span> — <a href="https://platform.composio.dev" target="_blank" rel="noopener">get one</a></div>
+      <input id="qs-composio" type="password" placeholder="Composio API key" autocomplete="new-password" spellcheck="false"/>
       <div id="qs-current" class="sec-desc" style="margin-top:6px"></div>
       <button id="qs-talon-submit" class="primary">Set up</button>
       <div id="qs-talon-msg" class="msg"></div>
@@ -597,7 +736,7 @@
         <div class="card-rank">${i + 1}</div>
         <div class="card-info">
           <div class="card-name">${escapeHtml(p.name)}</div>
-          <div class="card-sub">${escapeHtml(p.url)}${p.model ? ' · <span class="k">' + escapeHtml(p.model) + '</span>' : ''}${p.has_key ? ' · 🔑' : ' · ⚠ no key'}${p.api === 'responses' ? ' · <span class="k">responses</span>' : ''}</div>
+          <div class="card-sub">${escapeHtml(p.url)}${p.model ? ' · <span class="k">' + escapeHtml(p.model) + '</span>' : ''}${p.has_key ? ' · 🔑' : ' · ⚠ no key'}${p.api && p.api !== 'chat' ? ' · <span class="k">' + escapeHtml(p.api === 'anthropic' ? 'Claude API' : p.api) + '</span>' : ''}</div>
         </div>
         <input class="toggle" type="checkbox" ${enabled ? 'checked' : ''} title="${enabled ? 'Disable' : 'Enable'}"/>
         <button class="del" type="button">remove</button>`;
@@ -850,9 +989,19 @@
   $('qs-submit').addEventListener('click', runQuickSetup);
 
   // ── Talon setup: Jev + a model provider's key, everything else set for you (/api/quick-setup) ──
-  let qsPreset = 'openai';
-  document.querySelectorAll('.qs-tab').forEach(tab => tab.addEventListener('click', () => {
-    document.querySelectorAll('.qs-tab').forEach(t => t.classList.toggle('on', t === tab));
+  let qsPreset = 'openai', qsPresets = [];
+  function drawPreset() {
+    const p = qsPresets.find(x => x.id === qsPreset) || qsPresets[0];
+    if (!p) return;
+    qsPreset = p.id;
+    document.querySelectorAll('#qs-presets .qs-tab').forEach(b => b.classList.toggle('on', b.dataset.preset === p.id));
+    $('qs-base').textContent = p.base; $('qs-adv').textContent = p.advisor;
+    $('qs-prem').textContent = p.premium_label + ' (' + p.premium + ')';
+    $('qs-key-label').firstChild.textContent = p.label + ' API key — ';
+    $('qs-get').href = p.get_key; $('qs-key').placeholder = p.key_hint + '…';
+  }
+  document.querySelectorAll('.qs-tab[data-tab]').forEach(tab => tab.addEventListener('click', () => {
+    document.querySelectorAll('.qs-tab[data-tab]').forEach(t => t.classList.toggle('on', t === tab));
     $('qs-talon').hidden = tab.dataset.tab !== 'talon';
     $('qs-free').hidden = tab.dataset.tab !== 'free';
   }));
@@ -861,38 +1010,45 @@
       const res = await fetch('/api/quick-setup');
       if (!res.ok) return;
       const d = await res.json();
-      const p = (d.presets || []).find(x => x.id === (d.preset || qsPreset)) || (d.presets || [])[0];
-      if (p) {
-        qsPreset = p.id;
-        $('qs-base').textContent = p.base; $('qs-adv').textContent = p.advisor; $('qs-prem').textContent = p.premium_label;
-        $('qs-key-label').firstChild.textContent = p.label + ' API key — ';
-        $('qs-get').href = p.get_key; $('qs-key').placeholder = p.key_hint + '…';
-      }
+      qsPresets = d.presets || [];
+      if (d.preset) qsPreset = d.preset;
+      const box = $('qs-presets'); box.innerHTML = '';
+      qsPresets.forEach(x => {
+        const b = document.createElement('button');
+        b.type = 'button'; b.className = 'qs-tab'; b.dataset.preset = x.id;
+        b.textContent = x.id === 'claude' ? 'Claude' : x.label;
+        b.addEventListener('click', () => { qsPreset = x.id; drawPreset(); });
+        box.appendChild(b);
+      });
+      drawPreset();
       const bits = [];
       if (d.preset && d.provider) bits.push('Set up: ' + d.provider + (d.key_hint ? ' (key …' + d.key_hint + ')' : '') + ', ' + (d.base_model || ''));
       if (d.jev) bits.push('Jev key saved');
+      if (d.composio) bits.push('Composio key saved');
+      $('qs-composio').placeholder = d.composio ? 'Composio key saved — paste a new one to replace it' : 'Composio API key';
       $('qs-current').textContent = bits.join(' · ');
       $('qs-jev').placeholder = d.jev ? 'Jev key saved — paste a new one to replace it' : 'Jev API key';
     } catch (_) {}
   }
   $('quick-setup-btn').addEventListener('click', () => {
-    $('qs-key').value = ''; $('qs-jev').value = ''; $('qs-talon-msg').style.display = 'none';
+    $('qs-key').value = ''; $('qs-jev').value = ''; $('qs-composio').value = ''; $('qs-talon-msg').style.display = 'none';
     loadQuickSetup();
   });
   $('qs-talon-submit').addEventListener('click', async () => {
     const msg = $('qs-talon-msg'), btn = $('qs-talon-submit');
     msg.style.display = 'none';
-    const key = $('qs-key').value.trim(), jevKey = $('qs-jev').value.trim();
+    const key = $('qs-key').value.trim(), jevKey = $('qs-jev').value.trim(), composioKey = $('qs-composio').value.trim();
     if (!key) { showMsg(msg, 'Paste your API key.', false); return; }
     btn.disabled = true; btn.textContent = 'Checking keys…';
     try {
       const res = await fetch('/api/quick-setup', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-                                                    body: JSON.stringify({ preset: qsPreset, key, jev_key: jevKey }) });
+                                                    body: JSON.stringify({ preset: qsPreset, key, jev_key: jevKey, composio_key: composioKey }) });
       const d = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(d.error || `Error ${res.status}`);
       await loadProviders(); await loadVisionModel();
       try { await loadJev(); } catch (_) {}
       try { await loadAdvisor(); } catch (_) {}
+      try { await loadTerra(); } catch (_) {}
       showMsg(msg, 'Done. Send a message and it runs the way Talon does.', true);
       setTimeout(closeQuickSetup, 1500);
     } catch (e) {
@@ -920,6 +1076,82 @@
     } catch (e) { showMsg(msg, e.message, false); }
   });
   loadAdvisor().catch(() => {});
+
+  // ── Terra button's model (/api/premium, /api/premium/model) ──
+  async function loadTerra() {
+    const res = await fetch('/api/premium');
+    if (!res.ok) return;
+    const d = await res.json();
+    $('terra-model').value = d.model || ''; $('terra-provider').value = d.provider || '';
+  }
+  $('terra-save').addEventListener('click', async () => {
+    const msg = $('terra-msg');
+    try {
+      const res = await fetch('/api/premium/model', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model: $('terra-model').value.trim(), label: $('terra-label').value.trim(),
+                               provider: $('terra-provider').value.trim() }) });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(d.error || `Error ${res.status}`);
+      showMsg(msg, d.model ? `The button is ${d.label} (${d.model}).` : 'No premium model: no button.', true);
+    } catch (e) { showMsg(msg, e.message, false); }
+  });
+  loadTerra().catch(() => {});
+
+  // ── Permissions (/api/permissions) ──
+  function drawPermissions(d) {
+    $('perm-user').textContent = d.user || '';
+    $('perm-send').value = d.send; $('perm-change').value = d.change;
+    const box = $('perm-allowed'); box.innerHTML = '';
+    if (!(d.allowed || []).length) return;
+    const h = document.createElement('div'); h.className = 'form-label';
+    h.textContent = 'Always allowed (chosen on an approval card):'; box.appendChild(h);
+    d.allowed.forEach(k => {
+      const row = document.createElement('div'); row.className = 'form-check';
+      const name = document.createElement('span'); name.className = 'mono'; name.textContent = k;
+      const x = document.createElement('button'); x.type = 'button'; x.className = 'small'; x.textContent = 'remove';
+      x.onclick = () => savePermissions({ forget: k });
+      row.append(name, x); box.appendChild(row);
+    });
+  }
+  async function loadPermissions() {
+    const res = await fetch('/api/permissions');
+    if (res.ok) drawPermissions(await res.json());
+  }
+  async function savePermissions(body) {
+    const msg = $('perm-msg');
+    try {
+      const res = await fetch('/api/permissions', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(d.error || `Error ${res.status}`);
+      drawPermissions(d); showMsg(msg, 'Saved.', true);
+    } catch (e) { showMsg(msg, e.message, false); }
+  }
+  $('perm-send').addEventListener('change', e => savePermissions({ send: e.target.value }));
+  $('perm-change').addEventListener('change', e => savePermissions({ change: e.target.value }));
+  loadPermissions().catch(() => {});
+
+  // ── Theme (/api/theme) ──
+  async function loadTheme() {
+    const res = await fetch('/api/theme');
+    if (!res.ok) return;
+    const d = await res.json();
+    const sel = $('theme-select'); sel.innerHTML = '';
+    (d.themes || []).forEach(t => { const o = document.createElement('option'); o.value = t.key; o.textContent = t.name; sel.appendChild(o); });
+    sel.value = d.theme; $('theme-eagle').checked = !!d.eagle; $('theme-word').value = d.wordmark || '';
+  }
+  $('theme-save').addEventListener('click', async () => {
+    const msg = $('theme-msg');
+    try {
+      const res = await fetch('/api/theme', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ theme: $('theme-select').value, eagle: $('theme-eagle').checked,
+                               wordmark: $('theme-word').value.trim() }) });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(d.error || `Error ${res.status}`);
+      showMsg(msg, 'Saved. Reloading…', true);
+      setTimeout(() => location.reload(), 600);
+    } catch (e) { showMsg(msg, e.message, false); }
+  });
+  loadTheme().catch(() => {});
 
   // ── Bash approvals ──
   // Read-and-revoke only: rules are created by answering the prompt in chat,

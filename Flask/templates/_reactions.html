@@ -1,0 +1,182 @@
+{# Hold a message to react to it (from Talon, FreeClaw's hosted version): a reaction is a message,
+   'Reacted 😂 to “<start of the message>”', shown as the emoji on that message. #}
+{% raw %}<style>
+  .fc-react-msg { display: none !important; }
+  .message.fc-reacted .bubble { position: relative; margin-bottom: 12px; }
+  .fc-react-badge { position: absolute; bottom: -13px; right: 10px; font-size: 13px; line-height: 1;
+    padding: 4px 7px; border-radius: 999px; background: var(--surface, #1c1d22);
+    box-shadow: 0 0 0 1px var(--border, rgba(255,255,255,.12)), 0 3px 10px rgba(0,0,0,.25);
+    letter-spacing: 1px; pointer-events: none; }
+  .message.user .fc-react-badge { right: auto; left: 10px; }
+  #fc-react-bar { position: fixed; z-index: 60; display: flex; align-items: center; gap: 2px; padding: 5px;
+    border-radius: 999px; background: var(--surface, #1c1d22);
+    box-shadow: 0 0 0 1px var(--border, rgba(255,255,255,.14)), 0 10px 30px rgba(0,0,0,.35);
+    animation: fc-react-in .14s ease-out; }
+  @keyframes fc-react-in { from { transform: scale(.85); opacity: 0; } to { transform: none; opacity: 1; } }
+  #fc-react-bar button { border: 0; background: none; cursor: pointer; font-size: 22px; line-height: 1;
+    width: 40px; height: 40px; border-radius: 999px; transition: transform .1s, background .1s; }
+  #fc-react-bar button:hover { background: rgba(127,127,127,.18); transform: scale(1.12); }
+  #fc-react-bar button.fc-copy { font: 600 12px/1 inherit; width: auto; padding: 0 12px; color: var(--muted, #9a9aa2); }
+  #fc-react-bar button:disabled { opacity: .35; cursor: default; transform: none; }
+  #fc-react-bar .fc-wait { font-size: 12px; color: var(--muted, #9a9aa2); padding: 0 10px 0 6px; }
+  #messages .message.fc-holding .bubble { transform: scale(.98); transition: transform .3s; }
+  @media (pointer: coarse) {
+    #messages .message .bubble { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+  }
+</style>
+<script>
+(function () {
+  var messages = document.getElementById('messages');
+  if (!messages) return;
+  var EMOJI = ['❤️', '👍', '👎', '😂', '😮', '😢'];
+  var RE = /^Reacted (\S{1,8}) to (?:\u201c([\s\S]*)\u201d|a message)\s*$/;
+
+  function plain(wrap) {
+    var b = wrap && wrap.querySelector('.bubble');
+    return b ? (b.innerText || b.textContent || '') : '';
+  }
+  // (the same as Talon's iPhone app's MessageReaction.normalized, so reactions made there match)
+  function norm(s) {
+    return String(s || '').replace(/[*_`#>\[\]()~|\u2026]/g, '').replace(/\s+/g, ' ').trim().toLowerCase();
+  }
+  function snippet(t) {
+    t = String(t || '').replace(/\s+/g, ' ').trim();
+    return t.length > 60 ? t.slice(0, 60).trim() + '\u2026' : t;
+  }
+  function isMessage(el) {
+    return el && el.classList && el.classList.contains('message') && !el.classList.contains('thinking')
+      && !el.classList.contains('fc-react-msg');
+  }
+
+  // A reaction message: hidden, its emoji on the message it names (or the reply before it).
+  function badge(target, emoji) {
+    var bubble = target.querySelector('.bubble');
+    if (!bubble) return;
+    var b = bubble.querySelector('.fc-react-badge');
+    if (!b) { b = document.createElement('span'); b.className = 'fc-react-badge'; bubble.appendChild(b); }
+    if (b.textContent.indexOf(emoji) < 0) b.textContent += emoji;
+    target.classList.add('fc-reacted');
+  }
+  function apply(w) {
+    if (!w.classList || !w.classList.contains('user') || w.dataset.fcReact) return;
+    var m = plain(w).trim().match(RE);
+    if (!m) return;
+    w.dataset.fcReact = '1';
+    w.classList.add('fc-react-msg');
+    var want = m[2] ? norm(m[2]).slice(0, 40) : '';
+    var t = w.previousElementSibling, fallback = null, hit = null;
+    while (t) {
+      if (isMessage(t)) {
+        if (!fallback && t.classList.contains('agent')) fallback = t;
+        var text = norm(plain(t));
+        if (want ? (text.indexOf(want) === 0 || (want.length > 12 && text.indexOf(want) >= 0))
+                 : t.classList.contains('agent')) { hit = t; break; }
+      }
+      t = t.previousElementSibling;
+    }
+    if (hit || fallback) badge(hit || fallback, m[1]);
+  }
+  function scan() { Array.prototype.forEach.call(messages.querySelectorAll('.message.user'), apply); }
+  new MutationObserver(function (list) {
+    for (var i = 0; i < list.length; i++) {
+      if (list[i].addedNodes.length) { scan(); return; }
+    }
+  }).observe(messages, { childList: true, subtree: true });
+  scan();
+
+  // Sending one: through the chat's own message box and send button, whatever was typed kept.
+  function busy() { return document.body.classList.contains('busy'); }
+  function send(text) {
+    var input = document.getElementById('user-input'), btn = document.getElementById('send-btn');
+    var file = document.getElementById('file-preview');
+    if (!input || !btn || busy() || (file && file.classList.contains('visible'))) return false;
+    var draft = input.value;
+    input.value = text;
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    btn.click();
+    setTimeout(function () {
+      if (input.value === text || !input.value) {
+        input.value = draft;
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+    }, 0);
+    return true;
+  }
+
+  // The row of emoji, above the held message.
+  var bar = null;
+  function close() { if (bar) { bar.remove(); bar = null; } }
+  function open(wrap) {
+    close();
+    var text = plain(wrap).trim();
+    if (!text) return;
+    bar = document.createElement('div');
+    bar.id = 'fc-react-bar';
+    bar.setAttribute('role', 'menu');
+    var waiting = busy();
+    EMOJI.forEach(function (e) {
+      var b = document.createElement('button');
+      b.type = 'button'; b.textContent = e; b.title = 'React ' + e; b.disabled = waiting;
+      b.addEventListener('click', function () {
+        if (send('Reacted ' + e + ' to \u201c' + snippet(text) + '\u201d')) close();
+      });
+      bar.appendChild(b);
+    });
+    if (waiting) {
+      var note = document.createElement('span');
+      note.className = 'fc-wait'; note.textContent = 'After Talon finishes';
+      bar.appendChild(note);
+    }
+    var copy = document.createElement('button');
+    copy.type = 'button'; copy.className = 'fc-copy'; copy.textContent = 'Copy';
+    copy.addEventListener('click', function () {
+      try { navigator.clipboard.writeText(text); } catch (e) {}
+      copy.textContent = 'Copied';
+      setTimeout(close, 500);
+    });
+    bar.appendChild(copy);
+    document.body.appendChild(bar);
+    var r = (wrap.querySelector('.bubble') || wrap).getBoundingClientRect();
+    var w = bar.offsetWidth, h = bar.offsetHeight;
+    var left = wrap.classList.contains('user') ? r.right - w : r.left;
+    left = Math.max(8, Math.min(left, window.innerWidth - w - 8));
+    var top = r.top - h - 8;
+    if (top < 8) top = Math.min(r.bottom + 8, window.innerHeight - h - 8);
+    bar.style.left = left + 'px';
+    bar.style.top = top + 'px';
+  }
+
+  // Holding: half a second still on a message (mouse or finger), not on a link or a control.
+  var timer = null, at = null, held = null, opened = false;
+  function cancel() {
+    if (timer) { clearTimeout(timer); timer = null; }
+    if (held) held.classList.remove('fc-holding');
+    held = null;
+  }
+  messages.addEventListener('pointerdown', function (e) {
+    if (e.button > 0) return;
+    var w = e.target.closest('.message');
+    if (!isMessage(w) || e.target.closest('a, button, input, textarea, select, summary, .tool-group')) return;
+    cancel();
+    held = w; at = [e.clientX, e.clientY]; opened = false;
+    w.classList.add('fc-holding');
+    timer = setTimeout(function () {
+      timer = null;
+      var target = held;
+      cancel();
+      if (target) { opened = true; open(target); if (navigator.vibrate) navigator.vibrate(10); }
+    }, 480);
+  });
+  messages.addEventListener('pointermove', function (e) {
+    if (timer && at && Math.hypot(e.clientX - at[0], e.clientY - at[1]) > 10) cancel();
+  });
+  ['pointerup', 'pointercancel', 'pointerleave'].forEach(function (t) { messages.addEventListener(t, cancel); });
+  messages.addEventListener('scroll', function () { cancel(); close(); }, { passive: true });
+  // the hold's own release, and a phone's long-press menu, do nothing else
+  messages.addEventListener('click', function (e) { if (opened) { opened = false; e.preventDefault(); e.stopPropagation(); } }, true);
+  messages.addEventListener('contextmenu', function (e) { if (e.target.closest('.message') && window.matchMedia('(pointer: coarse)').matches) e.preventDefault(); });
+  document.addEventListener('pointerdown', function (e) { if (bar && !bar.contains(e.target)) close(); }, true);
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape') close(); });
+})();
+</script>
+{% endraw %}

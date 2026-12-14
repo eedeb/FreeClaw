@@ -177,8 +177,9 @@ class TestConnectedAppsFromCode(unittest.TestCase):
     def test_checks_refuse(self):
         workbench.handle = self.real_handle
         entry = {"server": {"name": "Gmail"}, "tool": "send"}
-        workbench.CHECKS.append(lambda user, e, args: "Not done: sends need approval." if e["tool"] == "send" else None)
-        self.addCleanup(workbench.CHECKS.clear)
+        saved = list(workbench.CHECKS)               # only this test's check, then as it was
+        workbench.CHECKS[:] = [lambda user, e, args: "Not done: sends need approval." if e["tool"] == "send" else None]
+        self.addCleanup(lambda: workbench.CHECKS.__setitem__(slice(None), saved))
         import src.users as users
         import src.agent as agent
         real_exists, real_registry = users.user_exists, agent.registry_for

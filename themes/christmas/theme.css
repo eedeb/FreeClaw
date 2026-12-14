@@ -1,0 +1,553 @@
+/* ── Christmas ─────────────────────────────────────────────────────────────
+   A theme an account picks for itself in Settings → Theme (FreeBusiness
+   deploy/themes.py adds this file to every FreeClaw page for that account).
+   Like the Mark 6 skin it changes no FreeClaw code: every page paints itself
+   from the same custom properties, so redefining those is most of the theme,
+   and the handful of places the stock look hardcodes its lime are named below.
+
+   !important on the variables: the page's own <style> comes after this file in
+   the document, so at equal specificity it would win.
+
+   Santa-hat red for the accent, the beak's gold for highlights, pine green in
+   place of the stock near-black, and snow drifting down behind everything. */
+
+:root {
+  --accent:        #e5484d !important;
+  --accent-dim:    #b8363a !important;
+  --gold:          #f2c14e;
+
+  --bg:            #0a110d !important;
+  --surface:       #101a14 !important;
+  --border:        #1e2e23 !important;
+  --border-bright: #2f4636 !important;
+  --text:          #f3eee6 !important;
+  --muted:         #8a9a8c !important;
+
+  --user-bg:       #2a1214 !important;
+  --agent-bg:      #101a14 !important;
+
+  --err:           #ff7b6b !important;
+  --error:         #ff7b6b !important;
+
+  /* The App Store and the Browser app carry a few names of their own. */
+  --surface-2:     #142019 !important;
+  --warn:          #f2c14e !important;
+  --tb:            #0f1912 !important;
+  --tb-border:     #22352a !important;
+  --omni:          #08100b !important;
+  --hover:         rgba(243, 238, 230, .07) !important;
+}
+
+/* ── snow ─────────────────────────────────────────────────────────────────
+   Real flakes: soft, see-through white circles of different sizes, each
+   falling at its own speed and swaying as it goes, on a layer behind every
+   page's content. The markup is one <div class="xmas-snow"> of flakes that
+   FreeBusiness deploy/themes.py puts right after <body> (each <i> carries its
+   size, speed and drift as custom properties; its <b> is the flake, swaying
+   while the <i> falls). Transforms only, so the GPU moves them without
+   repainting the page.
+
+   Behind the content: `isolation` makes <body> a stacking context without
+   moving anything, so z-index -1 sits above its background and below
+   everything on it. The stock grid on body::before gives way to the snow. */
+body { isolation: isolate; }
+body::before { display: none !important; }
+.xmas-snow {
+  position: fixed; inset: 0; z-index: -1;
+  overflow: hidden; pointer-events: none;
+}
+.xmas-snow > i {
+  /* Each flake's position, speed and start are on the element itself, and
+     its drift is one of six fixed keyframes (class f0-f5) — never var()
+     inside @keyframes, which Safari resolves once for every element and
+     which lined all the flakes up on a single diagonal on iPhones. */
+  position: absolute; top: -24px;
+  animation-name: xmas-fall-0; animation-timing-function: linear; animation-iteration-count: infinite;
+  will-change: transform;
+}
+.xmas-snow > i.f0 { animation-name: xmas-fall-0; }
+.xmas-snow > i.f1 { animation-name: xmas-fall-1; }
+.xmas-snow > i.f2 { animation-name: xmas-fall-2; }
+.xmas-snow > i.f3 { animation-name: xmas-fall-3; }
+.xmas-snow > i.f4 { animation-name: xmas-fall-4; }
+.xmas-snow > i.f5 { animation-name: xmas-fall-5; }
+.xmas-snow > i > b {
+  display: block; border-radius: 50%;
+  background: radial-gradient(circle at 40% 35%, #fff, rgba(255,255,255,.55) 60%, rgba(255,255,255,0) 100%);
+  animation-name: xmas-sway; animation-timing-function: ease-in-out;
+  animation-iteration-count: infinite; animation-direction: alternate;
+}
+@keyframes xmas-fall-0 { from { transform: translate3d(0, 0, 0); } to { transform: translate3d(-60px, calc(100vh + 48px), 0); } }
+@keyframes xmas-fall-1 { from { transform: translate3d(0, 0, 0); } to { transform: translate3d(-36px, calc(100vh + 48px), 0); } }
+@keyframes xmas-fall-2 { from { transform: translate3d(0, 0, 0); } to { transform: translate3d(-12px, calc(100vh + 48px), 0); } }
+@keyframes xmas-fall-3 { from { transform: translate3d(0, 0, 0); } to { transform: translate3d(12px, calc(100vh + 48px), 0); } }
+@keyframes xmas-fall-4 { from { transform: translate3d(0, 0, 0); } to { transform: translate3d(36px, calc(100vh + 48px), 0); } }
+@keyframes xmas-fall-5 { from { transform: translate3d(0, 0, 0); } to { transform: translate3d(60px, calc(100vh + 48px), 0); } }
+@keyframes xmas-sway {
+  from { transform: translateX(-10px); }
+  to   { transform: translateX(10px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .xmas-snow > i { display: none; }
+}
+
+/* ── a fireside scene ─────────────────────────────────────────────────────
+   Resting on the top edge of the chat bar, in the middle: a little tree with
+   a star, baubles and twinkling lights, a present at its foot, the fireplace
+   with two stockings on the mantel, and a stack of presents. In the snow
+   layer (behind everything; snow falls in front of it). Faded a touch so it
+   reads as background. The flames, embers, lights and glow move by transform
+   and opacity only. Hidden where the window is too small for it. */
+.xmas-glow {
+  position: absolute; left: 50%; margin-left: -420px; bottom: 20px; width: 840px; height: 380px;
+  background: radial-gradient(closest-side, rgba(255,140,50,.17), rgba(255,100,30,.06) 55%, transparent);
+  animation: fire-glow 3.1s ease-in-out infinite alternate;
+}
+.xmas-scene {
+  position: absolute; left: 50%; bottom: 79px;             /* on the chat bar's top edge */
+  display: flex; align-items: flex-end; gap: 6px;
+  transform: translateX(-50%) scale(1.25); transform-origin: 50% 100%;
+  opacity: .9;
+}
+.xmas-scene > span { position: relative; display: block; flex: none; }
+
+/* the fireplace */
+.xmas-fire .hearth {
+  display: block; position: relative; width: 150px; height: 118px;
+  border-radius: 10px 10px 2px 2px;
+  background:
+    linear-gradient(#2a1b17, #2a1b17) 0 0 / 100% 12px no-repeat,          /* the mantel */
+    repeating-linear-gradient(0deg, transparent 0 13px, rgba(0,0,0,.45) 13px 15px),
+    repeating-linear-gradient(90deg, transparent 0 26px, rgba(0,0,0,.35) 26px 28px),
+    linear-gradient(#5b2c22, #3f1e18);
+  box-shadow: 0 6px 20px rgba(0,0,0,.45), inset 0 -6px 0 rgba(0,0,0,.35);
+}
+.xmas-fire .opening {
+  position: absolute; left: 24px; right: 24px; bottom: 6px; height: 70px;
+  border-radius: 51px 51px 4px 4px / 46px 46px 4px 4px;
+  background: radial-gradient(ellipse at 50% 100%, #3a1606 0%, #120806 70%);
+  box-shadow: inset 0 6px 14px rgba(0,0,0,.8);
+  overflow: hidden;
+}
+.xmas-fire .log {
+  position: absolute; bottom: 4px; width: 64px; height: 11px; border-radius: 6px;
+  background: linear-gradient(#6b3d22, #3d2112);
+  box-shadow: inset 0 -2px 0 rgba(0,0,0,.4);
+}
+.xmas-fire .log.one { left: 12px; transform: rotate(14deg); }
+.xmas-fire .log.two { right: 12px; transform: rotate(-14deg); }
+.xmas-fire .flame {
+  position: absolute; bottom: 10px; left: 50%;
+  width: 26px; height: 40px; margin-left: -13px;
+  border-radius: 50% 50% 46% 46% / 62% 62% 38% 38%;
+  background: radial-gradient(ellipse at 50% 78%, #fff3b0 0%, #ffc23d 28%, #ff7a1a 58%, rgba(230,60,20,.0) 74%);
+  filter: blur(.6px);
+  mix-blend-mode: screen;
+  transform-origin: 50% 100%;
+  animation: flame-flicker 1.1s ease-in-out infinite alternate;
+}
+.xmas-fire .f1 { margin-left: -24px; height: 30px; animation-duration: .9s; animation-delay: -.3s; }
+.xmas-fire .f2 { margin-left: 0;     height: 34px; animation-duration: 1.3s; animation-delay: -.7s; }
+.xmas-fire .f3 { margin-left: -13px; height: 46px; animation-duration: 1.05s; }
+.xmas-fire .f4 { margin-left: -6px;  width: 14px; height: 22px; bottom: 14px; animation-duration: .7s; animation-delay: -.2s;
+                 background: radial-gradient(ellipse at 50% 75%, #ffffff 0%, #fff0a0 40%, rgba(255,200,80,0) 72%); }
+@keyframes flame-flicker {
+  0%   { transform: scale(1, 1)    translateX(0)    skewX(0deg);  opacity: .95; }
+  35%  { transform: scale(.92, 1.1) translateX(-1px) skewX(-4deg); opacity: 1; }
+  70%  { transform: scale(1.06, .9) translateX(1px)  skewX(3deg);  opacity: .85; }
+  100% { transform: scale(.96, 1.06) translateX(0)   skewX(-2deg); opacity: .98; }
+}
+.xmas-fire .ember {
+  position: absolute; bottom: 28px; left: 50%; width: 3px; height: 3px; border-radius: 50%;
+  background: #ffb347; box-shadow: 0 0 4px #ff8a2a;
+  animation: ember-rise 2.6s ease-out infinite;
+  opacity: 0;
+}
+.xmas-fire .e1 { margin-left: -8px; }
+.xmas-fire .e2 { margin-left: 6px;  animation-delay: -1.1s; animation-duration: 3.1s; }
+.xmas-fire .e3 { margin-left: -1px; animation-delay: -1.9s; animation-duration: 2.2s; }
+@keyframes ember-rise {
+  0%   { transform: translate(0, 0);       opacity: 0; }
+  15%  { opacity: 1; }
+  100% { transform: translate(6px, -46px); opacity: 0; }
+}
+@keyframes fire-glow {
+  0%   { opacity: .8; transform: scale(1); }
+  40%  { opacity: 1;  transform: scale(1.03); }
+  100% { opacity: .75; transform: scale(.98); }
+}
+
+/* Stockings on the mantel: red with a white cuff, toes pointing out. */
+.xmas-fire .stocking {
+  position: absolute; top: 9px; width: 18px; height: 30px; z-index: 1;
+  background:
+    linear-gradient(#f3eee6, #ddd5ca) 0 0 / 100% 8px no-repeat,
+    linear-gradient(#d23a3f, #a8282d);
+  clip-path: polygon(8% 0, 92% 0, 92% 62%, 100% 74%, 96% 92%, 72% 100%, 28% 100%, 18% 82%, 8% 62%);
+}
+.xmas-fire .s1 { left: 14px; }
+.xmas-fire .s2 { right: 14px; transform: scaleX(-1);
+  background: linear-gradient(#f3eee6, #ddd5ca) 0 0 / 100% 8px no-repeat, linear-gradient(#3c8a4e, #276338); }
+
+/* The tree: three tiers, a trunk, a star, and baubles that twinkle. */
+.xmas-scene .tree { width: 78px; height: 120px; margin-right: 2px; }
+.tree .tier {
+  position: absolute; left: 50%;
+  background: linear-gradient(#2f7a43, #1d5530);
+  clip-path: polygon(50% 0, 100% 100%, 0 100%);
+}
+.tree .t1 { width: 46px; height: 38px; margin-left: -23px; top: 12px; }
+.tree .t2 { width: 62px; height: 46px; margin-left: -31px; top: 34px; }
+.tree .t3 { width: 78px; height: 52px; margin-left: -39px; top: 58px; }
+.tree .trunk { position: absolute; left: 50%; bottom: 0; width: 12px; height: 12px; margin-left: -6px; background: #5a3820; }
+.tree .star {
+  position: absolute; left: 50%; top: 0; width: 18px; height: 18px; margin-left: -9px; z-index: 1;
+  background: #ffd45c;
+  clip-path: polygon(50% 0, 61% 35%, 98% 35%, 68% 57%, 79% 91%, 50% 70%, 21% 91%, 32% 57%, 2% 35%, 39% 35%);
+  filter: drop-shadow(0 0 4px rgba(255, 212, 92, .9));
+}
+.tree .bauble {
+  position: absolute; width: 7px; height: 7px; border-radius: 50%; z-index: 1;
+  box-shadow: 0 0 5px currentColor; background: currentColor;
+  animation: bauble-twinkle 2.2s ease-in-out infinite alternate;
+}
+.tree .b1 { left: 34px; top: 30px; color: #ff4d55; }
+.tree .b2 { left: 24px; top: 50px; color: #ffd45c; animation-delay: -.6s; }
+.tree .b3 { left: 46px; top: 54px; color: #6fb3ff; animation-delay: -1.2s; }
+.tree .b4 { left: 16px; top: 80px; color: #ff4d55; animation-delay: -.3s; }
+.tree .b5 { left: 36px; top: 74px; color: #f3eee6; animation-delay: -1.6s; }
+.tree .b6 { left: 56px; top: 84px; color: #ffd45c; animation-delay: -.9s; }
+.tree .b7 { left: 30px; top: 96px; color: #6fb3ff; animation-delay: -1.9s; }
+@keyframes bauble-twinkle { from { opacity: .55; } to { opacity: 1; } }
+
+/* Presents: a box, a ribbon both ways, and a bow of two loops on top. */
+.xmas-scene .gifts { display: flex; align-items: flex-end; gap: 3px; margin-left: 4px; }
+.xmas-scene .gift {
+  position: relative; display: block; flex: none;
+  background:
+    linear-gradient(var(--rib), var(--rib)) 50% 0 / 6px 100% no-repeat,
+    linear-gradient(var(--rib), var(--rib)) 0 50% / 100% 6px no-repeat,
+    linear-gradient(var(--box), var(--box-d));
+  border-radius: 2px;
+  box-shadow: inset 0 3px 0 rgba(255,255,255,.12), 0 3px 6px rgba(0,0,0,.35);
+}
+.xmas-scene .gift::before, .xmas-scene .gift::after {
+  content: ''; position: absolute; bottom: 100%; width: 11px; height: 8px;
+  border: 3px solid var(--rib); border-radius: 50% 50% 40% 40%;
+}
+.xmas-scene .gift::before { left: 50%; margin-left: -12px; transform: rotate(-22deg); }
+.xmas-scene .gift::after  { left: 50%; margin-left: -2px;  transform: rotate(22deg); }
+.xmas-scene .g1 { width: 46px; height: 40px; --box: #c8323a; --box-d: #9c2228; --rib: #ffd45c; }
+.xmas-scene .g2 { width: 34px; height: 30px; --box: #2f7a43; --box-d: #1d5530; --rib: #f3eee6; }
+.xmas-scene .g3 { width: 28px; height: 22px; --box: #e7c45a; --box-d: #b8962f; --rib: #c8323a; }
+.xmas-scene .g4 { width: 30px; height: 24px; margin-left: -18px; margin-right: 4px; z-index: 1;
+                  --box: #3d6fb5; --box-d: #2a4e85; --rib: #f3eee6; }
+
+@media (max-width: 760px), (max-height: 600px) {
+  .xmas-scene, .xmas-glow { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .xmas-fire .flame, .xmas-glow, .tree .bauble { animation: none; }
+  .xmas-fire .ember { display: none; }
+}
+
+/* ── on Home ───────────────────────────────────────────────────────────────
+   Home (the profile picker) has no chat bar for the scene to rest on, so
+   there it stands on a low red-brick wall with a stone capstone along the
+   bottom of the screen. Pages with neither — Settings, the App Store — don't
+   show it. Home is the page with #users-grid; the chat, #input-area. */
+body:not(:has(#input-area)):not(:has(#users-grid)) .xmas-scene,
+body:not(:has(#input-area)):not(:has(#users-grid)) .xmas-glow { display: none; }
+body:has(#users-grid) .xmas-scene { bottom: 52px; }           /* 42px of wall, scaled */
+body:has(#users-grid) .xmas-glow  { bottom: -40px; }
+body:has(#users-grid) .xmas-scene::after {
+  content: ''; position: absolute; top: 100%; left: -70px; right: -70px; height: 42px; z-index: -1;
+  background:
+    linear-gradient(rgba(255, 170, 90, .10), transparent 60%) 0 6px / 100% 100% no-repeat,   /* firelight on the wall */
+    linear-gradient(#7a6a60, #5a4c44 70%, #3e332d) 0 0 / 100% 7px no-repeat,                 /* the capstone */
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='24' viewBox='0 0 28 24'%3E%3Crect width='28' height='24' fill='%232b1712'/%3E%3Crect x='1' y='1' width='26' height='10' rx='1' fill='%238e3529'/%3E%3Crect x='-13' y='13' width='26' height='10' rx='1' fill='%237b2d23'/%3E%3Crect x='15' y='13' width='26' height='10' rx='1' fill='%23843126'/%3E%3C/svg%3E") 0 7px / 28px 24px repeat;
+  border-radius: 3px 3px 0 0;
+  box-shadow: 0 -2px 10px rgba(0,0,0,.35);
+}
+
+/* The logo is the eagle in a Santa hat: a drop of warm glow, and no crop —
+   the stock eagle was cropped to a square tile, which would cut the hat off. */
+#wallpaper .eagle-wrap,
+#empty-state .eagle-wrap,
+.splash-icon,
+.logo,
+.header-icon,
+#overlay .ntp-logo {
+  border: none !important;
+  background: none !important;
+  overflow: visible !important;
+}
+#wallpaper .eagle-wrap { opacity: .75 !important; }
+#wallpaper .eagle-wrap img,
+#empty-state .eagle-wrap img,
+.splash-icon img,
+.logo img,
+.header-icon img,
+#overlay .ntp-logo img {
+  object-fit: contain !important;
+  filter: drop-shadow(0 0 12px rgba(229, 72, 77, .35));
+}
+
+/* The live indicators twinkle gold. */
+.dot.live, .status-dot, #status-dot, .header-dot { background: var(--gold) !important; }
+
+::selection { background: rgba(229, 72, 77, .32); }
+:focus-visible { outline: 2px solid var(--accent) !important; outline-offset: 2px; }
+
+/* ── white on red ─────────────────────────────────────────────────────────
+   The stock lime takes near-black text; red needs white. Every element the
+   pages fill with the accent (grepped from FreeClaw's templates). */
+#send-btn, #send-btn svg,
+#ctx-save, #add-user-submit, .submit-btn,
+button.primary, .chip.active, .seg button.active, .state.on,
+.take-btn.on, .signin .approval-btn.primary,
+.mw-seg button.on-btn.active, .app-icon.selected .app-label {
+  color: #fff !important;
+  stroke: currentColor;
+}
+.app-foot button.primary:hover, #c-submit:hover, #s-submit:hover { background: #ef6a6e !important; }
+
+/* ── the places the stock theme hardcodes its lime ────────────────────────
+   Literal rgba(200,240,74,…) borders and glows a variable can't reach; the
+   same list the Mark 6 skin names, in this palette. */
+.header-icon, #empty-state .eagle-wrap, .splash-icon, #file-preview-bar {
+  border-color: rgba(229, 72, 77, .22) !important;
+}
+#api-toggle-btn.enabled { border-color: rgba(229, 72, 77, .4) !important; }
+.user-avatar { background: #2a1214 !important; border-color: #5a2328 !important; }
+.tool-toggle:hover { border-color: rgba(229, 72, 77, .35) !important; }
+#upload-btn:active { background: rgba(229, 72, 77, .1) !important; }
+body::after {
+  background: radial-gradient(ellipse 60% 50% at 50% 60%,
+              rgba(229, 72, 77, .08) 0%, transparent 70%) !important;
+}
+.input-wrap input:focus {
+  border-color: rgba(229, 72, 77, .55) !important;
+  box-shadow: 0 0 0 3px rgba(229, 72, 77, .12) !important;
+}
+.signin:not(.past) {
+  border-color: rgba(229, 72, 77, .35) !important;
+  border-left-color: var(--accent) !important;
+  background: #1e1012 !important;
+}
+
+/* ── the desktop ────────────────────────────────────────────────────────── */
+#topbar { background: rgba(10, 17, 13, .82) !important; }
+#input-area { background: rgba(16, 26, 20, .86) !important; border-color: #22352a !important; }
+#user-input { background: rgba(10, 17, 13, .7) !important; }
+#user-input:focus { border-color: var(--border-bright) !important; }
+#send-btn:disabled { background: #2a3a2f !important; }
+
+.app-icon:focus-visible { border-color: rgba(229, 72, 77, .4) !important; }
+.app-icon.selected { background: rgba(229, 72, 77, .07) !important; border-color: rgba(229, 72, 77, .22) !important; }
+.app-icon.selected .app-label { background: rgba(229, 72, 77, .9) !important; }
+.app-tile { box-shadow: 0 8px 22px rgba(0,0,0,.45), inset 0 1px 0 rgba(242,193,78,.10) !important; }
+#icon-browser  { --tile-a: #1c3a26; --tile-b: #0d1d13; }
+#icon-files    { --tile-a: #3a1c1f; --tile-b: #1d0d0f; }
+#icon-settings { --tile-a: #23302a; --tile-b: #111915; }
+#icon-home     { --tile-a: #3a2f16; --tile-b: #1d170b; }
+#icon-appstore { --tile-a: #1f3326; --tile-b: #0f1a13; }
+.app-icon.mcp-app:not(.letter) .app-tile, .mw-icon:not(.letter) { --tile-a: #23302a; --tile-b: #111915; }
+
+.task.active { border-color: rgba(229, 72, 77, .25) !important; background: rgba(229, 72, 77, .06) !important; }
+
+.win { border-color: #1e2e23 !important; }
+.win.focused {
+  border-color: #2f4636 !important;
+  box-shadow: 0 28px 70px rgba(0,0,0,.6), 0 0 0 1px rgba(0,0,0,.35),
+              0 0 0 1px rgba(242, 193, 78, .08) inset !important;
+}
+.win-bar { background: linear-gradient(#132018, #0d1711) !important; }
+.wl { background: #2a3a2f !important; }
+.win.focused .wl.close, .win-lights:hover .wl.close { background: #ff6b6b !important; }
+.win.focused .wl.min,   .win-lights:hover .wl.min   { background: #f2c14e !important; }
+.win.focused .wl.max,   .win-lights:hover .wl.max   { background: #4caf6a !important; }
+
+#win-agent .win-body { background: #070d09 !important; }
+.ab-scan {
+  background: linear-gradient(to bottom, transparent, rgba(229, 72, 77, .09) 70%,
+              rgba(229, 72, 77, .35) 99%, transparent) !important;
+}
+
+.message.user .bubble { border-color: #5a2328 !important; color: #fbe9e7 !important; }
+#file-preview { background: #2a1214 !important; border-color: #5a2328 !important; }
+#file-preview-bar { background: rgba(229, 72, 77, .08) !important; }
+#file-preview-name { color: #fbe9e7 !important; }
+
+/* An app in use glows red, its ring tipped with gold. The pulse is redefined
+   by name, which is what lets a keyframe animation be re-coloured. */
+.app-icon.using .app-tile {
+  box-shadow: 0 0 0 1px rgba(229,72,77,.55), 0 0 22px 3px rgba(229,72,77,.4), 0 8px 22px rgba(0,0,0,.45);
+}
+@keyframes usingPulse {
+  0%, 100% { box-shadow: 0 0 0 1px rgba(229,72,77,.55), 0 0 14px 1px rgba(229,72,77,.3), 0 8px 22px rgba(0,0,0,.45); }
+  50%      { box-shadow: 0 0 0 1px rgba(229,72,77,.8),  0 0 28px 6px rgba(229,72,77,.5), 0 8px 22px rgba(0,0,0,.45); }
+}
+.app-icon.using .app-tile::before {
+  background: conic-gradient(from var(--ring), transparent 0 50%, rgba(229,72,77,.25) 62%,
+              var(--accent) 80%, #f2c14e 84%, transparent 90%) !important;
+}
+.mw.using .mw-icon { box-shadow: 0 0 0 1px rgba(229,72,77,.6), 0 0 24px 4px rgba(229,72,77,.4) !important; }
+.mw-seg button.off-btn.active { background: #2a3a2f !important; }
+
+/* ── the app icons ────────────────────────────────────────────────────────
+   An ornament's swing when you point at one, and a string of lights along
+   the menu bar. (The snow that sat on each tile went with the desktop icons:
+   on the sidebar's small glyphs it read as a smudge.) */
+.app-icon:hover .app-tile { animation: xmas-swing .7s ease-in-out; transform-origin: 50% 0; }
+.app-icon.using:hover .app-tile { animation: usingPulse 1.6s ease-in-out infinite; }
+@keyframes xmas-swing {
+  0%   { transform: translateY(-2px) rotate(0); }
+  25%  { transform: translateY(-2px) rotate(-7deg); }
+  55%  { transform: translateY(-2px) rotate(5deg); }
+  80%  { transform: translateY(-2px) rotate(-2deg); }
+  100% { transform: translateY(-2px) rotate(0); }
+}
+
+/* String lights hanging just under the menu bar: red, gold and green bulbs on
+   a dark wire, chasing. */
+#topbar::after {
+  content: ''; position: absolute; left: 0; right: 0; bottom: -7px; height: 9px;
+  pointer-events: none;
+  background:
+    radial-gradient(circle at 7px 5px,  #ff4d55 0 2.6px, rgba(255,77,85,.35) 3.2px, transparent 5px),
+    radial-gradient(circle at 21px 5px, #f2c14e 0 2.6px, rgba(242,193,78,.35) 3.2px, transparent 5px),
+    radial-gradient(circle at 35px 5px, #4fd06f 0 2.6px, rgba(79,208,111,.35) 3.2px, transparent 5px),
+    linear-gradient(rgba(0,0,0,.6), rgba(0,0,0,.6)) 0 1px / 100% 1px no-repeat;
+  background-size: 42px 9px, 42px 9px, 42px 9px, 100% 1px;
+  animation: xmas-chase 2.4s steps(1) infinite;
+}
+/* The colours step along one bulb at a time, the way real lights chase. */
+@keyframes xmas-chase {
+  0%     { background-position: 0 0,    0 0,    0 0,    0 1px; }
+  33.33% { background-position: 14px 0, 14px 0, 14px 0, 0 1px; }
+  66.66% { background-position: 28px 0, 28px 0, 28px 0, 0 1px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .app-icon:hover .app-tile, #topbar::after { animation: none; }
+}
+
+/* ── the App Store ──────────────────────────────────────────────────────── */
+.ico { background: linear-gradient(160deg, #23302a, #111915) !important; }
+.app:hover { border-color: var(--border-bright) !important; }
+.badge.free { border-color: rgba(229,72,77,.25) !important; }
+.row.flash { box-shadow: 0 0 0 3px rgba(229,72,77,.12) !important; }
+.sheet { border-color: var(--border-bright) !important; }
+
+/* ── the Browser app ────────────────────────────────────────────────────── */
+.tbtn.on { background: rgba(229, 72, 77, .12) !important; }
+.omni:hover { background: #0d1711 !important; }
+#note { background: #1e1012 !important; border-bottom-color: #4a1d21 !important; color: #fbe9e7 !important; }
+#overlay { background: radial-gradient(ellipse at 50% 40%, #101a14, var(--bg) 70%) !important; }
+#msg:not(.err) { background: #0f1912 !important; color: #dfe7df !important; }
+#menu { background: #0f1912 !important; border-color: #2f4636 !important; }
+#menu .menu-sec + .menu-sec { border-top-color: #22352a !important; }
+#domains .chip { background: #08100b !important; }
+#domains .chip .dot { background: #22352a !important; color: #c9d6cb !important; }
+.take-btn:hover:not(:disabled) { background: rgba(229, 72, 77, .12) !important; }
+.take-btn.on:hover:not(:disabled) { background: var(--accent) !important; }
+body.watching .viewport { box-shadow: inset 0 0 0 2px rgba(229, 72, 77, .28) !important; }
+body.driving .viewport  { box-shadow: inset 0 0 0 2px var(--accent) !important; }
+
+/* ── Settings ───────────────────────────────────────────────────────────── */
+button.primary { color: #fff !important; }
+
+
+/* ── the sidebar layout (FreeClaw UI overhaul, PR #45) ────────────────
+   FreeClaw's pages moved to a sidebar layout with one set of design tokens
+   that follows the system's light or dark setting. This theme is dark
+   whatever the system says, so every token the new pages read is pinned
+   here; and the rules above that styled the old desktop (icon tiles on a
+   wallpaper, a glass menu bar) are walked back where they'd misfire. */
+:root {
+  color-scheme: dark !important;
+  --sidebar:       #0d1611 !important;
+  --surface-3:     #1c2b22 !important;
+  --border-strong: #2f4636 !important;
+  --text-2:        #c4cbc3 !important;
+  --accent-text:   var(--accent) !important;
+  --accent-ink:    #1c0607 !important;
+  --accent-soft:   rgba(229, 72, 77, .13) !important;
+  --accent-line:   rgba(229, 72, 77, .38) !important;
+  --user-bg:       #3a1518 !important;
+  --user-text:     #fbe9e9 !important;
+  --agent-bg:      var(--surface-2) !important;
+  --code-bg:       #08100b !important;
+  --code-text:     #f6d7c7 !important;
+  --err-soft:      rgba(255, 107, 107, .12) !important;
+  --scrim:         rgba(0, 0, 0, .55) !important;
+  --shadow-sm:     0 1px 2px rgba(0, 0, 0, .45) !important;
+  --shadow-lg:     0 24px 64px rgba(0, 0, 0, .6), 0 0 0 1px rgba(0, 0, 0, .4) !important;
+}
+::selection { background: rgba(229, 72, 77, .3); }
+
+/* Sidebar rows: small glyphs, no tiles — none of the desktop's tile shadows,
+   shivers, glows or running rings. In use is the row's own dot. */
+.app-tile, .app-icon:hover .app-tile, .app-icon.using .app-tile, .app-icon.using:hover .app-tile {
+  box-shadow: none !important; animation: none !important; transform: none !important;
+}
+.app-icon.mcp-app .app-tile { box-shadow: 0 0 0 1px var(--border) !important; }
+.app-icon.mcp-app.letter .app-tile { box-shadow: none !important; }
+.app-icon.using .app-tile::before { display: none !important; }
+.app-icon.selected .app-label { background: none !important; color: inherit !important; }
+.mw.using .mw-icon { box-shadow: 0 0 0 2px var(--accent), 0 0 0 7px var(--accent-soft) !important; }
+
+/* The composer is one field now, not a box in a box. */
+#input-area { background: var(--surface) !important; border-color: var(--border-strong) !important; }
+#user-input, #user-input:focus { background: transparent !important; border: none !important; }
+#send-btn:disabled { background: var(--surface-3) !important; }
+.message.user .bubble { color: var(--user-text) !important; }
+#file-preview { background: var(--surface-2) !important; border-color: var(--border) !important; }
+#file-preview-name { color: var(--text) !important; }
+
+/* Avatars are accent-filled with dark initials; the old rule made them dark
+   on dark. */
+.user-avatar, .avatar { background: var(--accent) !important; color: var(--accent-ink) !important; border: none !important; }
+
+/* Window chrome and the header take the theme's surfaces. */
+.win, .win.focused { border-color: var(--border-strong) !important; box-shadow: var(--shadow-lg) !important; }
+.win-bar { background: var(--surface-2) !important; }
+.wl { background: var(--border-strong) !important; }
+#topbar { background: color-mix(in srgb, var(--bg) 82%, transparent) !important; backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); }
+.task.active { background: var(--surface-2) !important; border-color: var(--border) !important; }
+
+/* Logos: the theme's own artwork, uncropped, wherever the new pages put it. */
+.sb-logo, #wallpaper .eagle-wrap, .hello img, .header-icon, .overlay .ntp-logo {
+  box-shadow: none !important; background: none !important; overflow: visible !important; border-radius: 0 !important;
+}
+.sb-logo img, .hello img { object-fit: contain !important; }
+#wallpaper .eagle-wrap { opacity: 1 !important; }
+
+/* The falling layer sits behind the page: the chat's main column and the
+   home page let it show through, as the old desktop did. */
+#desktop { background: transparent !important; }
+#sidebar { background: color-mix(in srgb, var(--sidebar) 94%, transparent) !important; }
+.profiles, #settings-link { background: color-mix(in srgb, var(--surface) 94%, transparent) !important; }
+html, body { background: var(--bg) !important; }
+
+/* The scene rests on the chat bar, which is centred in the column beside the
+   sidebar now, not in the window, and sits a little higher. */
+body:has(#input-area) .xmas-scene { bottom: 92px; }
+@media (min-width: 900px) {
+  body:has(#sidebar) .xmas-scene { left: calc(50% + var(--sidebar-w, 264px) / 2); }
+}
+@media (max-width: 760px), (max-height: 600px) {
+  .xmas-scene { display: none !important; }
+}
+@media (min-width: 900px) {
+  body:has(#sidebar) .xmas-glow { left: calc(50% + var(--sidebar-w, 264px) / 2); }
+}
+
+/* The message box shows it has focus by its own border (#input-area:focus-within); the
+   :focus-visible ring above drew a second, red box inside it (2026-12-11). */
+#user-input:focus-visible { outline: none !important; }
+
+/* The scene rests on the chat bar, and once the chat has messages the newest ones scroll
+   down behind it and its pictures covered their text (2026-12-11): it shows on an empty
+   chat only. */
+body:has(#messages .message) .xmas-scene, body:has(#messages .message) .xmas-glow { display: none !important; }
