@@ -29,6 +29,7 @@ import src.mcp_catalog as mcp_catalog
 import src.mcp_client as mcp_client
 import src.pdfs as pdfs
 import src.responses_api as responses_api
+import src.thinking as thinking
 import src.scraper as scraper
 import src.session as sessions
 import src.shell as shell
@@ -312,6 +313,69 @@ def _client_for(name, key, base_url):
     return _provider_clients[name][1]
 
 
+# ── prompt caching on OpenAI's own endpoint ──────────────────
+# Each agent's requests carry a cache key of their own and ask for the cache to
+# be kept a day (responses_api.CACHE_*), and an agent's own steps (they carry
+# tools) are spaced at least CACHE_GAP seconds apart from the start of the one
+# before: a burst of requests on one prefix spills onto OpenAI machines that
+# don't hold it, which read nothing and write the whole prompt again (Talon,
+# 2026-11-23: a step read 0 of 36k tokens 52 ms after the one before). A step
+# that took longer than the gap waits for nothing. FC_CACHE_GAP sets it (0:
+# off); FC_CACHE_RETENTION the retention ("" to not ask).
+OPENAI_HOST = "api.openai.com"
+CACHE_GAP = float(os.environ.get("FC_CACHE_GAP", "2.0") or 0)
+CACHE_RETENTION = os.environ.get("FC_CACHE_RETENTION", "24h").strip()
+_cache_lock = threading.Lock()
+_cache_last = {}
+
+
+def _openai_direct(client):
+    try:
+        return urlparse(str(getattr(client, "base_url", "") or "")).hostname == OPENAI_HOST
+    except ValueError:
+        return False
+
+
+def _cache_key(name):
+    """The agent's cache key: a hash of its name (and this server's secret, so
+    it means nothing outside it), never the name itself."""
+    salt = os.environ.get("SECRET_KEY", "") or "freeclaw"
+    return "fc-" + hashlib.sha256(f"{salt}:{name}".encode()).hexdigest()[:24]
+
+
+def _cache_wait(name, gap=None, sleep=time.sleep):
+    """Hold `name`'s next step until `gap` seconds after its last one started;
+    returns how long it waited."""
+    gap = CACHE_GAP if gap is None else gap
+    if not name or gap <= 0:
+        return 0.0
+    with _cache_lock:
+        now = time.monotonic()
+        start = max(now, _cache_last.get(name, 0.0) + gap)
+        _cache_last[name] = start            # claimed, so two threads of one agent line up
+        if len(_cache_last) > 2000:
+            for k in sorted(_cache_last, key=_cache_last.get)[:1000]:
+                _cache_last.pop(k, None)
+    wait = start - now
+    if wait > 0:
+        sleep(wait)
+    return max(wait, 0.0)
+
+
+def _cache_tags(call_kwargs):
+    """The caching keys for a request to OpenAI's own endpoint."""
+    try:
+        name = _sess().name
+    except Exception:                                    # noqa: BLE001 — sent untagged
+        name = None
+    out = {}
+    if name:
+        out[responses_api.CACHE_KEY_KWARG] = _cache_key(name)
+    if CACHE_RETENTION and str(call_kwargs.get("model") or "").startswith("gpt-6"):
+        out[responses_api.CACHE_RETENTION_KWARG] = CACHE_RETENTION
+    return out, name
+
+
 def _send(client, api, call_kwargs):
     """Issue one request over whichever wire protocol this provider speaks.
 
@@ -319,6 +383,16 @@ def _send(client, api, call_kwargs):
     a stream of chat-completions chunks out — so everything around this call
     stays identical for the two. See src/responses_api.py for the translation
     and why a provider would need it."""
+    if api == "responses" and not call_kwargs.get(responses_api.EFFORT_KEY):
+        # Thinking hard (src/thinking.py): this turn's own steps at a higher effort.
+        effort = thinking.effort_for(_sess(), call_kwargs)
+        if effort:
+            call_kwargs = {**call_kwargs, responses_api.EFFORT_KEY: effort}
+    if api == "responses" and _openai_direct(client):
+        tags, name = _cache_tags(call_kwargs)
+        call_kwargs = {**call_kwargs, **tags}
+        if call_kwargs.get("tools"):
+            _cache_wait(name)
     if api == "responses":
         return responses_api.create(client, call_kwargs)
     return client.chat.completions.create(**call_kwargs)
@@ -6928,3 +7002,9 @@ def __getattr__(name):
 # caller's whole message array straight to the provider chain. The /v1 endpoint
 # now runs a real agent turn against a stored per-user conversation instead
 # (see v1_chat_completions in Flask/main.py), so nothing needed it any more.
+
+
+# Thinking hard (src/thinking.py): each turn marked, its failed steps counted,
+# and Jev's routing call asked whether it needs the strongest thinking.
+import sys as _sys  # noqa: E402
+thinking.install(_sys.modules[__name__], jev)
