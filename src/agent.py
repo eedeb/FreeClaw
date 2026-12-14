@@ -38,6 +38,7 @@ import src.advisor_hide as advisor_hide
 import src.citation_marks as citation_marks
 import src.calc_tool as calc_tool
 import src.image_gen as image_gen
+import src.routine_runs as routine_runs
 import src.scraper as scraper
 import src.session as sessions
 import src.shell as shell
@@ -7075,3 +7076,8 @@ advisor_hide.install(_sys.modules[__name__], jev, advisor)
 
 # OpenAI's web-search citation markers out of saved replies (src/citation_marks.py).
 citation_marks.install(_sys.modules[__name__])
+
+# Talon's routines (the brief, the midday and evening checks, the nightly notes)
+# and how a scheduled run is kept on track (src/routine_runs.py).
+import src.routines as _routines  # noqa: E402
+routine_runs.install(_sys.modules[__name__], _routines)
