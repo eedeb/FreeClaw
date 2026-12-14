@@ -29,6 +29,7 @@ import src.mcp_catalog as mcp_catalog
 import src.mcp_client as mcp_client
 import src.pdfs as pdfs
 import src.responses_api as responses_api
+import src.anthropic_api as anthropic_api
 import src.thinking as thinking
 import src.premium as premium
 import src.scraper as scraper
@@ -174,7 +175,7 @@ _PROVIDER_ENABLED_KEY = "PROVIDER_ENABLED"
 # thing every OpenAI-compatible endpoint accepts) or "responses". See
 # src/responses_api.py for why the second one has to exist at all.
 _PROVIDER_APIS_KEY = "PROVIDER_APIS"
-PROVIDER_APIS = ("chat", "responses")
+PROVIDER_APIS = ("chat", "responses", "anthropic")
 
 # Which configured provider (by name) get_image_description uses — chosen in
 # Settings → Vision Model, stored as a single scalar env var (unlike the
@@ -301,16 +302,34 @@ _provider_clients = {}
 _last_provider = None
 
 
-def _client_for(name, key, base_url):
-    # Cache checked against both the key and the URL, so a key rotated or an
+# The providers whose requests are translated from chat completions (the
+# Responses API, Claude's Messages API): they keep our internal message keys
+# (the translation rebuilds the payload field by field, and needs
+# reasoning_items) and get none of the chat-only extras.
+_TRANSLATED_APIS = ("responses", anthropic_api.API)
+
+# What get_image_description asks the vision model to do, whichever API it's on.
+_VISION_SYSTEM = (
+    "You are describing an image for another AI agent that cannot see "
+    "it. Your description is the only thing it will have. Transcribe "
+    "every piece of text verbatim — labels, numbers, buttons, error "
+    "messages, signs, handwriting — then describe the layout, the "
+    "subjects, and anything else it would need in order to act. Say "
+    "what is cut off or too small to read; never guess at it."
+)
+
+
+def _client_for(name, key, base_url, api=None):
+    # Cache checked against the key, the URL and the API, so a key rotated or an
     # endpoint edited at runtime (e.g. via /api/providers) gets a fresh client
     # instead of reusing one built against the old value.
     cached = _provider_clients.get(name)
-    if cached is None or cached[0] != (key, base_url):
-        _provider_clients[name] = ((key, base_url), OpenAI(
-            api_key=key, base_url=base_url,
-            timeout=_PROVIDER_TIMEOUT, max_retries=0,
-        ))
+    if cached is None or cached[0] != (key, base_url, api):
+        if api == anthropic_api.API:
+            client = anthropic_api.client_for(key, base_url, timeout=_PROVIDER_TIMEOUT)
+        else:
+            client = OpenAI(api_key=key, base_url=base_url, timeout=_PROVIDER_TIMEOUT, max_retries=0)
+        _provider_clients[name] = ((key, base_url, api), client)
     return _provider_clients[name][1]
 
 
@@ -384,7 +403,7 @@ def _send(client, api, call_kwargs):
     a stream of chat-completions chunks out — so everything around this call
     stays identical for the two. See src/responses_api.py for the translation
     and why a provider would need it."""
-    if api == "responses" and not call_kwargs.get(responses_api.EFFORT_KEY):
+    if api in _TRANSLATED_APIS and not call_kwargs.get(responses_api.EFFORT_KEY):
         # Thinking hard (src/thinking.py): this turn's own steps at a higher effort.
         effort = thinking.effort_for(_sess(), call_kwargs)
         if effort:
@@ -396,6 +415,9 @@ def _send(client, api, call_kwargs):
             _cache_wait(name)
     if api == "responses":
         return responses_api.create(client, call_kwargs)
+    if api == anthropic_api.API:
+        return anthropic_api.create(client, call_kwargs, effort_key=responses_api.EFFORT_KEY,
+                                    base_effort=responses_api.REASONING_EFFORT)
     return client.chat.completions.create(**call_kwargs)
 
 
@@ -1288,7 +1310,7 @@ def _prepare_kwargs(kwargs, model_override, extra_body, api="chat", images=False
     if call_kwargs.get(advisor.ADVISOR_KEY):
         if advisor.model():
             call_kwargs = {**call_kwargs, "model": advisor.model()}
-        if api != "responses":
+        if api not in _TRANSLATED_APIS:
             call_kwargs = {k: v for k, v in call_kwargs.items() if k != advisor.ADVISOR_KEY}
     if extra_body:
         call_kwargs = {**call_kwargs, "extra_body": extra_body}
@@ -1307,7 +1329,7 @@ def _prepare_kwargs(kwargs, model_override, extra_body, api="chat", images=False
         # recognises, so nothing can leak through it anyway — and it needs
         # `reasoning_items`, which stripping here would throw away before it
         # ever got there.
-        if api != "responses":
+        if api not in _TRANSLATED_APIS:
             # Our assistant messages carry non-standard bookkeeping keys (which
             # provider answered, what it reported for token usage) — strip them
             # before they go over the wire; some providers 400 on unrecognized
@@ -1437,7 +1459,7 @@ def _create_completion(exclude=(), **kwargs):
             # stream_options and the cache_control breakpoints are
             # chat-completions fields; build_request assembles the Responses
             # equivalents itself, so there is nothing to add for those.
-            if api != "responses":
+            if api not in _TRANSLATED_APIS:
                 call_kwargs, extras = _apply_optional_extras(
                     call_kwargs, call_kwargs.get("model"))
                 applied.extend(extras)
@@ -1447,7 +1469,7 @@ def _create_completion(exclude=(), **kwargs):
         # variant would set this provider's ceiling at a size it never refused.
         sent_kwargs = call_kwargs
         try:
-            c = _client_for(name, key, base_url)
+            c = _client_for(name, key, base_url, api)
             try:
                 result = _send(c, api, call_kwargs)
             except Exception as e:
@@ -4450,7 +4472,14 @@ def _run_tool(command_name, args_dict, bash_approved=False):
         mime_types = {"jpg": "image/jpeg", "jpeg": "image/jpeg", "png": "image/png", "gif": "image/gif", "webp": "image/webp"}
         mime_type = mime_types.get(ext, "image/jpeg")
 
-        vision_client = _client_for(provider["name"], provider["key"], provider["url"])
+        vision_client = _client_for(provider["name"], provider["key"], provider["url"], provider.get("api"))
+        if provider.get("api") == anthropic_api.API:
+            try:
+                return anthropic_api.describe_image(vision_client, provider["model"], _VISION_SYSTEM, mime_type, image_data) \
+                    or "The vision model gave no description."
+            except Exception as e:
+                logger.exception("Vision provider '%s' failed", vision_provider_name)
+                return f"Image description failed — vision provider '{vision_provider_name}' returned an error: {e}"
         try:
             # Always chat completions, even for a provider marked "responses".
             # This is a one-shot description with no tools, and it's the tools
@@ -4467,14 +4496,7 @@ def _run_tool(command_name, args_dict, bash_approved=False):
                         # the picture, and an honest note where the text was
                         # too small to read instead of a plausible guess at it.
                         "role": "system",
-                        "content": (
-                            "You are describing an image for another AI agent that cannot see "
-                            "it. Your description is the only thing it will have. Transcribe "
-                            "every piece of text verbatim — labels, numbers, buttons, error "
-                            "messages, signs, handwriting — then describe the layout, the "
-                            "subjects, and anything else it would need in order to act. Say "
-                            "what is cut off or too small to read; never guess at it."
-                        )
+                        "content": _VISION_SYSTEM
                     },
                     {
                         "role": "user",

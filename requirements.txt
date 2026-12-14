@@ -5,6 +5,7 @@ itsdangerous
 # (src/responses_api.py). The floor is also what makes an existing install
 # actually upgrade — pip leaves an unconstrained requirement alone.
 openai>=1.66
+anthropic>=2.0
 httpx
 requests
 ddgs
