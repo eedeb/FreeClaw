@@ -312,6 +312,7 @@
     <a href="#jev">Jev</a>
     <a href="#advisor">Advisor</a>
     <a href="#terra">Terra</a>
+    <a href="#theme">Theme</a>
     <a href="#mcp">MCP servers</a>
     <a href="#approvals">Approvals</a>
     <a href="#environment">Environment</a>
@@ -416,6 +417,23 @@
       <input id="terra-provider" placeholder="Provider (default: your first one)" autocomplete="off" spellcheck="false"/>
       <button id="terra-save" class="primary">Save Terra</button>
       <div id="terra-msg" class="msg"></div>
+    </div>
+  </section>
+
+  <!-- ── THEME ── -->
+  <section id="theme">
+    <div class="sec-head"><h2>Theme</h2></div>
+    <div class="sec-desc">How FreeClaw looks: Talon's look with the live 3D eagle in the chat's corner, acting out
+      what your agent is doing; a holiday theme on top of it, which dresses him; or FreeClaw's own classic look.</div>
+    <div class="form">
+      <select id="theme-select"></select>
+      <div class="form-check">
+        <input id="theme-eagle" class="toggle" type="checkbox" title="The eagle"/>
+        <div class="form-label"><b>The 3D eagle</b> in the chat</div>
+      </div>
+      <input id="theme-word" placeholder="Name on screen (default: FreeClaw)" maxlength="40" autocomplete="off" spellcheck="false"/>
+      <button id="theme-save" class="primary">Save theme</button>
+      <div id="theme-msg" class="msg"></div>
     </div>
   </section>
 
@@ -975,6 +993,29 @@
     } catch (e) { showMsg(msg, e.message, false); }
   });
   loadTerra().catch(() => {});
+
+  // ── Theme (/api/theme) ──
+  async function loadTheme() {
+    const res = await fetch('/api/theme');
+    if (!res.ok) return;
+    const d = await res.json();
+    const sel = $('theme-select'); sel.innerHTML = '';
+    (d.themes || []).forEach(t => { const o = document.createElement('option'); o.value = t.key; o.textContent = t.name; sel.appendChild(o); });
+    sel.value = d.theme; $('theme-eagle').checked = !!d.eagle; $('theme-word').value = d.wordmark || '';
+  }
+  $('theme-save').addEventListener('click', async () => {
+    const msg = $('theme-msg');
+    try {
+      const res = await fetch('/api/theme', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ theme: $('theme-select').value, eagle: $('theme-eagle').checked,
+                               wordmark: $('theme-word').value.trim() }) });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(d.error || `Error ${res.status}`);
+      showMsg(msg, 'Saved. Reloading…', true);
+      setTimeout(() => location.reload(), 600);
+    } catch (e) { showMsg(msg, e.message, false); }
+  });
+  loadTheme().catch(() => {});
 
   // ── Bash approvals ──
   // Read-and-revoke only: rules are created by answering the prompt in chat,

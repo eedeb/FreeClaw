@@ -19,6 +19,7 @@ import src.mcp_catalog as mcp_catalog
 import src.quick_setup as quick_setup
 import src.premium as premium
 import src.tool_universe as tool_universe
+import src.themes as themes
 import src.routines as routines
 import src.session as sessions
 import src.side_questions as side_questions
@@ -3232,6 +3233,71 @@ def api_quick_setup():
         return _log_and_error(e, message=str(e))
     agent.invalidate_tools()
     return jsonify({'ok': True, **quick_setup.status(_read_env(), agent.read_providers(), jev.api_key())})
+
+
+# ── THEMES AND THE EAGLE (src/themes.py) ────────────────────
+# Every page goes out in the chosen theme: Talon's look, a holiday one on top,
+# or FreeClaw's own; with the live 3D eagle in the chat's corner.
+
+@app.after_request
+def _apply_theme(resp):
+    if resp.mimetype != 'text/html' or resp.direct_passthrough or resp.status_code >= 300:
+        return resp
+    try:
+        body = resp.get_data(as_text=True)
+        themed = themes.render(body)
+        if themed != body:
+            resp.set_data(themed)
+    except Exception:                                    # noqa: BLE001 — the page as it was
+        logger.exception("Couldn't apply the theme")
+    return resp
+
+
+@app.route('/themes/<key>/<path:name>')
+def theme_file(key, name):
+    if key not in themes.THEMES or themes.THEMES[key].get('classic'):
+        return jsonify({'error': 'Not found'}), 404
+    resp = send_from_directory(os.path.join(themes.THEMES_DIR, key), name, max_age=31536000)
+    resp.headers['X-Content-Type-Options'] = 'nosniff'
+    return resp
+
+
+@app.route('/eagle/talon-eagle.js')
+def eagle_bundle():
+    resp = send_from_directory(themes.EAGLE_DIR, 'talon-eagle.js', mimetype='application/javascript',
+                               max_age=31536000)
+    resp.headers['X-Content-Type-Options'] = 'nosniff'
+    return resp
+
+
+@app.route('/api/theme', methods=['GET', 'POST'])
+def api_theme():
+    """Settings → Theme: the theme, the eagle, the wordmark."""
+    if not logged_in():
+        return jsonify({'error': 'Unauthorized'}), 401
+    if request.method == 'POST':
+        data = request.get_json(silent=True) or {}
+        updates = {}
+        if 'theme' in data:
+            key = str(data.get('theme') or '')
+            if key not in themes.THEMES:
+                return jsonify({'error': 'No such theme.'}), 400
+            updates[themes.ENV] = key
+        if 'eagle' in data:
+            if not isinstance(data['eagle'], bool):
+                return jsonify({'error': "'eagle' is true or false."}), 400
+            updates[themes.EAGLE_ENV] = 'on' if data['eagle'] else 'off'
+        if 'wordmark' in data:
+            word = str(data.get('wordmark') or '').strip()
+            if len(word) > 40 or any(c in word for c in '<>"&\'\r\n'):
+                return jsonify({'error': "That can't be the name on the screen."}), 400
+            updates[themes.WORDMARK_ENV] = word
+        if updates:
+            with config_lock:
+                _write_env(updates)
+    return jsonify({'theme': themes.selected(), 'themes': themes.picker(),
+                    'eagle': os.environ.get(themes.EAGLE_ENV, 'on').strip().lower() not in ('0', 'off', 'false', 'no'),
+                    'wordmark': os.environ.get(themes.WORDMARK_ENV, '').strip()})
 
 
 # The chat page's MCP switches show the conversation's own list (src/tool_universe.py).
