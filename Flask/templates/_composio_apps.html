@@ -1,0 +1,130 @@
+{# The App Store's "Connected apps" tab: Composio's apps on the install's own
+   key (src/composio_apps.py). Included at the end of appstore.html. #}
+<style>
+  .ca-setup p { font-size: 14px; color: var(--text-2); line-height: 1.6; margin-bottom: 12px; max-width: 640px; }
+  .ca-key { display: flex; gap: 8px; max-width: 520px; }
+  .ca-key .in { flex: 1; }
+  .ca-hint { font-size: 12.5px; color: var(--muted); margin-top: 8px; }
+  .ca-h { font-size: 12px; font-weight: 650; color: var(--text-2); letter-spacing: .03em; text-transform: uppercase; margin: 18px 0 10px; }
+  .ca-h:first-child { margin-top: 0; }
+  #pane-apps .app.off .ico { filter: grayscale(1); opacity: .5; }
+  #apps-count[hidden] { display: none; }
+  #pane-apps .app-foot { justify-content: flex-end; }
+  #pane-apps .app-desc { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+</style>
+<script>
+(function () {
+  var $ = function (id) { return document.getElementById(id); };
+  var apps = [], connected = {}, off = {}, shown = 60, waiting = null, poll = null, loaded = false;
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+    return {'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]; }); }
+  function changed() {      // the chat's sidebar lists the Composio server
+    try { if (window.parent !== window) window.parent.postMessage({type: 'freeclaw-mcp-changed'}, location.origin); } catch (e) {}
+  }
+  function err(t) { $('ca-err').textContent = t || ''; $('ca-err').hidden = !t; }
+  function post(path, body) {
+    return fetch(path, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)})
+      .then(function (r) { return r.json(); });
+  }
+  function card(app) {
+    var el = document.createElement('article'); el.className = 'app' + (off[app.slug] ? ' off' : '');
+    var desc = off[app.slug] ? 'Off: your agent leaves it alone.' : (app.description || (app.categories || []).join(' · '));
+    el.innerHTML = '<div class="app-top"><div class="ico"></div><div style="min-width:0">' +
+      '<div class="app-name">' + esc(app.name) + '</div><div class="app-meta">' + esc((app.categories || []).join(' · ')) +
+      '</div></div></div><div class="app-desc">' + esc(desc) + '</div><div class="app-foot"></div>';
+    var ico = el.querySelector('.ico');
+    if (app.logo && /^https:\/\//.test(app.logo)) {
+      var img = document.createElement('img'); img.alt = ''; img.loading = 'lazy'; img.referrerPolicy = 'no-referrer';
+      img.src = app.logo; img.onerror = function () { img.remove(); ico.textContent = (app.name || '?')[0]; };
+      ico.appendChild(img);
+    } else ico.textContent = (app.name || '?')[0];
+    var foot = el.querySelector('.app-foot');
+    function btn(text, cls, fn) {
+      var b = document.createElement('button'); b.type = 'button'; b.className = cls; b.textContent = text;
+      b.onclick = function () { fn(b); }; foot.appendChild(b); return b;
+    }
+    if (connected[app.slug]) {
+      btn(off[app.slug] ? 'Turn on' : 'Turn off', 'ghost', function (b) { setOn(app, !!off[app.slug], b); });
+      btn('Disconnect', 'ghost', function (b) { disconnect(app, b); });
+    } else if (waiting === app.slug) {
+      btn('Waiting…', 'primary', function () {}).disabled = true;
+    } else {
+      btn('Connect', 'primary', function (b) { connect(app, b); });
+    }
+    return el;
+  }
+  function render() {
+    var q = ($('q').value || '').trim().toLowerCase();
+    var match = function (a) { return !q || (a.name + ' ' + a.slug + ' ' + a.description + ' ' + (a.categories || []).join(' ')).toLowerCase().indexOf(q) >= 0; };
+    var mine = apps.filter(function (a) { return connected[a.slug]; });
+    // A connected app the catalog doesn't list (any more) still shows, to disconnect.
+    Object.keys(connected).forEach(function (s) {
+      if (!apps.some(function (a) { return a.slug === s; })) mine.push({slug: s, name: s, description: '', categories: []});
+    });
+    $('ca-mine').innerHTML = ''; $('ca-all').innerHTML = '';
+    mine.filter(match).forEach(function (a) { $('ca-mine').appendChild(card(a)); });
+    $('ca-mine-h').hidden = !mine.length;
+    var rest = apps.filter(function (a) { return !connected[a.slug] && match(a); });
+    rest.slice(0, shown).forEach(function (a) { $('ca-all').appendChild(card(a)); });
+    $('ca-more').hidden = rest.length <= shown;
+    $('apps-count').textContent = mine.length; $('apps-count').hidden = !mine.length;
+  }
+  function load() {
+    return fetch('/api/composio/apps', {cache: 'no-store'}).then(function (r) { return r.json(); }).then(function (d) {
+      loaded = true;
+      $('ca-setup').hidden = !!d.enabled; $('ca-body').hidden = !d.enabled;
+      if (!d.enabled) return;
+      err(d.error);
+      apps = d.apps || []; connected = {}; off = {};
+      (d.connected || []).forEach(function (s) { connected[s] = true; });
+      (d.off || []).forEach(function (s) { off[s] = true; });
+      if (waiting && connected[waiting]) { waiting = null; clearInterval(poll); changed(); }
+      render();
+    }).catch(function () { err("Couldn't load your apps just now."); });
+  }
+  function connect(app, b) {
+    b.disabled = true; err('');
+    // Opened now, in the click, so it isn't blocked as a pop-up; sent on when the link arrives.
+    var tab = window.open('', '_blank');
+    post('/api/composio/connect', {slug: app.slug}).then(function (d) {
+      if (d.error || !d.url) { if (tab) tab.close(); err(d.error || "Couldn't start connecting."); b.disabled = false; return; }
+      if (tab) tab.location = d.url; else window.open(d.url, '_blank');
+      waiting = app.slug; render();
+      clearInterval(poll); var tries = 0;
+      poll = setInterval(function () { if (++tries > 60) { clearInterval(poll); waiting = null; render(); } else load(); }, 4000);
+    }).catch(function () { if (tab) tab.close(); err("Couldn't reach FreeClaw."); b.disabled = false; });
+  }
+  function disconnect(app, b) {
+    if (!confirm('Disconnect ' + app.name + '? Your agent stops using it.')) return;
+    b.disabled = true;
+    post('/api/composio/disconnect', {slug: app.slug}).then(function (d) {
+      if (d.error) err(d.error); changed(); load();
+    }).catch(function () { err("Couldn't disconnect just now."); b.disabled = false; });
+  }
+  function setOn(app, on, b) {
+    b.disabled = true;
+    post('/api/composio/switch', {slug: app.slug, on: on}).then(function (d) {
+      if (d.error) err(d.error); changed(); load();
+    }).catch(function () { err("Couldn't change that just now."); b.disabled = false; });
+  }
+  $('ca-key-save').onclick = function () {
+    var b = this, msg = $('ca-key-msg'), key = $('ca-key').value.trim();
+    if (!key) { msg.textContent = 'Paste your Composio API key.'; msg.className = 'msg err'; return; }
+    b.disabled = true; msg.textContent = 'Checking…'; msg.className = 'msg';
+    post('/api/composio/key', {key: key}).then(function (d) {
+      b.disabled = false;
+      if (d.error) { msg.textContent = d.error; msg.className = 'msg err'; return; }
+      $('ca-key').value = ''; msg.textContent = ''; load();
+    }).catch(function () { b.disabled = false; msg.textContent = "Couldn't save it just now."; msg.className = 'msg err'; });
+  };
+  $('ca-more').onclick = function () { shown += 60; render(); };
+  $('q').addEventListener('input', function () { if (loaded) { shown = 60; render(); } });
+  window.addEventListener('message', function (e) {
+    if (e.origin === location.origin && e.data && e.data.type === 'freeclaw-app-connected') load();
+  });
+  // The first tab: it's the quickest way to give the agent your apps.
+  var want = new URLSearchParams(location.search).get('tab');
+  if (!want || want === 'apps') $('apps-tab').click();
+  load();
+})();
+</script>

@@ -555,6 +555,8 @@
       <input id="qs-jev" type="password" placeholder="Jev API key" autocomplete="new-password" spellcheck="false"/>
       <div class="form-label" id="qs-key-label">OpenAI API key — <a id="qs-get" href="https://platform.openai.com/api-keys" target="_blank" rel="noopener">get one</a></div>
       <input id="qs-key" type="password" placeholder="sk-…" autocomplete="new-password" spellcheck="false"/>
+      <div class="form-label">Composio API key <span style="color:var(--muted)">(optional: your apps, from the App Store)</span> — <a href="https://platform.composio.dev" target="_blank" rel="noopener">get one</a></div>
+      <input id="qs-composio" type="password" placeholder="Composio API key" autocomplete="new-password" spellcheck="false"/>
       <div id="qs-current" class="sec-desc" style="margin-top:6px"></div>
       <button id="qs-talon-submit" class="primary">Set up</button>
       <div id="qs-talon-msg" class="msg"></div>
@@ -923,23 +925,25 @@
       const bits = [];
       if (d.preset && d.provider) bits.push('Set up: ' + d.provider + (d.key_hint ? ' (key …' + d.key_hint + ')' : '') + ', ' + (d.base_model || ''));
       if (d.jev) bits.push('Jev key saved');
+      if (d.composio) bits.push('Composio key saved');
+      $('qs-composio').placeholder = d.composio ? 'Composio key saved — paste a new one to replace it' : 'Composio API key';
       $('qs-current').textContent = bits.join(' · ');
       $('qs-jev').placeholder = d.jev ? 'Jev key saved — paste a new one to replace it' : 'Jev API key';
     } catch (_) {}
   }
   $('quick-setup-btn').addEventListener('click', () => {
-    $('qs-key').value = ''; $('qs-jev').value = ''; $('qs-talon-msg').style.display = 'none';
+    $('qs-key').value = ''; $('qs-jev').value = ''; $('qs-composio').value = ''; $('qs-talon-msg').style.display = 'none';
     loadQuickSetup();
   });
   $('qs-talon-submit').addEventListener('click', async () => {
     const msg = $('qs-talon-msg'), btn = $('qs-talon-submit');
     msg.style.display = 'none';
-    const key = $('qs-key').value.trim(), jevKey = $('qs-jev').value.trim();
+    const key = $('qs-key').value.trim(), jevKey = $('qs-jev').value.trim(), composioKey = $('qs-composio').value.trim();
     if (!key) { showMsg(msg, 'Paste your API key.', false); return; }
     btn.disabled = true; btn.textContent = 'Checking keys…';
     try {
       const res = await fetch('/api/quick-setup', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-                                                    body: JSON.stringify({ preset: qsPreset, key, jev_key: jevKey }) });
+                                                    body: JSON.stringify({ preset: qsPreset, key, jev_key: jevKey, composio_key: composioKey }) });
       const d = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(d.error || `Error ${res.status}`);
       await loadProviders(); await loadVisionModel();
