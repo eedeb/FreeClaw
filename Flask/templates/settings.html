@@ -308,6 +308,7 @@
 
   <nav class="sec-nav" aria-label="Sections">
     <a href="#providers">Providers</a>
+    <a href="#videocalls" id="nav-videocalls" hidden>Video calls</a>
     <a href="#vision">Vision</a>
     <a href="#jev">Jev</a>
     <a href="#advisor">Advisor</a>
@@ -362,6 +363,83 @@
       <div id="prov-msg" class="msg"></div>
     </div>
   </section>
+
+<!-- ── VIDEO CALLS ── (src/video_calls.py) -->
+  <section id="videocalls" hidden>
+    <div class="sec-head"><h2>Video calls</h2></div>
+    <div class="sec-desc">How calls with your agent start: the voice it talks in and whether your camera is on. The first call asks; after that a call starts straight away with these.</div>
+    <div class="form">
+      <div id="vc-voices" style="display:flex;gap:8px;flex-wrap:wrap"></div>
+      <div class="form-check" style="margin-top:12px">
+        <input id="vc-camera" class="toggle" type="checkbox" title="Turn my camera on when a call starts"/>
+        <div class="form-label"><b>Turn my camera on when a call starts</b> — your agent sees a picture only when you ask it to look.</div>
+      </div>
+      <div id="vc-cost" class="sec-desc" style="margin-top:10px"></div>
+      <div id="vc-msg" class="msg"></div>
+    </div>
+  </section>
+  <script>
+  (function () {
+    const sec = document.getElementById('videocalls'), box = document.getElementById('vc-voices'),
+          cam = document.getElementById('vc-camera'), msg = document.getElementById('vc-msg'),
+          nav = document.getElementById('nav-videocalls');
+    let state = null, ctx = null;
+    function say(text, ok) { msg.textContent = text; msg.className = 'msg ' + (ok ? 'ok' : 'err'); }
+    async function save(body, done) {
+      try {
+        const r = await fetch('/api/voice', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                                              body: JSON.stringify(body) });
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(d.error || 'That didn\u2019t save.');
+        Object.assign(state, d); draw(); say(done, true);
+      } catch (e) { draw(); say(e.message, false); }
+    }
+    async function hear(id, btn) {
+      btn.disabled = true;
+      try {
+        ctx = ctx || new (window.AudioContext || window.webkitAudioContext)();
+        if (ctx.state === 'suspended') await ctx.resume();
+        const r = await fetch('/api/voice/speak', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                                                    body: JSON.stringify({ text: state.preview, voice: id }) });
+        if (!r.ok) throw new Error(((await r.json().catch(() => ({}))).error) || 'The voice didn\u2019t load.');
+        const bytes = new Uint8Array(await r.arrayBuffer()), n = bytes.length >> 1;
+        const rate = parseInt(r.headers.get('X-Audio-Rate') || '24000', 10);
+        const buf = ctx.createBuffer(1, n, rate), ch = buf.getChannelData(0), view = new DataView(bytes.buffer);
+        for (let i = 0; i < n; i++) ch[i] = view.getInt16(i * 2, true) / 32768;
+        const src = ctx.createBufferSource(); src.buffer = buf; src.connect(ctx.destination);
+        await new Promise(ok => { src.onended = ok; src.start(); });
+      } catch (e) { say(e.message, false); }
+      btn.disabled = false;
+    }
+    function draw() {
+      box.textContent = '';
+      for (const v of state.voices || []) {
+        const tile = document.createElement('div');
+        const on = v.id === state.voice;
+        tile.style.cssText = 'display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:12px;cursor:pointer;min-width:200px;'
+          + 'border:1px solid ' + (on ? 'var(--accent)' : 'var(--border)') + ';background:' + (on ? 'var(--accent-soft)' : 'var(--surface-2)');
+        tile.innerHTML = '<div style="flex:1"><b></b><div style="font-size:12px;color:var(--muted)"></div></div>'
+          + '<button type="button" class="ghost" style="padding:4px 10px">\u25B6 Hear</button>';
+        tile.querySelector('b').textContent = v.name;
+        tile.querySelector('b + div').textContent = v.note;
+        const btn = tile.querySelector('button');
+        btn.onclick = (e) => { e.stopPropagation(); hear(v.id, btn); };
+        tile.onclick = () => { if (v.id !== state.voice) save({ voice: v.id }, v.name + ' it is.'); };
+        box.appendChild(tile);
+      }
+      cam.checked = !!state.camera;
+      document.getElementById('vc-cost').textContent = 'The voice is OpenAI\u2019s (' + state.model + '), on your key: about '
+        + state.credits_per_minute + ' a minute while your agent is talking. A call button is in the chat\u2019s header.';
+    }
+    fetch('/api/voice', { cache: 'no-store' }).then(r => r.ok ? r.json() : null).then(d => {
+      if (!d || !d.enabled || !(d.voices || []).length) return;
+      state = d; sec.hidden = false; if (nav) nav.hidden = false; draw();
+      if (location.hash === '#videocalls') sec.scrollIntoView();
+    }).catch(() => {});
+    cam.addEventListener('change', () => save({ camera: cam.checked },
+      cam.checked ? 'Calls start with your camera on.' : 'Calls start with your camera off.'));
+  })();
+  </script>
 
   <!-- ── VISION MODEL ── -->
   <section id="vision">

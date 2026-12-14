@@ -11,7 +11,7 @@ const require = createRequire(path.join(process.cwd(), "package.json"));
 const esbuild = require("esbuild");
 
 // The chat's bundle (index.js -> talon-eagle.js).
-for (const [entry, out] of [["index.js", "talon-eagle.js"]])
+for (const [entry, out] of [["index.js", "talon-eagle.js"], ["embed.js", "talon-embed.js"]])
 await esbuild.build({
   entryPoints: [path.join(here, "src", entry)],
   bundle: true,
