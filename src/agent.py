@@ -7102,3 +7102,13 @@ def _perm_user_dir(name):
 _app_permissions.install(_sys.modules[__name__], approvals, held=_held_actions,
                          user_dir_of=_perm_user_dir,
                          log=lambda m: logger.info("permissions: %s", m))
+
+# Developer extras: read-only commands run without asking (src/command_safety.py);
+# code a run starts reaches connected apps under the same Permissions, and
+# Composio's remote workbench is left for the Developer app's own.
+import src.command_safety as _command_safety  # noqa: E402
+import src.workbench as _workbench  # noqa: E402
+_command_safety.install(approvals)
+if _app_permissions.workbench_check not in _workbench.CHECKS:
+    _workbench.CHECKS.append(_app_permissions.workbench_check)
+_app_permissions.remote_code_off = lambda: not dev_server.disabled()
