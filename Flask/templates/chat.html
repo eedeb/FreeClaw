@@ -1508,7 +1508,7 @@
     }
   </style>
   {% include "_scrollbars.html" %}
-  {% include "_premium.html" %}
+  {% if not host_provides('premium') %}{% include "_premium.html" %}{% endif %}
 </head>
 <body>
 
@@ -1643,7 +1643,7 @@
       </div>
       <nav id="tasks" aria-label="Open windows"></nav>
       <div class="header-right">
-        <style>#video-call-btn{display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;border-radius:999px;flex-shrink:0;text-decoration:none;color:var(--accent-text);background:var(--accent-soft);transition:filter .15s}#video-call-btn:hover{filter:brightness(1.25)}#video-call-btn svg{width:15px;height:15px;display:block}</style><a href="call" id="video-call-btn" title="Video call your agent" aria-label="Video call"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="3" y="6" width="13" height="12" rx="2.5"/><path d="M16 10l5-3v10l-5-3z"/></svg></a>  <!-- src/video_calls.py -->
+        {% if not host_provides('video_calls') %}<style>#video-call-btn{display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;border-radius:999px;flex-shrink:0;text-decoration:none;color:var(--accent-text);background:var(--accent-soft);transition:filter .15s}#video-call-btn:hover{filter:brightness(1.25)}#video-call-btn svg{width:15px;height:15px;display:block}</style><a href="call" id="video-call-btn" title="Video call your agent" aria-label="Video call"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="3" y="6" width="13" height="12" rx="2.5"/><path d="M16 10l5-3v10l-5-3z"/></svg></a>  <!-- src/video_calls.py -->{% endif %}
         <span id="token-count">~0 tokens</span>
         <span id="clock"></span>
       </div>
@@ -5230,7 +5230,7 @@
   syncThreadState();
 
 </script>
-{% include "_reactions.html" %}
-{% include "_held_actions.html" %}
+{% if not host_provides('reactions') %}{% include "_reactions.html" %}{% endif %}
+{% if not host_provides('permissions') %}{% include "_held_actions.html" %}{% endif %}
 </body>
 </html>

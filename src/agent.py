@@ -7044,7 +7044,10 @@ def __getattr__(name):
 # Thinking hard (src/thinking.py): each turn marked, its failed steps counted,
 # and Jev's routing call asked whether it needs the strongest thinking.
 import sys as _sys  # noqa: E402
-thinking.install(_sys.modules[__name__], jev)
+# A host's own versions of some of these stand in for them (src/host_provides.py).
+import src.host_provides as _hp  # noqa: E402
+if not _hp.provided("thinking"):
+    thinking.install(_sys.modules[__name__], jev)
 
 
 def _premium_parent_dir(name):
@@ -7056,23 +7059,28 @@ def _premium_parent_dir(name):
 
 
 # The Terra button (src/premium.py): whether each turn is on the premium model.
-premium.install(_sys.modules[__name__], parent_dir=_premium_parent_dir)
+if not _hp.provided("premium"):
+    premium.install(_sys.modules[__name__], parent_dir=_premium_parent_dir)
 
 
 # Which MCP servers a conversation carries (src/tool_universe.py): Jev decides
 # on its first message, and the set only ever grows, so the cache survives.
-tool_universe.install(_sys.modules[__name__], jev)
+if not _hp.provided("tool_universe"):
+    tool_universe.install(_sys.modules[__name__], jev)
 
 # calculate (exact arithmetic, table totals) and generate_image, among the file
 # tools: before turn_tools, so they go out on every turn with the rest.
 calc_tool.install(_sys.modules[__name__])
-image_gen.install(_sys.modules[__name__])
+if not _hp.provided("image_gen"):
+    image_gen.install(_sys.modules[__name__])
 
 # Tools every routed turn gets (files, memory, spawn_subagent) and add_context
 # bounded per turn (src/turn_tools.py); a reply the advisor replaced, hidden on
 # the page (src/advisor_hide.py).
-turn_tools.install(_sys.modules[__name__])
-advisor_hide.install(_sys.modules[__name__], jev, advisor)
+if not _hp.provided("turn_tools"):
+    turn_tools.install(_sys.modules[__name__])
+if not _hp.provided("advisor"):
+    advisor_hide.install(_sys.modules[__name__], jev, advisor)
 
 # OpenAI's web-search citation markers out of saved replies (src/citation_marks.py).
 citation_marks.install(_sys.modules[__name__])
@@ -7080,12 +7088,14 @@ citation_marks.install(_sys.modules[__name__])
 # Talon's routines (the brief, the midday and evening checks, the nightly notes)
 # and how a scheduled run is kept on track (src/routine_runs.py).
 import src.routines as _routines  # noqa: E402
-routine_runs.install(_sys.modules[__name__], _routines)
+if not _hp.provided("routines"):
+    routine_runs.install(_sys.modules[__name__], _routines)
 
 # Connected apps: each user's Composio session is an MCP server in their list
 # (src/composio_apps.py); every other server stays as it is.
 import src.composio_apps as _composio_apps  # noqa: E402
-_composio_apps.install(mcp_client)
+if not _hp.provided("composio"):
+    _composio_apps.install(mcp_client)
 
 # Settings → Permissions: app actions asked about, allowed or refused; sensitive
 # details never sent; steps a scheduled run can't take kept for you
@@ -7099,27 +7109,31 @@ def _perm_user_dir(name):
     return users.user_dir(name)
 
 
-_app_permissions.install(_sys.modules[__name__], approvals, held=_held_actions,
-                         user_dir_of=_perm_user_dir,
-                         log=lambda m: logger.info("permissions: %s", m))
+if not _hp.provided("permissions"):
+    _app_permissions.install(_sys.modules[__name__], approvals, held=_held_actions,
+                             user_dir_of=_perm_user_dir,
+                             log=lambda m: logger.info("permissions: %s", m))
 
 # Developer extras: read-only commands run without asking (src/command_safety.py);
 # code a run starts reaches connected apps under the same Permissions, and
 # Composio's remote workbench is left for the Developer app's own.
 import src.command_safety as _command_safety  # noqa: E402
 import src.workbench as _workbench  # noqa: E402
-_command_safety.install(approvals)
-if _app_permissions.workbench_check not in _workbench.CHECKS:
+if not _hp.provided("command_safety"):
+    _command_safety.install(approvals)
+if not _hp.provided("permissions") and _app_permissions.workbench_check not in _workbench.CHECKS:
     _workbench.CHECKS.append(_app_permissions.workbench_check)
 _app_permissions.remote_code_off = lambda: not dev_server.disabled()
 
 # Composio's tools leaner and clearer: short descriptions, compact searches,
 # "not connected" said as what it is (src/composio_helpers.py).
 import src.composio_helpers as _composio_helpers  # noqa: E402
-_composio_helpers.install(_sys.modules[__name__], mcp_client,
-                          log=lambda m: logger.info("composio: %s", m))
+if not _hp.provided("composio"):
+    _composio_helpers.install(_sys.modules[__name__], mcp_client,
+                              log=lambda m: logger.info("composio: %s", m))
 
 # watch_video: a link or a file, its details, what's said and frames you can see
 # (src/watch_video.py); decoding in bubblewrap's walls where there is bwrap.
 import src.watch_video as _watch_video  # noqa: E402
-_watch_video.install(_sys.modules[__name__], log=lambda m: logger.info("video: %s", m))
+if not _hp.provided("watch_video"):
+    _watch_video.install(_sys.modules[__name__], log=lambda m: logger.info("video: %s", m))

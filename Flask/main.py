@@ -20,6 +20,7 @@ import src.quick_setup as quick_setup
 import src.premium as premium
 import src.tool_universe as tool_universe
 import src.composio_apps as composio_apps
+import src.host_provides as host_provides
 import src.app_permissions as app_permissions
 import src.held_actions as held_actions
 import src.video_calls as video_calls
@@ -3259,6 +3260,8 @@ def api_quick_setup():
 def _apply_theme(resp):
     if resp.mimetype != 'text/html' or resp.direct_passthrough or resp.status_code >= 300:
         return resp
+    if host_provides.provided('themes'):
+        return resp
     try:
         body = resp.get_data(as_text=True)
         themed = themes.render(body)
@@ -3269,55 +3272,66 @@ def _apply_theme(resp):
     return resp
 
 
-@app.route('/themes/<key>/<path:name>')
-def theme_file(key, name):
-    if key not in themes.THEMES or themes.THEMES[key].get('classic'):
-        return jsonify({'error': 'Not found'}), 404
-    resp = send_from_directory(os.path.join(themes.THEMES_DIR, key), name, max_age=31536000)
-    resp.headers['X-Content-Type-Options'] = 'nosniff'
-    return resp
+if not host_provides.provided('themes'):   # the host's own stands in (src/host_provides.py)
+    @app.route('/themes/<key>/<path:name>')
+    def theme_file(key, name):
+        if key not in themes.THEMES or themes.THEMES[key].get('classic'):
+            return jsonify({'error': 'Not found'}), 404
+        resp = send_from_directory(os.path.join(themes.THEMES_DIR, key), name, max_age=31536000)
+        resp.headers['X-Content-Type-Options'] = 'nosniff'
+        return resp
 
 
-@app.route('/eagle/talon-eagle.js')
-def eagle_bundle():
-    resp = send_from_directory(themes.EAGLE_DIR, 'talon-eagle.js', mimetype='application/javascript',
-                               max_age=31536000)
-    resp.headers['X-Content-Type-Options'] = 'nosniff'
-    return resp
+if not host_provides.provided('themes'):   # the host's own stands in (src/host_provides.py)
+    @app.route('/eagle/talon-eagle.js')
+    def eagle_bundle():
+        resp = send_from_directory(themes.EAGLE_DIR, 'talon-eagle.js', mimetype='application/javascript',
+                                   max_age=31536000)
+        resp.headers['X-Content-Type-Options'] = 'nosniff'
+        return resp
 
 
-@app.route('/api/theme', methods=['GET', 'POST'])
-def api_theme():
-    """Settings → Theme: the theme, the eagle, the wordmark."""
-    if not logged_in():
-        return jsonify({'error': 'Unauthorized'}), 401
-    if request.method == 'POST':
-        data = request.get_json(silent=True) or {}
-        updates = {}
-        if 'theme' in data:
-            key = str(data.get('theme') or '')
-            if key not in themes.THEMES:
-                return jsonify({'error': 'No such theme.'}), 400
-            updates[themes.ENV] = key
-        if 'eagle' in data:
-            if not isinstance(data['eagle'], bool):
-                return jsonify({'error': "'eagle' is true or false."}), 400
-            updates[themes.EAGLE_ENV] = 'on' if data['eagle'] else 'off'
-        if 'wordmark' in data:
-            word = str(data.get('wordmark') or '').strip()
-            if len(word) > 40 or any(c in word for c in '<>"&\'\r\n'):
-                return jsonify({'error': "That can't be the name on the screen."}), 400
-            updates[themes.WORDMARK_ENV] = word
-        if updates:
-            with config_lock:
-                _write_env(updates)
-    return jsonify({'theme': themes.selected(), 'themes': themes.picker(),
-                    'eagle': os.environ.get(themes.EAGLE_ENV, 'on').strip().lower() not in ('0', 'off', 'false', 'no'),
-                    'wordmark': os.environ.get(themes.WORDMARK_ENV, '').strip()})
+if not host_provides.provided('themes'):   # the host's own stands in (src/host_provides.py)
+    @app.route('/api/theme', methods=['GET', 'POST'])
+    def api_theme():
+        """Settings → Theme: the theme, the eagle, the wordmark."""
+        if not logged_in():
+            return jsonify({'error': 'Unauthorized'}), 401
+        if request.method == 'POST':
+            data = request.get_json(silent=True) or {}
+            updates = {}
+            if 'theme' in data:
+                key = str(data.get('theme') or '')
+                if key not in themes.THEMES:
+                    return jsonify({'error': 'No such theme.'}), 400
+                updates[themes.ENV] = key
+            if 'eagle' in data:
+                if not isinstance(data['eagle'], bool):
+                    return jsonify({'error': "'eagle' is true or false."}), 400
+                updates[themes.EAGLE_ENV] = 'on' if data['eagle'] else 'off'
+            if 'wordmark' in data:
+                word = str(data.get('wordmark') or '').strip()
+                if len(word) > 40 or any(c in word for c in '<>"&\'\r\n'):
+                    return jsonify({'error': "That can't be the name on the screen."}), 400
+                updates[themes.WORDMARK_ENV] = word
+            if updates:
+                with config_lock:
+                    _write_env(updates)
+        return jsonify({'theme': themes.selected(), 'themes': themes.picker(),
+                        'eagle': os.environ.get(themes.EAGLE_ENV, 'on').strip().lower() not in ('0', 'off', 'false', 'no'),
+                        'wordmark': os.environ.get(themes.WORDMARK_ENV, '').strip()})
 
 
 # The chat page's MCP switches show the conversation's own list (src/tool_universe.py).
-tool_universe.install_ui(app, STATIC_DIR, lambda: current_user(), lambda: logged_in())
+# A host's own versions of some features stand in for FreeClaw's (src/host_provides.py);
+# the pages ask with host_provides('<name>').
+@app.context_processor
+def _host_provides_context():
+    return {'host_provides': host_provides.provided}
+
+
+if not host_provides.provided('tool_universe'):
+    tool_universe.install_ui(app, STATIC_DIR, lambda: current_user(), lambda: logged_in())
 
 
 # Connected apps: Composio's apps in the App Store on the install's own key, as
@@ -3328,84 +3342,90 @@ def _write_composio_env(updates):
     agent.invalidate_tools()
 
 
-composio_apps.install_ui(app, lambda: current_user(), lambda: logged_in(),
-                         write_env=_write_composio_env, release=mcp_client.release)
+if not host_provides.provided('composio'):
+    composio_apps.install_ui(app, lambda: current_user(), lambda: logged_in(),
+                             write_env=_write_composio_env, release=mcp_client.release)
 
 # Settings → Permissions, and the steps a scheduled run kept for you
 # (src/app_permissions.py, src/held_actions.py).
-app_permissions.install_routes(app, lambda: logged_in(), lambda: current_user(), user_exists)
-held_actions.install_routes(app, lambda: logged_in(), lambda: current_user(), user_exists, user_dir)
+if not host_provides.provided('permissions'):
+    app_permissions.install_routes(app, lambda: logged_in(), lambda: current_user(), user_exists)
+    held_actions.install_routes(app, lambda: logged_in(), lambda: current_user(), user_exists, user_dir)
 
 # Video calls with your agent (/call, src/video_calls.py), and take_picture on
 # them (src/call_camera.py).
-video_calls.install(app, lambda: logged_in(), lambda: current_user())
-call_camera.install(app, agent, lambda: logged_in(), lambda: current_user())
+if not host_provides.provided('video_calls'):
+    video_calls.install(app, lambda: logged_in(), lambda: current_user())
+    call_camera.install(app, agent, lambda: logged_in(), lambda: current_user())
 
 
-@app.route('/api/premium', methods=['GET', 'POST'])
-def api_premium():
-    """The Terra button: whether it's on for the current agent, and which
-    model it is. No premium model set: {"model": null} and no button."""
-    if not logged_in():
-        return jsonify({'error': 'Unauthorized'}), 401
-    name = current_user()
-    folder = user_dir(name) if name else None
-    if request.method == 'POST':
-        on = (request.get_json(silent=True) or {}).get('on')
-        if not isinstance(on, bool):
-            return jsonify({'error': "Send JSON with 'on': true or false."}), 400
-        if on and not premium.model():
-            return jsonify({'error': 'No premium model is set (Settings → Advisor and Terra).'}), 400
-        if not premium.switch(folder, on):
-            return jsonify({'error': "Couldn't save that. Try again."}), 500
-    m = premium.model()
-    return jsonify({'model': m, 'label': premium.label(m) if m else None,
-                    'on': bool(m) and premium.switched_on(folder),
-                    'provider': premium.provider() or ''})
+if not host_provides.provided('premium'):   # the host's own stands in (src/host_provides.py)
+    @app.route('/api/premium', methods=['GET', 'POST'])
+    def api_premium():
+        """The Terra button: whether it's on for the current agent, and which
+        model it is. No premium model set: {"model": null} and no button."""
+        if not logged_in():
+            return jsonify({'error': 'Unauthorized'}), 401
+        name = current_user()
+        folder = user_dir(name) if name else None
+        if request.method == 'POST':
+            on = (request.get_json(silent=True) or {}).get('on')
+            if not isinstance(on, bool):
+                return jsonify({'error': "Send JSON with 'on': true or false."}), 400
+            if on and not premium.model():
+                return jsonify({'error': 'No premium model is set (Settings → Advisor and Terra).'}), 400
+            if not premium.switch(folder, on):
+                return jsonify({'error': "Couldn't save that. Try again."}), 500
+        m = premium.model()
+        return jsonify({'model': m, 'label': premium.label(m) if m else None,
+                        'on': bool(m) and premium.switched_on(folder),
+                        'provider': premium.provider() or ''})
 
 
-@app.route('/api/premium/model', methods=['POST'])
-def api_premium_model():
-    """Settings: the premium model, its label and its provider, by hand."""
-    if not logged_in():
-        return jsonify({'error': 'Unauthorized'}), 401
-    data = request.get_json(silent=True) or {}
-    updates = {}
-    for field, env in (('model', premium.MODEL_ENV), ('label', premium.LABEL_ENV), ('provider', premium.PROVIDER_ENV)):
-        if field in data:
-            value = str(data.get(field) or '').strip()
-            if any(c in value for c in "'\"\r\n") or (field == 'model' and ' ' in value):
-                return jsonify({'error': f"That doesn't look like a {field}."}), 400
-            updates[env] = value
-    if updates:
-        with config_lock:
-            _write_env(updates)
-    m = premium.model()
-    return jsonify({'model': m, 'label': premium.label(m) if m else None, 'provider': premium.provider() or ''})
-
-
-@app.route('/api/advisor', methods=['GET', 'POST'])
-def api_advisor():
-    """Settings → Advisor: whether it's on and its model (blank: each
-    provider's own). Quick setup sets both; this is for doing it by hand."""
-    if not logged_in():
-        return jsonify({'error': 'Unauthorized'}), 401
-    if request.method == 'POST':
+if not host_provides.provided('premium'):   # the host's own stands in (src/host_provides.py)
+    @app.route('/api/premium/model', methods=['POST'])
+    def api_premium_model():
+        """Settings: the premium model, its label and its provider, by hand."""
+        if not logged_in():
+            return jsonify({'error': 'Unauthorized'}), 401
         data = request.get_json(silent=True) or {}
         updates = {}
-        if 'on' in data:
-            if not isinstance(data['on'], bool):
-                return jsonify({'error': "'on' is true or false."}), 400
-            updates[quick_setup.ADVISOR_ENV] = 'on' if data['on'] else 'off'
-        if 'model' in data:
-            model = str(data.get('model') or '').strip()
-            if any(c in model for c in "'\"\r\n "):
-                return jsonify({'error': "That doesn't look like a model name."}), 400
-            updates[quick_setup.ADVISOR_MODEL_ENV] = model
+        for field, env in (('model', premium.MODEL_ENV), ('label', premium.LABEL_ENV), ('provider', premium.PROVIDER_ENV)):
+            if field in data:
+                value = str(data.get(field) or '').strip()
+                if any(c in value for c in "'\"\r\n") or (field == 'model' and ' ' in value):
+                    return jsonify({'error': f"That doesn't look like a {field}."}), 400
+                updates[env] = value
         if updates:
             with config_lock:
                 _write_env(updates)
-    return jsonify({'on': advisor.enabled(), 'model': advisor.model() or ''})
+        m = premium.model()
+        return jsonify({'model': m, 'label': premium.label(m) if m else None, 'provider': premium.provider() or ''})
+
+
+if not host_provides.provided('advisor'):   # the host's own stands in (src/host_provides.py)
+    @app.route('/api/advisor', methods=['GET', 'POST'])
+    def api_advisor():
+        """Settings → Advisor: whether it's on and its model (blank: each
+        provider's own). Quick setup sets both; this is for doing it by hand."""
+        if not logged_in():
+            return jsonify({'error': 'Unauthorized'}), 401
+        if request.method == 'POST':
+            data = request.get_json(silent=True) or {}
+            updates = {}
+            if 'on' in data:
+                if not isinstance(data['on'], bool):
+                    return jsonify({'error': "'on' is true or false."}), 400
+                updates[quick_setup.ADVISOR_ENV] = 'on' if data['on'] else 'off'
+            if 'model' in data:
+                model = str(data.get('model') or '').strip()
+                if any(c in model for c in "'\"\r\n "):
+                    return jsonify({'error': "That doesn't look like a model name."}), 400
+                updates[quick_setup.ADVISOR_MODEL_ENV] = model
+            if updates:
+                with config_lock:
+                    _write_env(updates)
+        return jsonify({'on': advisor.enabled(), 'model': advisor.model() or ''})
 
 
 # ── SERVER RESTART ───────────────────────────────────────────

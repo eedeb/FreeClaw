@@ -308,14 +308,14 @@
 
   <nav class="sec-nav" aria-label="Sections">
     <a href="#providers">Providers</a>
-    <a href="#videocalls" id="nav-videocalls" hidden>Video calls</a>
+    {% if not host_provides('video_calls') %}<a href="#videocalls" id="nav-videocalls" hidden>Video calls</a>{% endif %}
     <a href="#vision">Vision</a>
     <a href="#jev">Jev</a>
-    <a href="#advisor">Advisor</a>
-    <a href="#terra">Terra</a>
-    <a href="#theme">Theme</a>
+    {% if not host_provides('advisor') %}<a href="#advisor">Advisor</a>{% endif %}
+    {% if not host_provides('premium') %}<a href="#terra">Terra</a>{% endif %}
+    {% if not host_provides('themes') %}<a href="#theme">Theme</a>{% endif %}
     <a href="#mcp">MCP servers</a>
-    <a href="#permissions">Permissions</a>
+    {% if not host_provides('permissions') %}<a href="#permissions">Permissions</a>{% endif %}
     <a href="#approvals">Approvals</a>
     <a href="#environment">Environment</a>
     <a href="#update-section" id="sec-nav-update" hidden>Update</a>
@@ -364,7 +364,7 @@
     </div>
   </section>
 
-<!-- ── VIDEO CALLS ── (src/video_calls.py) -->
+{% if not host_provides('video_calls') %}<!-- ── VIDEO CALLS ── (src/video_calls.py) -->
   <section id="videocalls" hidden>
     <div class="sec-head"><h2>Video calls</h2></div>
     <div class="sec-desc">How calls with your agent start: the voice it talks in and whether your camera is on. The first call asks; after that a call starts straight away with these.</div>
@@ -441,6 +441,7 @@
   })();
   </script>
 
+{% endif %}
   <!-- ── VISION MODEL ── -->
   <section id="vision">
     <div class="sec-head"><h2>Vision model</h2></div>
@@ -465,7 +466,7 @@
     </div>
   </section>
 
-  <!-- ── ADVISOR ── -->
+{% if not host_provides('advisor') %}  <!-- ── ADVISOR ── -->
   <section id="advisor">
     <div class="sec-head"><h2>Advisor</h2></div>
     <div class="sec-desc">A stronger model the agent can ask when a turn goes wrong: steps keep failing, it's going in
@@ -482,7 +483,8 @@
     </div>
   </section>
 
-  <!-- ── TERRA ── -->
+{% endif %}
+{% if not host_provides('premium') %}  <!-- ── TERRA ── -->
   <section id="terra">
     <div class="sec-head"><h2>Terra button</h2></div>
     <div class="sec-desc">A bigger model beside your usual one. The button next to Send puts every message on it, and
@@ -499,7 +501,8 @@
     </div>
   </section>
 
-  <!-- ── THEME ── -->
+{% endif %}
+{% if not host_provides('themes') %}  <!-- ── THEME ── -->
   <section id="theme">
     <div class="sec-head"><h2>Theme</h2></div>
     <div class="sec-desc">How FreeClaw looks: Talon's look with the live 3D eagle in the chat's corner, acting out
@@ -516,7 +519,8 @@
     </div>
   </section>
 
-  <!-- ── PERMISSIONS ── (src/app_permissions.py) -->
+{% endif %}
+{% if not host_provides('permissions') %}  <!-- ── PERMISSIONS ── (src/app_permissions.py) -->
   <section id="permissions">
     <div class="sec-head"><h2>Permissions</h2></div>
     <div class="sec-desc">What your agent may do in the apps you added (connected apps and MCP servers you installed)
@@ -536,6 +540,7 @@
     </div>
   </section>
 
+{% endif %}
   <!-- ── MCP SERVERS ── -->
   <section id="mcp">
     <div class="sec-head"><h2>MCP servers</h2></div>
@@ -1058,7 +1063,7 @@
     }
   });
 
-  // ── Advisor (/api/advisor) ──
+{% if not host_provides('advisor') %}  // ── Advisor (/api/advisor) ──
   async function loadAdvisor() {
     const res = await fetch('/api/advisor');
     if (!res.ok) return;
@@ -1077,7 +1082,8 @@
   });
   loadAdvisor().catch(() => {});
 
-  // ── Terra button's model (/api/premium, /api/premium/model) ──
+{% endif %}
+{% if not host_provides('premium') %}  // ── Terra button's model (/api/premium, /api/premium/model) ──
   async function loadTerra() {
     const res = await fetch('/api/premium');
     if (!res.ok) return;
@@ -1097,7 +1103,8 @@
   });
   loadTerra().catch(() => {});
 
-  // ── Permissions (/api/permissions) ──
+{% endif %}
+{% if not host_provides('permissions') %}  // ── Permissions (/api/permissions) ──
   function drawPermissions(d) {
     $('perm-user').textContent = d.user || '';
     $('perm-send').value = d.send; $('perm-change').value = d.change;
@@ -1130,7 +1137,8 @@
   $('perm-change').addEventListener('change', e => savePermissions({ change: e.target.value }));
   loadPermissions().catch(() => {});
 
-  // ── Theme (/api/theme) ──
+{% endif %}
+{% if not host_provides('themes') %}  // ── Theme (/api/theme) ──
   async function loadTheme() {
     const res = await fetch('/api/theme');
     if (!res.ok) return;
@@ -1153,6 +1161,7 @@
   });
   loadTheme().catch(() => {});
 
+{% endif %}
   // ── Bash approvals ──
   // Read-and-revoke only: rules are created by answering the prompt in chat,
   // never typed in here — there's no field to add one, on purpose, so a rule
