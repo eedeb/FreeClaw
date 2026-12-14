@@ -526,11 +526,13 @@
     </div>
     <div id="qs-talon">
       <div class="modal-desc">
-        Two keys and FreeClaw runs the way Talon does: <b id="qs-base">Luna</b> as the model, the
+        Two keys and FreeClaw runs the way Talon does: <b id="qs-base">gpt-6-luna</b> as the model, the
         <b>advisor</b> (<span id="qs-adv">Sol</span>) stepping in when a turn goes wrong, <b id="qs-prem">Terra</b>
-        behind the composer's button, <b>Jev</b> routing each message, prompt caching kept for a day, and harder
+        behind the composer's button, <b>Jev</b> routing each message, prompt caching, and harder
         thinking on the turns that need it. Your other providers stay, as fallbacks after it.
       </div>
+      <div class="form-label">Models from</div>
+      <div class="qs-tabs qs-presets" id="qs-presets"></div>
       <div class="form-label">Jev API key — <a href="https://console.typesafe.ai/keys" target="_blank" rel="noopener">get one</a></div>
       <input id="qs-jev" type="password" placeholder="Jev API key" autocomplete="new-password" spellcheck="false"/>
       <div class="form-label" id="qs-key-label">OpenAI API key — <a id="qs-get" href="https://platform.openai.com/api-keys" target="_blank" rel="noopener">get one</a></div>
@@ -615,7 +617,7 @@
         <div class="card-rank">${i + 1}</div>
         <div class="card-info">
           <div class="card-name">${escapeHtml(p.name)}</div>
-          <div class="card-sub">${escapeHtml(p.url)}${p.model ? ' · <span class="k">' + escapeHtml(p.model) + '</span>' : ''}${p.has_key ? ' · 🔑' : ' · ⚠ no key'}${p.api === 'responses' ? ' · <span class="k">responses</span>' : ''}</div>
+          <div class="card-sub">${escapeHtml(p.url)}${p.model ? ' · <span class="k">' + escapeHtml(p.model) + '</span>' : ''}${p.has_key ? ' · 🔑' : ' · ⚠ no key'}${p.api && p.api !== 'chat' ? ' · <span class="k">' + escapeHtml(p.api === 'anthropic' ? 'Claude API' : p.api) + '</span>' : ''}</div>
         </div>
         <input class="toggle" type="checkbox" ${enabled ? 'checked' : ''} title="${enabled ? 'Disable' : 'Enable'}"/>
         <button class="del" type="button">remove</button>`;
@@ -868,9 +870,19 @@
   $('qs-submit').addEventListener('click', runQuickSetup);
 
   // ── Talon setup: Jev + a model provider's key, everything else set for you (/api/quick-setup) ──
-  let qsPreset = 'openai';
-  document.querySelectorAll('.qs-tab').forEach(tab => tab.addEventListener('click', () => {
-    document.querySelectorAll('.qs-tab').forEach(t => t.classList.toggle('on', t === tab));
+  let qsPreset = 'openai', qsPresets = [];
+  function drawPreset() {
+    const p = qsPresets.find(x => x.id === qsPreset) || qsPresets[0];
+    if (!p) return;
+    qsPreset = p.id;
+    document.querySelectorAll('#qs-presets .qs-tab').forEach(b => b.classList.toggle('on', b.dataset.preset === p.id));
+    $('qs-base').textContent = p.base; $('qs-adv').textContent = p.advisor;
+    $('qs-prem').textContent = p.premium_label + ' (' + p.premium + ')';
+    $('qs-key-label').firstChild.textContent = p.label + ' API key — ';
+    $('qs-get').href = p.get_key; $('qs-key').placeholder = p.key_hint + '…';
+  }
+  document.querySelectorAll('.qs-tab[data-tab]').forEach(tab => tab.addEventListener('click', () => {
+    document.querySelectorAll('.qs-tab[data-tab]').forEach(t => t.classList.toggle('on', t === tab));
     $('qs-talon').hidden = tab.dataset.tab !== 'talon';
     $('qs-free').hidden = tab.dataset.tab !== 'free';
   }));
@@ -879,13 +891,17 @@
       const res = await fetch('/api/quick-setup');
       if (!res.ok) return;
       const d = await res.json();
-      const p = (d.presets || []).find(x => x.id === (d.preset || qsPreset)) || (d.presets || [])[0];
-      if (p) {
-        qsPreset = p.id;
-        $('qs-base').textContent = p.base; $('qs-adv').textContent = p.advisor; $('qs-prem').textContent = p.premium_label;
-        $('qs-key-label').firstChild.textContent = p.label + ' API key — ';
-        $('qs-get').href = p.get_key; $('qs-key').placeholder = p.key_hint + '…';
-      }
+      qsPresets = d.presets || [];
+      if (d.preset) qsPreset = d.preset;
+      const box = $('qs-presets'); box.innerHTML = '';
+      qsPresets.forEach(x => {
+        const b = document.createElement('button');
+        b.type = 'button'; b.className = 'qs-tab'; b.dataset.preset = x.id;
+        b.textContent = x.id === 'claude' ? 'Claude' : x.label;
+        b.addEventListener('click', () => { qsPreset = x.id; drawPreset(); });
+        box.appendChild(b);
+      });
+      drawPreset();
       const bits = [];
       if (d.preset && d.provider) bits.push('Set up: ' + d.provider + (d.key_hint ? ' (key …' + d.key_hint + ')' : '') + ', ' + (d.base_model || ''));
       if (d.jev) bits.push('Jev key saved');

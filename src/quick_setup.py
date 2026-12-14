@@ -34,6 +34,7 @@ ADVISOR_ENV = "FC_ADVISOR"
 ADVISOR_MODEL_ENV = "FC_ADVISOR_MODEL"
 PREMIUM_MODEL_ENV = "FC_PREMIUM_MODEL"     # the Terra button's model (src/premium.py)
 PREMIUM_PROVIDER_ENV = "FC_PREMIUM_PROVIDER"   # ...and the provider it's asked of
+PREMIUM_LABEL_ENV = "FC_PREMIUM_LABEL"         # ...and what the button says
 PRESET_ENV = "FC_QUICK_SETUP"              # which preset was used last, for the page
 
 PRESETS = {
@@ -47,6 +48,19 @@ PRESETS = {
         "check": "https://api.openai.com/v1/models",
         "key_hint": "sk-",
         "get_key": "https://platform.openai.com/api-keys",
+    },
+    # Claude in OpenAI's place: the same three roles on Anthropic's models
+    # (src/anthropic_api.py) — Sonnet as the everyday model, Opus behind the
+    # Terra button and as the advisor.
+    "claude": {
+        "label": "Anthropic",
+        "provider": {"name": "Claude", "url": "https://api.anthropic.com", "api": "anthropic"},
+        "base": "claude-sonnet-5-5",
+        "advisor": "claude-opus-5-5",
+        "premium": "claude-opus-5-5",
+        "premium_label": "Opus",
+        "key_hint": "sk-ant-",
+        "get_key": "https://console.anthropic.com/settings/keys",
     },
 }
 
@@ -69,6 +83,9 @@ def check_key(preset, key, get=None):
     wrong key; anything else (the network, a slow answer) lets it through,
     since the first message will say so plainly if it really doesn't work."""
     spec = PRESETS[preset]
+    if spec["provider"].get("api") == "anthropic":
+        import src.anthropic_api as anthropic_api
+        return anthropic_api.check_key(key)
     get = get or httpx.get
     try:
         r = get(spec["check"], headers={"Authorization": f"Bearer {key}"}, timeout=10)
@@ -103,6 +120,7 @@ def plan(preset, key, providers):
         ADVISOR_MODEL_ENV: spec["advisor"],
         PREMIUM_MODEL_ENV: spec["premium"],
         PREMIUM_PROVIDER_ENV: base["name"],
+        PREMIUM_LABEL_ENV: spec["premium_label"],
         PRESET_ENV: preset,
     }
     return [base] + kept, env, base["name"]
