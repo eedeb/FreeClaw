@@ -7112,3 +7112,9 @@ _command_safety.install(approvals)
 if _app_permissions.workbench_check not in _workbench.CHECKS:
     _workbench.CHECKS.append(_app_permissions.workbench_check)
 _app_permissions.remote_code_off = lambda: not dev_server.disabled()
+
+# Composio's tools leaner and clearer: short descriptions, compact searches,
+# "not connected" said as what it is (src/composio_helpers.py).
+import src.composio_helpers as _composio_helpers  # noqa: E402
+_composio_helpers.install(_sys.modules[__name__], mcp_client,
+                          log=lambda m: logger.info("composio: %s", m))
