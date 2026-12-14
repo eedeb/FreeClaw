@@ -43,3 +43,4 @@ nltk
 # server that ships switched off. With it, those installs simply don't get the
 # browser, and Settings says why.
 playwright; python_version >= "3.10"
+yt-dlp
