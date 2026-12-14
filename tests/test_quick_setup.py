@@ -36,6 +36,7 @@ class TestPlan(unittest.TestCase):
         self.assertEqual(env[self.qs.ADVISOR_ENV], "on")
         self.assertEqual(env[self.qs.ADVISOR_MODEL_ENV], "gpt-6.2-sol")
         self.assertEqual(env[self.qs.PREMIUM_MODEL_ENV], "gpt-6.1-terra")
+        self.assertEqual(env[self.qs.PREMIUM_PROVIDER_ENV], "OpenAI", "Terra asked of the same provider")
         self.assertEqual(vision, "OpenAI")
 
     def test_again_replaces_not_duplicates(self):

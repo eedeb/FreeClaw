@@ -33,6 +33,7 @@ logger = get_logger(__name__)
 ADVISOR_ENV = "FC_ADVISOR"
 ADVISOR_MODEL_ENV = "FC_ADVISOR_MODEL"
 PREMIUM_MODEL_ENV = "FC_PREMIUM_MODEL"     # the Terra button's model (src/premium.py)
+PREMIUM_PROVIDER_ENV = "FC_PREMIUM_PROVIDER"   # ...and the provider it's asked of
 PRESET_ENV = "FC_QUICK_SETUP"              # which preset was used last, for the page
 
 PRESETS = {
@@ -101,6 +102,7 @@ def plan(preset, key, providers):
         ADVISOR_ENV: "on",
         ADVISOR_MODEL_ENV: spec["advisor"],
         PREMIUM_MODEL_ENV: spec["premium"],
+        PREMIUM_PROVIDER_ENV: base["name"],
         PRESET_ENV: preset,
     }
     return [base] + kept, env, base["name"]

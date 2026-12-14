@@ -311,6 +311,7 @@
     <a href="#vision">Vision</a>
     <a href="#jev">Jev</a>
     <a href="#advisor">Advisor</a>
+    <a href="#terra">Terra</a>
     <a href="#mcp">MCP servers</a>
     <a href="#approvals">Approvals</a>
     <a href="#environment">Environment</a>
@@ -398,6 +399,23 @@
       <input id="adv-model" placeholder="Model, e.g. gpt-6.2-sol" autocomplete="off" spellcheck="false"/>
       <button id="adv-save" class="primary">Save advisor</button>
       <div id="adv-msg" class="msg"></div>
+    </div>
+  </section>
+
+  <!-- ── TERRA ── -->
+  <section id="terra">
+    <div class="sec-head"><h2>Terra button</h2></div>
+    <div class="sec-desc">A bigger model beside your usual one. The button next to Send puts every message on it, and
+      the agent's scheduled tasks too, until it's turned off. Only the provider named here switches models; the ones after
+      it keep theirs. Quick setup sets <span class="mono">gpt-6.1-terra</span> on OpenAI. Leave the model blank for no button.</div>
+    <div class="form">
+      <div class="grid2">
+        <input id="terra-model" placeholder="Model, e.g. gpt-6.1-terra" autocomplete="off" spellcheck="false"/>
+        <input id="terra-label" placeholder="Button label (default: from the model)" autocomplete="off" spellcheck="false"/>
+      </div>
+      <input id="terra-provider" placeholder="Provider (default: your first one)" autocomplete="off" spellcheck="false"/>
+      <button id="terra-save" class="primary">Save Terra</button>
+      <div id="terra-msg" class="msg"></div>
     </div>
   </section>
 
@@ -893,6 +911,7 @@
       await loadProviders(); await loadVisionModel();
       try { await loadJev(); } catch (_) {}
       try { await loadAdvisor(); } catch (_) {}
+      try { await loadTerra(); } catch (_) {}
       showMsg(msg, 'Done. Send a message and it runs the way Talon does.', true);
       setTimeout(closeQuickSetup, 1500);
     } catch (e) {
@@ -920,6 +939,26 @@
     } catch (e) { showMsg(msg, e.message, false); }
   });
   loadAdvisor().catch(() => {});
+
+  // ── Terra button's model (/api/premium, /api/premium/model) ──
+  async function loadTerra() {
+    const res = await fetch('/api/premium');
+    if (!res.ok) return;
+    const d = await res.json();
+    $('terra-model').value = d.model || ''; $('terra-provider').value = d.provider || '';
+  }
+  $('terra-save').addEventListener('click', async () => {
+    const msg = $('terra-msg');
+    try {
+      const res = await fetch('/api/premium/model', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model: $('terra-model').value.trim(), label: $('terra-label').value.trim(),
+                               provider: $('terra-provider').value.trim() }) });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(d.error || `Error ${res.status}`);
+      showMsg(msg, d.model ? `The button is ${d.label} (${d.model}).` : 'No premium model: no button.', true);
+    } catch (e) { showMsg(msg, e.message, false); }
+  });
+  loadTerra().catch(() => {});
 
   // ── Bash approvals ──
   // Read-and-revoke only: rules are created by answering the prompt in chat,

@@ -30,6 +30,7 @@ import src.mcp_client as mcp_client
 import src.pdfs as pdfs
 import src.responses_api as responses_api
 import src.thinking as thinking
+import src.premium as premium
 import src.scraper as scraper
 import src.session as sessions
 import src.shell as shell
@@ -1400,12 +1401,19 @@ def _create_completion(exclude=(), **kwargs):
         # in the meantime comes back into play too.
         waiting = sidelined()
 
+    first_provider = prepared[0][0] if prepared else None
     for name, base_url, key, plain_kwargs, image_kwargs, api in prepared:
         if name in waiting:
             reason, explanation = waiting[name]
             logger.info("Skipping provider '%s': %s", name, explanation)
             failures.append((name, reason, explanation))
             continue
+        # The Terra button (src/premium.py): this turn's own steps on the
+        # premium model, on the premium provider only. Both variants, so a
+        # retry without the optional extras keeps it.
+        plain_kwargs = premium.swap(name, first_provider, plain_kwargs, _sess())
+        if image_kwargs is not None:
+            image_kwargs = premium.swap(name, first_provider, image_kwargs, _sess())
 
         call_kwargs = plain_kwargs
         applied = []
@@ -7008,3 +7016,15 @@ def __getattr__(name):
 # and Jev's routing call asked whether it needs the strongest thinking.
 import sys as _sys  # noqa: E402
 thinking.install(_sys.modules[__name__], jev)
+
+
+def _premium_parent_dir(name):
+    """A sub-agent's parent's folder, whose Terra switch it follows."""
+    import src.subagents as subagents
+    import src.users as users
+    data = subagents.info(name) if name else None
+    return users.user_dir(data["parent"]) if data else None
+
+
+# The Terra button (src/premium.py): whether each turn is on the premium model.
+premium.install(_sys.modules[__name__], parent_dir=_premium_parent_dir)
