@@ -67,6 +67,17 @@ PHASE_KEY = "_fc_phase"          # per call, overriding PHASE (a host trying it 
 # the effort wanted; the request itself stays at REASONING_EFFORT.
 EFFORT_KEY = "reasoning_effort"
 
+# Prompt caching on OpenAI's own endpoint (set by agent._send, which knows the
+# provider): `prompt_cache_key` keeps one agent's requests on the machines that
+# hold its conversation (every agent's requests start with the same tools and
+# instructions, so without it they all landed in one place and spilled; Talon
+# measured 70% of a chat's cost paid on prefixes it had already cached), and
+# `prompt_cache_retention` keeps that cache for a day instead of minutes (GPT-6
+# models only accept "24h"). Both ride on the call under these keys, which
+# build_request copies; nothing else sends them.
+CACHE_KEY_KWARG = "_fc_cache_key"
+CACHE_RETENTION_KWARG = "_fc_cache_retention"
+
 # The Developer app's patch as a freeform tool: the patch text itself, not a
 # JSON string holding it, under the grammar OpenAI's models are trained to
 # write (Codex sends apply_patch this way to gpt-6-luna, gpt-6.1-terra and
@@ -384,6 +395,10 @@ def build_request(call_kwargs):
         request["tools"] = tools
     if call_kwargs.get("max_tokens"):
         request["max_output_tokens"] = call_kwargs["max_tokens"]
+    if call_kwargs.get(CACHE_KEY_KWARG):
+        request["prompt_cache_key"] = str(call_kwargs[CACHE_KEY_KWARG])
+    if call_kwargs.get(CACHE_RETENTION_KWARG):
+        request["prompt_cache_retention"] = str(call_kwargs[CACHE_RETENTION_KWARG])
     if freeform and any(t.get("type") == "custom" for t in request.get("tools") or []):
         # One patch tool a conversation (the Developer app's): its name back.
         request[_NAMES_KEY] = {FREEFORM_NAME: next(iter(freeform))}

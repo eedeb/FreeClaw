@@ -1,6 +1,7 @@
 from flask import Flask, render_template, request, jsonify, send_from_directory, redirect, url_for, session, Response, stream_with_context
 from werkzeug.exceptions import HTTPException
 import src.activity as activity
+import src.advisor as advisor
 import src.agent as agent
 import src.agent_names as agent_names
 import src.approvals as approvals
@@ -15,6 +16,7 @@ import src.jev as jev
 import src.live_turns as live_turns
 import src.mcp_client as mcp_client
 import src.mcp_catalog as mcp_catalog
+import src.quick_setup as quick_setup
 import src.routines as routines
 import src.session as sessions
 import src.side_questions as side_questions
@@ -3173,6 +3175,83 @@ def api_set_jev():
     agent.invalidate_tools()
     return jsonify({'ok': True, 'has_key': bool(key),
                     'hint': key[-4:] if len(key) >= 12 else ''})
+
+
+# ── QUICK SETUP ──────────────────────────────────────────────
+# Two keys (Jev and a model provider's) and FreeClaw is set up the way Talon
+# runs it: see src/quick_setup.py for what that writes.
+
+@app.route('/api/quick-setup', methods=['GET'])
+def api_quick_setup_state():
+    if not logged_in():
+        return jsonify({'error': 'Unauthorized'}), 401
+    return jsonify(quick_setup.status(_read_env(), agent.read_providers(), jev.api_key()))
+
+
+@app.route('/api/quick-setup', methods=['POST'])
+def api_quick_setup():
+    if not logged_in():
+        return jsonify({'error': 'Unauthorized'}), 401
+    data = request.get_json(silent=True) or {}
+    preset = str(data.get('preset') or '')
+    try:
+        spec = quick_setup.PRESETS.get(preset)
+        if spec is None:
+            raise quick_setup.SetupError('Pick a provider to set up.')
+        key = quick_setup.clean_key(data.get('key'), spec['label'])
+        jev_key = str(data.get('jev_key') or '').strip()
+        if jev_key:
+            jev_key = quick_setup.clean_key(jev_key, 'Jev')
+    except quick_setup.SetupError as e:
+        return jsonify({'error': str(e)}), 400
+    # Both keys tried before anything is saved: a typo is caught here, not as
+    # a first message that fails.
+    ok, message = quick_setup.check_key(preset, key)
+    if not ok:
+        return jsonify({'error': message}), 400
+    if jev_key:
+        ok, message = jev.check_key(jev_key)
+        if not ok:
+            return jsonify({'error': message}), 400
+    try:
+        with config_lock:
+            providers, env, vision = quick_setup.plan(preset, key, agent.read_providers())
+            updates = dict(agent.providers_to_env(providers))
+            updates.update(env)
+            updates[agent._VISION_PROVIDER_KEY] = vision
+            if jev_key:
+                updates[jev.ENV_KEY] = jev_key
+            _write_env(updates)
+    except quick_setup.SetupError as e:
+        return jsonify({'error': str(e)}), 400
+    except Exception as e:
+        return _log_and_error(e, message=str(e))
+    agent.invalidate_tools()
+    return jsonify({'ok': True, **quick_setup.status(_read_env(), agent.read_providers(), jev.api_key())})
+
+
+@app.route('/api/advisor', methods=['GET', 'POST'])
+def api_advisor():
+    """Settings → Advisor: whether it's on and its model (blank: each
+    provider's own). Quick setup sets both; this is for doing it by hand."""
+    if not logged_in():
+        return jsonify({'error': 'Unauthorized'}), 401
+    if request.method == 'POST':
+        data = request.get_json(silent=True) or {}
+        updates = {}
+        if 'on' in data:
+            if not isinstance(data['on'], bool):
+                return jsonify({'error': "'on' is true or false."}), 400
+            updates[quick_setup.ADVISOR_ENV] = 'on' if data['on'] else 'off'
+        if 'model' in data:
+            model = str(data.get('model') or '').strip()
+            if any(c in model for c in "'\"\r\n "):
+                return jsonify({'error': "That doesn't look like a model name."}), 400
+            updates[quick_setup.ADVISOR_MODEL_ENV] = model
+        if updates:
+            with config_lock:
+                _write_env(updates)
+    return jsonify({'on': advisor.enabled(), 'model': advisor.model() or ''})
 
 
 # ── SERVER RESTART ───────────────────────────────────────────
