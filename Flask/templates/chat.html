@@ -2666,6 +2666,12 @@
         const text = typeof msg.content === 'string'
           ? msg.content
           : (msg.content || []).filter(b => b.type === 'text').map(b => b.text).join('\n');
+        if (text.startsWith('🧠 ')) {   // the nightly memory update, as a card (src/routine_runs.py)
+          endSteps();
+          const nl = text.indexOf('\n');
+          addOpenNote(nl > 0 ? text.slice(0, nl) : text, nl > 0 ? text.slice(nl + 1) : '');
+          continue;
+        }
         if (text && text.trim() && !(msg.follow && msg.follow.hidden)) {   // hidden: src/advisor_hide.py
           endSteps();
           addMessage('agent', text, null,
