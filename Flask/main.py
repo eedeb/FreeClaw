@@ -17,6 +17,7 @@ import src.live_turns as live_turns
 import src.mcp_client as mcp_client
 import src.mcp_catalog as mcp_catalog
 import src.quick_setup as quick_setup
+import src.premium as premium
 import src.routines as routines
 import src.session as sessions
 import src.side_questions as side_questions
@@ -1077,6 +1078,8 @@ def chat():
                 # /api/approval below) — until it hangs up (relay, below).
                 sess = activate_session(name, interactive=True)
                 session_active = True
+                # The Terra button: this message was sent with it on (src/premium.py).
+                setattr(sess, premium.WANT_ATTR, bool(isinstance(data, dict) and data.get('premium')))
                 # Arm the Stop button for this turn. Clears any stop left over
                 # from the previous one, so a press that raced the end of its
                 # own turn can't kill this one.
@@ -3228,6 +3231,48 @@ def api_quick_setup():
         return _log_and_error(e, message=str(e))
     agent.invalidate_tools()
     return jsonify({'ok': True, **quick_setup.status(_read_env(), agent.read_providers(), jev.api_key())})
+
+
+@app.route('/api/premium', methods=['GET', 'POST'])
+def api_premium():
+    """The Terra button: whether it's on for the current agent, and which
+    model it is. No premium model set: {"model": null} and no button."""
+    if not logged_in():
+        return jsonify({'error': 'Unauthorized'}), 401
+    name = current_user()
+    folder = user_dir(name) if name else None
+    if request.method == 'POST':
+        on = (request.get_json(silent=True) or {}).get('on')
+        if not isinstance(on, bool):
+            return jsonify({'error': "Send JSON with 'on': true or false."}), 400
+        if on and not premium.model():
+            return jsonify({'error': 'No premium model is set (Settings → Advisor and Terra).'}), 400
+        if not premium.switch(folder, on):
+            return jsonify({'error': "Couldn't save that. Try again."}), 500
+    m = premium.model()
+    return jsonify({'model': m, 'label': premium.label(m) if m else None,
+                    'on': bool(m) and premium.switched_on(folder),
+                    'provider': premium.provider() or ''})
+
+
+@app.route('/api/premium/model', methods=['POST'])
+def api_premium_model():
+    """Settings: the premium model, its label and its provider, by hand."""
+    if not logged_in():
+        return jsonify({'error': 'Unauthorized'}), 401
+    data = request.get_json(silent=True) or {}
+    updates = {}
+    for field, env in (('model', premium.MODEL_ENV), ('label', premium.LABEL_ENV), ('provider', premium.PROVIDER_ENV)):
+        if field in data:
+            value = str(data.get(field) or '').strip()
+            if any(c in value for c in "'\"\r\n") or (field == 'model' and ' ' in value):
+                return jsonify({'error': f"That doesn't look like a {field}."}), 400
+            updates[env] = value
+    if updates:
+        with config_lock:
+            _write_env(updates)
+    m = premium.model()
+    return jsonify({'model': m, 'label': premium.label(m) if m else None, 'provider': premium.provider() or ''})
 
 
 @app.route('/api/advisor', methods=['GET', 'POST'])

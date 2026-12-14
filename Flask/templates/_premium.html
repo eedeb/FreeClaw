@@ -1,0 +1,93 @@
+{# The Terra button (src/premium.py), beside Send. From Talon. #}
+{% raw %}
+<style>
+/* Terra: the premium model, so it looks it. Off, a violet outline with gradient
+   lettering; pressed, a lit violet pill that glows and shimmers until the
+   message goes. Its own colours, not the theme's: it reads the same on every
+   theme and in light and dark. */
+#fc-premium{--sol-a:#a78bfa;--sol-b:#7c3aed;--sol-c:#c026d3;
+position:relative;isolation:isolate;overflow:hidden;height:38px;padding:0 13px;border-radius:19px;
+border:1px solid rgba(167,139,250,.55);background:rgba(124,58,237,.08);
+font:700 13px/1 var(--sans);letter-spacing:.02em;cursor:pointer;flex-shrink:0;
+display:flex;align-items:center;gap:6px;color:#a78bfa;
+transition:box-shadow .25s,border-color .2s,background .2s,transform .1s}
+#fc-premium span{background:linear-gradient(90deg,#c4b5fd,#a78bfa 45%,#e879f9);
+-webkit-background-clip:text;background-clip:text;color:transparent}
+#fc-premium svg{width:15px;height:15px;color:#c4b5fd;filter:drop-shadow(0 0 3px rgba(167,139,250,.6))}
+#fc-premium:hover{border-color:rgba(196,181,253,.9);box-shadow:0 0 0 3px rgba(124,58,237,.14),0 0 14px rgba(139,92,246,.35)}
+#fc-premium:active{transform:scale(.95)}
+#fc-premium[aria-pressed="true"]{border-color:transparent;color:#fff;
+background:linear-gradient(135deg,var(--sol-a) 0%,var(--sol-b) 55%,var(--sol-c) 100%);
+box-shadow:0 0 0 1px rgba(196,181,253,.6),0 0 18px rgba(139,92,246,.65),0 0 36px rgba(192,38,211,.35);
+animation:fc-sol-pulse 2.4s ease-in-out infinite}
+#fc-premium[aria-pressed="true"] span{background:none;color:#fff;text-shadow:0 0 8px rgba(255,255,255,.55)}
+#fc-premium[aria-pressed="true"] svg{color:#fff;filter:drop-shadow(0 0 4px rgba(255,255,255,.8))}
+/* the shimmer: a band of light that crosses the pill */
+#fc-premium[aria-pressed="true"]::after{content:"";position:absolute;inset:0;z-index:-1;
+background:linear-gradient(110deg,transparent 30%,rgba(255,255,255,.38) 50%,transparent 70%);
+transform:translateX(-120%);animation:fc-sol-shine 2.6s ease-in-out infinite}
+@keyframes fc-sol-pulse{0%,100%{box-shadow:0 0 0 1px rgba(196,181,253,.6),0 0 16px rgba(139,92,246,.55),0 0 30px rgba(192,38,211,.28)}
+50%{box-shadow:0 0 0 1px rgba(221,214,254,.85),0 0 24px rgba(139,92,246,.8),0 0 46px rgba(192,38,211,.45)}}
+@keyframes fc-sol-shine{0%{transform:translateX(-120%)}60%,100%{transform:translateX(120%)}}
+@media (prefers-reduced-motion: reduce){#fc-premium[aria-pressed="true"],#fc-premium[aria-pressed="true"]::after{animation:none}}
+#fc-premium:disabled,#fc-premium.fc-off{opacity:.45;cursor:not-allowed;box-shadow:none;animation:none}
+</style>
+<script>
+// The Terra button (src/premium.py): on, every message goes to the premium model until it's turned off.
+// Kept per agent on the server (GET/POST /api/premium); this browser's copy only draws it before that answers.
+(function start() {
+  if (document.readyState === 'loading') { document.addEventListener('DOMContentLoaded', start); return; }
+  var send = document.getElementById('send-btn');
+  if (!send) return;
+  var btn = document.createElement('button');
+  btn.id = 'fc-premium';
+  btn.type = 'button';
+  btn.hidden = true;
+  btn.setAttribute('aria-pressed', 'false');
+  btn.innerHTML = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">'
+    + '<path d="M10 2.5c.4 3.9 2.6 6.1 6.5 6.5-3.9.4-6.1 2.6-6.5 6.5-.4-3.9-2.6-6.1-6.5-6.5 3.9-.4 6.1-2.6 6.5-6.5z"/>'
+    + '<path d="M18 13.5c.2 2 1.3 3.1 3.3 3.3-2 .2-3.1 1.3-3.3 3.3-.2-2-1.3-3.1-3.3-3.3 2-.2 3.1-1.3 3.3-3.3z"/>'
+    + '</svg><span>Terra</span>';
+  send.parentNode.insertBefore(btn, send);
+  var KEY = 'fc-premium-on', info = {};
+  function pressed() { return btn.getAttribute('aria-pressed') === 'true'; }
+  function draw() {
+    var name = info.label || 'Terra';
+    btn.querySelector('span').textContent = name;
+    btn.title = pressed() ? 'On: ' + name + ' (' + info.model + ') answers every message and runs scheduled tasks. Click to turn off.'
+                          : 'Turn on to use ' + name + ' (' + info.model + '), the more capable model, for every message';
+  }
+  function remember(on, quiet) {
+    try { if (on) localStorage.setItem(KEY, '1'); else localStorage.removeItem(KEY); } catch (e) {}
+    if (quiet) return;
+    fetch('/api/premium', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ on: !!on }) }).catch(function () {});
+  }
+  try { if (localStorage.getItem(KEY) === '1') btn.setAttribute('aria-pressed', 'true'); } catch (e) {}
+  function refresh() {
+    fetch('/api/premium').then(function (r) { return r.ok ? r.json() : {}; }).then(function (d) {
+      if (!d || !d.model) { btn.hidden = true; return; }
+      info = d; btn.hidden = false;
+      if (typeof d.on === 'boolean' && pressed() !== d.on) { btn.setAttribute('aria-pressed', d.on ? 'true' : 'false'); remember(d.on, true); }
+      draw();
+    }).catch(function () {});
+  }
+  document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible') refresh(); });
+  btn.addEventListener('click', function () {
+    var on = !pressed();
+    btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+    remember(on); draw();
+  });
+  // Each message says whether it was sent with the button on.
+  var upstream = window.fetch;
+  window.fetch = function (url, opts) {
+    if (url === '/chat' && opts && opts.method === 'POST' && typeof opts.body === 'string' && pressed() && !btn.hidden) {
+      try { var body = JSON.parse(opts.body); body.premium = true; opts = Object.assign({}, opts, { body: JSON.stringify(body) }); } catch (e) {}
+      return upstream.call(this, url, opts);
+    }
+    return upstream.apply(this, arguments);
+  };
+  refresh();
+})();
+</script>
+{% endraw %}
