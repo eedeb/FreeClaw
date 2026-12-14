@@ -36,6 +36,8 @@ import src.tool_universe as tool_universe
 import src.turn_tools as turn_tools
 import src.advisor_hide as advisor_hide
 import src.citation_marks as citation_marks
+import src.calc_tool as calc_tool
+import src.image_gen as image_gen
 import src.scraper as scraper
 import src.session as sessions
 import src.shell as shell
@@ -7059,6 +7061,11 @@ premium.install(_sys.modules[__name__], parent_dir=_premium_parent_dir)
 # Which MCP servers a conversation carries (src/tool_universe.py): Jev decides
 # on its first message, and the set only ever grows, so the cache survives.
 tool_universe.install(_sys.modules[__name__], jev)
+
+# calculate (exact arithmetic, table totals) and generate_image, among the file
+# tools: before turn_tools, so they go out on every turn with the rest.
+calc_tool.install(_sys.modules[__name__])
+image_gen.install(_sys.modules[__name__])
 
 # Tools every routed turn gets (files, memory, spawn_subagent) and add_context
 # bounded per turn (src/turn_tools.py); a reply the advisor replaced, hidden on
