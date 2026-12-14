@@ -132,7 +132,10 @@ def install(agent, parent_dir=None):
                 if not kwargs.get("ping") and not nested:
                     on = bool(getattr(sess, WANT_ATTR, False))
                 else:
+                    # The agent's own folder (static/<user>/), where /api/premium
+                    # keeps the switch; static_dir is its files/ inside it.
                     folder = getattr(sess, "static_dir", None)
+                    folder = os.path.dirname(os.path.normpath(folder)) if folder else None
                     if parent_dir is not None:
                         try:
                             folder = parent_dir(getattr(sess, "name", None)) or folder

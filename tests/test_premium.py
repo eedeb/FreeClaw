@@ -70,7 +70,10 @@ class TestPremium(unittest.TestCase):
             self.assertEqual(self.p.swap("OpenAI", "OpenAI", step, sess)["model"], "gpt-6-luna")
 
     def test_turns(self):
-        sess = SimpleNamespace(name="ann", depth=0, static_dir=self.dir)
+        # static_dir is the agent's files/ folder; the switch is in the folder above it
+        files = os.path.join(self.dir, "files")
+        os.makedirs(files, exist_ok=True)
+        sess = SimpleNamespace(name="ann", depth=0, static_dir=files + os.sep)
         parent = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, parent, True)
         seen = []
