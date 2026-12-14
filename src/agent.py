@@ -7086,3 +7086,19 @@ routine_runs.install(_sys.modules[__name__], _routines)
 # (src/composio_apps.py); every other server stays as it is.
 import src.composio_apps as _composio_apps  # noqa: E402
 _composio_apps.install(mcp_client)
+
+# Settings → Permissions: app actions asked about, allowed or refused; sensitive
+# details never sent; steps a scheduled run can't take kept for you
+# (src/app_permissions.py, src/sensitive_data.py, src/held_actions.py).
+import src.app_permissions as _app_permissions  # noqa: E402
+import src.held_actions as _held_actions  # noqa: E402
+
+
+def _perm_user_dir(name):
+    import src.users as users          # here: src.users imports this module
+    return users.user_dir(name)
+
+
+_app_permissions.install(_sys.modules[__name__], approvals, held=_held_actions,
+                         user_dir_of=_perm_user_dir,
+                         log=lambda m: logger.info("permissions: %s", m))
