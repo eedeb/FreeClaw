@@ -24,6 +24,8 @@ with main.app.test_request_context("/"):
     page = render_template_string("{% if not host_provides('permissions') %}P{% endif %}")
 print(json.dumps({"perms": getattr(agent, "_fc_app_permissions", False), "calc": getattr(agent, "_fc_calc", False),
                   "call": "/call" in rules, "perm_route": "/api/permissions" in rules,
+                  "own_routes": sorted(r for r in ("/api/premium", "/api/premium/model", "/api/theme", "/api/advisor",
+                                                   "/eagle/talon-eagle.js") if r in rules),
                   "watch": "watch_video" in names, "safe": getattr(approvals, "_fc_command_safety", False),
                   "page": page}))
 """
@@ -55,6 +57,12 @@ class TestHostProvides(unittest.TestCase):
         self.assertEqual((d["perms"], d["call"], d["perm_route"], d["watch"], d["safe"], d["page"]),
                          (False, False, False, False, False, ""))
         self.assertTrue(d["calc"], "what the host doesn't name is FreeClaw's as before")
+
+    def test_routes_leave_the_path_to_the_host(self):
+        # Two rules for one path: the first registered (FreeClaw's) would win,
+        # and the host's own /api/premium or /api/theme would never be reached.
+        self.assertEqual(probe("premium,themes,advisor")["own_routes"], [])
+        self.assertEqual(len(probe("")["own_routes"]), 5)
 
     def test_unset(self):
         d = probe("")
