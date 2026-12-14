@@ -236,13 +236,15 @@ class TestTriggers(Base):
 
 
     def test_a_loop_the_guard_keeps_holding_back(self):
-        same = lambda i: tool_step(i, name="add_context", args=json.dumps({"header": "W", "string": f"n{i}"}))
+        # (not add_context: src/turn_tools.py lets different notes through the
+        # same-tool run and bounds them per turn instead)
+        same = lambda i: tool_step(i, name="read_file", args=json.dumps({"filename": f"n{i}.txt"}))
         _, _, asked, _ = self.run_turn([same(i) for i in range(1, 8)] + [answer()])
         self.assertEqual([k for k, _ in asked], ["trouble"])
         self.assertIn("repeating", asked[0][1])
 
     def test_one_hold_back_alone_is_not_trouble(self):
-        same = lambda i: tool_step(i, name="add_context", args=json.dumps({"header": "W", "string": f"n{i}"}))
+        same = lambda i: tool_step(i, name="read_file", args=json.dumps({"filename": f"n{i}.txt"}))
         _, _, asked, _ = self.run_turn([same(1), same(2), same(3), answer()])
         self.assertEqual(asked, [])
 

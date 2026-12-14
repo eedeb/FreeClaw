@@ -1,0 +1,75 @@
+{# Steps a scheduled run kept for your approval (src/held_actions.py). #}
+{% raw %}
+<script>
+(function () {
+  // Steps a scheduled job saved for the person's approval (src/held_actions.py).
+  let shownFor = null;
+  function q() {
+    const p = new URLSearchParams();
+    if (typeof currentUser !== 'undefined' && currentUser) p.set('user', currentUser);
+    return p.toString();
+  }
+  async function act(action) {
+    const r = await fetch('/api/held-actions?' + q(), {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action }) });
+    return r.ok ? r.json() : {};
+  }
+  function remove() {
+    const old = document.getElementById('fb-held');
+    if (old) old.remove();
+  }
+  async function refresh() {
+    let d = {};
+    try {
+      const r = await fetch('/api/held-actions?' + q(), { cache: 'no-store' });
+      d = r.ok ? await r.json() : {};
+    } catch (e) { return; }
+    const items = d.items || [];
+    remove();
+    if (!items.length || typeof messagesEl === 'undefined') return;
+    const wrap = document.createElement('div');
+    wrap.id = 'fb-held';
+    wrap.className = 'tool-group approval';
+    const head = document.createElement('div');
+    head.className = 'approval-head';
+    head.textContent = items.length === 1 ? 'waiting for your approval'
+      : `${items.length} things waiting for your approval`;
+    const list = document.createElement('div');
+    list.className = 'tool-code';
+    list.textContent = items.map((it, n) => `${n + 1}. ${it.title}${it.detail ? '\n   ' + it.detail.slice(0, 240) : ''}`).join('\n');
+    const note = document.createElement('div');
+    note.className = 'approval-note';
+    note.textContent = 'From a scheduled job, which couldn\'t ask you. Go ahead and your agent does them now, asking you about each one as usual.';
+    const actions = document.createElement('div');
+    actions.className = 'approval-actions';
+    const go = document.createElement('button');
+    go.type = 'button'; go.className = 'approval-btn'; go.textContent = 'go ahead';
+    const no = document.createElement('button');
+    no.type = 'button'; no.className = 'approval-btn deny'; no.textContent = 'not now';
+    go.onclick = async () => {
+      go.disabled = no.disabled = true;
+      const r = await act('go');
+      remove();
+      if (r.message && typeof inputEl !== 'undefined' && typeof sendMessage === 'function') {
+        inputEl.value = r.message;
+        sendMessage();
+      }
+    };
+    no.onclick = async () => { go.disabled = no.disabled = true; await act('dismiss'); remove(); };
+    actions.append(go, no);
+    wrap.append(head, list, actions, note);
+    messagesEl.appendChild(wrap);
+    messagesEl.scrollTop = messagesEl.scrollHeight;
+  }
+  // When the chat opens or switches agent, and when a turn ends.
+  setInterval(() => {
+    const who = (typeof currentUser !== 'undefined' && currentUser) || '';
+    if (who !== shownFor && document.visibilityState === 'visible') { shownFor = who; refresh(); }
+  }, 1500);
+  setInterval(() => { if (document.visibilityState === 'visible') refresh(); }, 60000);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') refresh(); });
+  window.fbHeldRefresh = refresh;
+})();
+</script>
+{% endraw %}

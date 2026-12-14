@@ -1,0 +1,382 @@
+/* ── Thanksgiving ──────────────────────────────────────────────────────────
+   A theme an account picks in Settings → Theme (FreeBusiness deploy/themes.py
+   adds this file and its markup to every FreeClaw page for that account). It
+   changes no FreeClaw code: the custom properties below are most of it, and
+   the places the stock look hardcodes its lime are named further down.
+
+   Harvest: amber and cranberry on a warm near-black, the eagle in a pilgrim
+   hat, leaves tumbling down behind everything, and on the chat bar a table
+   laid for dinner, the candles lit. */
+
+:root {
+  --accent:        #e9a23b !important;
+  --accent-dim:    #c7801f !important;
+  --candle:        #ffd27a;
+  --cranberry:     #b3343f;
+
+  --bg:            #120d09 !important;
+  --surface:       #1a130d !important;
+  --border:        #2d2116 !important;
+  --border-bright: #48351f !important;
+  --text:          #f6ecdd !important;
+  --muted:         #9d8b74 !important;
+
+  --user-bg:       #2a1a0b !important;
+  --agent-bg:      #1a130d !important;
+
+  --err:           #ff6b6b !important;
+  --error:         #ff6b6b !important;
+
+  --surface-2:     #1e1610 !important;
+  --warn:          #ffd27a !important;
+  --tb:            #18110b !important;
+  --tb-border:     #2d2116 !important;
+  --omni:          #0e0a07 !important;
+  --hover:         rgba(246, 236, 221, .07) !important;
+}
+
+/* ── falling leaves ────────────────────────────────────────────────────────
+   One <div class="fall-leaves"> that deploy/themes.py puts just inside <body>:
+   leaves (<i class="m|o">, maple or oak, in harvest colours) and the scene on
+   the chat bar. Behind the page's content (<body> isolated, the layer at
+   z-index -1), and moved by transforms only. A leaf's <i> falls; its <b> is
+   the leaf, swaying (the `translate` property), spinning and fluttering. */
+body { isolation: isolate; }
+body::before { display: none !important; }
+.fall-leaves {
+  position: fixed; inset: 0; z-index: -1;
+  overflow: hidden; pointer-events: none;
+  perspective: 600px;
+}
+.fall-leaves > i {
+  /* Position, speed and start on each element; drift (f0-f5) and spin
+     (s0-s5) as fixed keyframes picked by class — never var() inside
+     @keyframes, which Safari resolves once for every element and which lined
+     all the leaves up on a single diagonal on iPhones. */
+  position: absolute; top: -40px;
+  animation-name: leaf-fall-0; animation-timing-function: linear; animation-iteration-count: infinite;
+  will-change: transform;
+}
+.fall-leaves > i.f0 { animation-name: leaf-fall-0; }
+.fall-leaves > i.f1 { animation-name: leaf-fall-1; }
+.fall-leaves > i.f2 { animation-name: leaf-fall-2; }
+.fall-leaves > i.f3 { animation-name: leaf-fall-3; }
+.fall-leaves > i.f4 { animation-name: leaf-fall-4; }
+.fall-leaves > i.f5 { animation-name: leaf-fall-5; }
+.fall-leaves > i > b {
+  display: block;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cpath d='M50 4 L56 24 L68 16 L64 36 L84 30 L72 48 L94 52 L72 60 L78 74 L58 68 L53 86 L53 98 L47 98 L47 86 L42 68 L22 74 L28 60 L6 52 L28 48 L16 30 L36 36 L32 16 L44 24 Z'/%3E%3C/svg%3E") center / contain no-repeat;
+          mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cpath d='M50 4 L56 24 L68 16 L64 36 L84 30 L72 48 L94 52 L72 60 L78 74 L58 68 L53 86 L53 98 L47 98 L47 86 L42 68 L22 74 L28 60 L6 52 L28 48 L16 30 L36 36 L32 16 L44 24 Z'/%3E%3C/svg%3E") center / contain no-repeat;
+  animation-name: leaf-sway, leaf-spin-0, leaf-flutter;
+  animation-timing-function: ease-in-out, linear, ease-in-out;
+  animation-iteration-count: infinite;
+  animation-direction: alternate, normal, alternate;
+}
+.fall-leaves > i.s0 > b { animation-name: leaf-sway, leaf-spin-0, leaf-flutter; }
+.fall-leaves > i.s1 > b { animation-name: leaf-sway, leaf-spin-1, leaf-flutter; }
+.fall-leaves > i.s2 > b { animation-name: leaf-sway, leaf-spin-2, leaf-flutter; }
+.fall-leaves > i.s3 > b { animation-name: leaf-sway, leaf-spin-3, leaf-flutter; }
+.fall-leaves > i.s4 > b { animation-name: leaf-sway, leaf-spin-4, leaf-flutter; }
+.fall-leaves > i.s5 > b { animation-name: leaf-sway, leaf-spin-5, leaf-flutter; }
+.fall-leaves > i.o > b {
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cpath d='M50 6 C72 22 84 44 78 66 C74 80 62 88 52 90 L52 98 L48 98 L48 90 C38 88 26 80 22 66 C16 44 28 22 50 6 Z'/%3E%3C/svg%3E") center / contain no-repeat;
+          mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cpath d='M50 6 C72 22 84 44 78 66 C74 80 62 88 52 90 L52 98 L48 98 L48 90 C38 88 26 80 22 66 C16 44 28 22 50 6 Z'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+@keyframes leaf-fall-0 { from { transform: translate3d(0, 0, 0); } to { transform: translate3d(-140px, calc(100vh + 80px), 0); } }
+@keyframes leaf-fall-1 { from { transform: translate3d(0, 0, 0); } to { transform: translate3d(-84px, calc(100vh + 80px), 0); } }
+@keyframes leaf-fall-2 { from { transform: translate3d(0, 0, 0); } to { transform: translate3d(-28px, calc(100vh + 80px), 0); } }
+@keyframes leaf-fall-3 { from { transform: translate3d(0, 0, 0); } to { transform: translate3d(28px, calc(100vh + 80px), 0); } }
+@keyframes leaf-fall-4 { from { transform: translate3d(0, 0, 0); } to { transform: translate3d(84px, calc(100vh + 80px), 0); } }
+@keyframes leaf-fall-5 { from { transform: translate3d(0, 0, 0); } to { transform: translate3d(140px, calc(100vh + 80px), 0); } }
+@keyframes leaf-sway {
+  from { translate: -26px 0; }
+  to   { translate:  26px 0; }
+}
+@keyframes leaf-spin-0 { from { rotate: 0deg; } to { rotate: -640deg; } }
+@keyframes leaf-spin-1 { from { rotate: 0deg; } to { rotate: -430deg; } }
+@keyframes leaf-spin-2 { from { rotate: 0deg; } to { rotate: -220deg; } }
+@keyframes leaf-spin-3 { from { rotate: 0deg; } to { rotate: 220deg; } }
+@keyframes leaf-spin-4 { from { rotate: 0deg; } to { rotate: 430deg; } }
+@keyframes leaf-spin-5 { from { rotate: 0deg; } to { rotate: 640deg; } }
+/* It flutters (`transform`), tilting back and forth without ever going
+   edge-on for long — a leaf seen from the side is a sliver. */
+@keyframes leaf-flutter {
+  from { transform: rotateX(-48deg) rotateY(18deg); }
+  to   { transform: rotateX(48deg) rotateY(-18deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fall-leaves > i { display: none; }
+}
+
+/* ── the logo ──────────────────────────────────────────────────────────────
+   Uncropped (the stock eagle sits in a square tile, which would cut the hat's
+   crown off), with a warm harvest light that follows the bird's outline —
+   no glow of its own to pulse or sit off-centre. */
+#wallpaper .eagle-wrap, #empty-state .eagle-wrap, .splash-icon, .logo, .header-icon, #overlay .ntp-logo {
+  border: none !important; background: none !important; overflow: visible !important;
+}
+#wallpaper .eagle-wrap { opacity: .85 !important; }
+#wallpaper .eagle-wrap img, #empty-state .eagle-wrap img, .splash-icon img, .logo img, .header-icon img, #overlay .ntp-logo img {
+  object-fit: contain !important;
+  filter: drop-shadow(0 0 14px rgba(233, 162, 59, .2)) drop-shadow(0 2px 5px rgba(0, 0, 0, .45));
+}
+.dot.live, .status-dot, #status-dot, .header-dot { background: var(--candle) !important; }
+
+::selection { background: rgba(233, 162, 59, .32); }
+:focus-visible { outline: 2px solid var(--accent) !important; outline-offset: 2px; }
+
+/* ── the table on the chat bar ─────────────────────────────────────────────
+   A table laid for dinner, resting on the top edge of the chat bar and
+   centred under the logo: a wooden tabletop with a cranberry runner hanging
+   over its front, and on it, left to right, a candlestick, a pumpkin pie on a
+   cake stand, the turkey on its platter, cranberry sauce and two gourds, and
+   another candlestick. Every piece's lowest point is the bottom of its own
+   drawing, and they all stand on the tabletop's surface (the scene's bottom
+   padding), so nothing floats. First in the layer, so the falling leaves pass
+   in front. Hidden where the window is too small for it. */
+.tg-scene {
+  position: absolute; left: 50%; bottom: 79px;             /* on the chat bar's top edge */
+  display: flex; align-items: flex-end; gap: 10px;
+  padding: 0 30px 11px;                                     /* 11px: the tabletop, under everything */
+  transform: translateX(-50%) scale(1.1); transform-origin: 50% 100%;
+  opacity: .95;
+}
+.tg-scene > svg { position: relative; display: block; flex: none; overflow: visible;
+                  filter: drop-shadow(0 3px 2px rgba(0, 0, 0, .35)); }
+.tg-scene::before {                                          /* the tabletop, seen from the front */
+  content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 13px; z-index: -2;
+  border-radius: 3px 3px 2px 2px;
+  background:
+    linear-gradient(rgba(255, 225, 170, .22), transparent 3px),             /* the lit top edge */
+    repeating-linear-gradient(178deg, rgba(255, 210, 150, .07) 0 1px, transparent 1px 4px,
+                              rgba(40, 20, 6, .2) 4px 5px, transparent 5px 8px),   /* grain */
+    linear-gradient(#8a5a2b, #6b4220 60%, #4e2f15);
+  box-shadow: 0 4px 10px rgba(0, 0, 0, .45);
+}
+.tg-scene .runner {                                          /* hanging over the front edge */
+  position: absolute; left: 30%; right: 30%; bottom: -5px; height: 16px; z-index: -1;
+  border-radius: 1px 1px 2px 2px;
+  background:
+    linear-gradient(transparent 3px, rgba(233, 180, 80, .8) 3px 4px, transparent 4px calc(100% - 5px),
+                    rgba(233, 180, 80, .8) calc(100% - 5px) calc(100% - 4px), transparent calc(100% - 4px)),
+    linear-gradient(#a32a35, #86202b 70%, #6c1822);
+  box-shadow: 0 3px 6px rgba(0, 0, 0, .35);
+}
+.tg-scene .turkey { margin: 0 2px; }
+.tg-scene .candle .flame, .tg-scene .candle .halo {
+  transform-box: fill-box; transform-origin: 50% 100%;
+  animation: candle-flicker 2.3s ease-in-out infinite alternate;
+}
+.tg-scene .candle .halo { transform-origin: 50% 50%; opacity: .6; animation-name: candle-halo; }
+.tg-scene .candle.r .flame, .tg-scene .candle.r .halo { animation-delay: -1.1s; animation-duration: 2.7s; }
+@keyframes candle-flicker {
+  0%   { transform: scale(1, 1)      rotate(-2deg); }
+  30%  { transform: scale(.94, 1.08) rotate(1.5deg); }
+  55%  { transform: scale(1.04, .95) rotate(-1deg); }
+  80%  { transform: scale(.97, 1.05) rotate(2deg); }
+  100% { transform: scale(1, 1)      rotate(-1deg); }
+}
+@keyframes candle-halo {
+  0%   { opacity: .55; }  40% { opacity: .75; }  70% { opacity: .5; }  100% { opacity: .68; }
+}
+@media (max-width: 760px), (max-height: 600px) {
+  .tg-scene { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tg-scene .candle .flame, .tg-scene .candle .halo { animation: none; }
+}
+
+/* ── on Home ───────────────────────────────────────────────────────────────
+   Home (the profile picker) has no chat bar, so there the table stands near
+   the bottom of the screen and its top runs the width of the scene and
+   beyond, deep enough to reach the bottom edge. Pages with neither —
+   Settings, the App Store — don't show it. Home is the page with #users-grid;
+   the chat, #input-area. */
+body:not(:has(#input-area)):not(:has(#users-grid)) .tg-scene { display: none; }
+body:has(#users-grid) .tg-scene { bottom: 40px; }
+body:has(#users-grid) .tg-scene::before { left: -120px; right: -120px; bottom: -29px; height: 42px; }
+
+/* ── the app icons ─────────────────────────────────────────────────────────
+   Amber, cranberry and wood tiles; pointing at one lifts it into a warm
+   light, like a window lit for dinner. */
+#icon-browser  { --tile-a: #3d2a12; --tile-b: #1d140a; }
+#icon-files    { --tile-a: #3a161b; --tile-b: #1c0b0e; }
+#icon-settings { --tile-a: #2c2219; --tile-b: #16110c; }
+#icon-home     { --tile-a: #3e2c0c; --tile-b: #1f1606; }
+#icon-appstore { --tile-a: #2e1f14; --tile-b: #170f0a; }
+.app-icon.mcp-app:not(.letter) .app-tile, .mw-icon:not(.letter) { --tile-a: #2c2219; --tile-b: #16110c; }
+.app-tile { box-shadow: 0 8px 22px rgba(0,0,0,.45), inset 0 1px 0 rgba(255,214,140,.08) !important; }
+.app-icon:hover .app-tile { animation: tile-warm 2.4s ease-in-out infinite alternate; }
+.app-icon.using:hover .app-tile { animation: usingPulse 1.6s ease-in-out infinite; }
+@keyframes tile-warm {
+  from { transform: translateY(-2px); box-shadow: 0 10px 24px rgba(233,162,59,.22), 0 8px 22px rgba(0,0,0,.45); }
+  to   { transform: translateY(-3px); box-shadow: 0 12px 30px rgba(233,162,59,.38), 0 8px 22px rgba(0,0,0,.45); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .app-icon:hover .app-tile { animation: none; }
+}
+
+/* ── the places the stock theme hardcodes its lime ──────────────────────── */
+.header-icon, #empty-state .eagle-wrap, .splash-icon, #file-preview-bar { border-color: rgba(233, 162, 59, .22) !important; }
+#api-toggle-btn.enabled { border-color: rgba(233, 162, 59, .4) !important; }
+.user-avatar { background: #2a1a0b !important; border-color: #5c3a18 !important; }
+.tool-toggle:hover { border-color: rgba(233, 162, 59, .35) !important; }
+#upload-btn:active { background: rgba(233, 162, 59, .1) !important; }
+body::after { background: radial-gradient(ellipse 60% 50% at 50% 60%, rgba(233, 162, 59, .08) 0%, transparent 70%) !important; }
+.input-wrap input:focus { border-color: rgba(233, 162, 59, .55) !important; box-shadow: 0 0 0 3px rgba(233, 162, 59, .12) !important; }
+.signin:not(.past) { border-color: rgba(233, 162, 59, .35) !important; border-left-color: var(--accent) !important; background: #22170b !important; }
+.signin .approval-btn.primary, .signin .approval-btn.primary:hover { color: #1c1206 !important; }
+
+/* ── the desktop ────────────────────────────────────────────────────────── */
+#topbar { background: rgba(17, 12, 10, .84) !important; }
+#input-area { background: rgba(25, 18, 14, .88) !important; border-color: #2f2219 !important; }
+#user-input { background: rgba(17, 12, 10, .7) !important; }
+#user-input:focus { border-color: var(--border-bright) !important; }
+#send-btn:disabled { background: #2c2018 !important; }
+.app-icon:focus-visible { border-color: rgba(233, 162, 59, .4) !important; }
+.app-icon.selected { background: rgba(233, 162, 59, .07) !important; border-color: rgba(233, 162, 59, .22) !important; }
+.app-icon.selected .app-label { background: rgba(233, 162, 59, .9) !important; color: #1c1206 !important; }
+.task.active { border-color: rgba(233, 162, 59, .25) !important; background: rgba(233, 162, 59, .06) !important; }
+.win { border-color: #2c2018 !important; }
+.win.focused { border-color: #45321f !important;
+  box-shadow: 0 28px 70px rgba(0,0,0,.6), 0 0 0 1px rgba(0,0,0,.35), 0 0 0 1px rgba(255, 214, 140, .07) inset !important; }
+.win-bar { background: linear-gradient(#1c140f, #150f0b) !important; }
+.wl { background: #33261c !important; }
+.win.focused .wl.close, .win-lights:hover .wl.close { background: #ff6b6b !important; }
+.win.focused .wl.min,   .win-lights:hover .wl.min   { background: #ffd27a !important; }
+.win.focused .wl.max,   .win-lights:hover .wl.max   { background: #b3343f !important; }
+#win-agent .win-body { background: #0c0806 !important; }
+.ab-scan { background: linear-gradient(to bottom, transparent, rgba(233, 162, 59, .09) 70%, rgba(233, 162, 59, .35) 99%, transparent) !important; }
+.message.user .bubble { border-color: #5c3a18 !important; color: #fbf0e2 !important; }
+#file-preview { background: #2a1a0b !important; border-color: #5c3a18 !important; }
+#file-preview-bar { background: rgba(233, 162, 59, .08) !important; }
+#file-preview-name { color: #fbf0e2 !important; }
+.app-icon.using .app-tile { box-shadow: 0 0 0 1px rgba(233,162,59,.55), 0 0 22px 3px rgba(233,162,59,.4), 0 8px 22px rgba(0,0,0,.45); }
+@keyframes usingPulse {
+  0%, 100% { box-shadow: 0 0 0 1px rgba(233,162,59,.55), 0 0 14px 1px rgba(233,162,59,.3), 0 8px 22px rgba(0,0,0,.45); }
+  50%      { box-shadow: 0 0 0 1px rgba(233,162,59,.8),  0 0 28px 6px rgba(233,162,59,.5), 0 8px 22px rgba(0,0,0,.45); }
+}
+.app-icon.using .app-tile::before {
+  background: conic-gradient(from var(--ring), transparent 0 50%, rgba(179,52,63,.3) 62%, var(--accent) 80%, #ffe3a3 84%, transparent 90%) !important;
+}
+.mw.using .mw-icon { box-shadow: 0 0 0 1px rgba(233,162,59,.6), 0 0 24px 4px rgba(233,162,59,.4) !important; }
+.mw-seg button.on-btn.active { color: #1c1206 !important; }
+.mw-seg button.off-btn.active { background: #33261c !important; }
+
+/* ── the App Store ──────────────────────────────────────────────────────── */
+.ico { background: linear-gradient(160deg, #2a2119, #15100c) !important; }
+.app:hover { border-color: var(--border-bright) !important; }
+.badge.free { border-color: rgba(233,162,59,.25) !important; }
+.badge.local { color: #f0b3b8 !important; border-color: rgba(179,52,63,.3) !important; }
+button.primary, .chip.active, .seg button.active, .state.on { color: #1c1206 !important; }
+.app-foot button.primary:hover, #c-submit:hover, #s-submit:hover { background: #f2b456 !important; }
+.row.flash { box-shadow: 0 0 0 3px rgba(233,162,59,.12) !important; }
+.sheet { border-color: var(--border-bright) !important; }
+
+/* ── the Browser app ────────────────────────────────────────────────────── */
+.tbtn.on { background: rgba(233, 162, 59, .12) !important; }
+.omni:hover { background: #150f0b !important; }
+#note { background: #22170b !important; border-bottom-color: #4d3416 !important; color: #fbf0e2 !important; }
+#overlay { background: radial-gradient(ellipse at 50% 40%, #19120e, var(--bg) 70%) !important; }
+#msg:not(.err) { background: #17100c !important; color: #e9ddd0 !important; }
+#menu { background: #17100c !important; border-color: #45321f !important; }
+#menu .menu-sec + .menu-sec { border-top-color: #2c2018 !important; }
+#domains .chip { background: #0d0907 !important; }
+#domains .chip .dot { background: #2c2018 !important; color: #d8c8b8 !important; }
+.take-btn:hover:not(:disabled) { background: rgba(233, 162, 59, .12) !important; }
+.take-btn.on, .take-btn.on:hover:not(:disabled) { background: var(--accent) !important; color: #1c1206 !important; }
+body.watching .viewport { box-shadow: inset 0 0 0 2px rgba(233, 162, 59, .28) !important; }
+body.driving .viewport  { box-shadow: inset 0 0 0 2px var(--accent) !important; }
+
+
+/* ── the sidebar layout (FreeClaw UI overhaul, PR #45) ────────────────
+   FreeClaw's pages moved to a sidebar layout with one set of design tokens
+   that follows the system's light or dark setting. This theme is dark
+   whatever the system says, so every token the new pages read is pinned
+   here; and the rules above that styled the old desktop (icon tiles on a
+   wallpaper, a glass menu bar) are walked back where they'd misfire. */
+:root {
+  color-scheme: dark !important;
+  --sidebar:       #160f0b !important;
+  --surface-3:     #2b2017 !important;
+  --border-strong: #48351f !important;
+  --text-2:        #d0bfa8 !important;
+  --accent-text:   var(--accent) !important;
+  --accent-ink:    #1d1203 !important;
+  --accent-soft:   rgba(233, 162, 59, .13) !important;
+  --accent-line:   rgba(233, 162, 59, .38) !important;
+  --user-bg:       #3a2410 !important;
+  --user-text:     #fdf0dd !important;
+  --agent-bg:      var(--surface-2) !important;
+  --code-bg:       #0e0a07 !important;
+  --code-text:     #ffe0b0 !important;
+  --err-soft:      rgba(255, 107, 107, .12) !important;
+  --scrim:         rgba(0, 0, 0, .55) !important;
+  --shadow-sm:     0 1px 2px rgba(0, 0, 0, .45) !important;
+  --shadow-lg:     0 24px 64px rgba(0, 0, 0, .6), 0 0 0 1px rgba(0, 0, 0, .4) !important;
+}
+::selection { background: rgba(233, 162, 59, .3); }
+
+/* Sidebar rows: small glyphs, no tiles — none of the desktop's tile shadows,
+   shivers, glows or running rings. In use is the row's own dot. */
+.app-tile, .app-icon:hover .app-tile, .app-icon.using .app-tile, .app-icon.using:hover .app-tile {
+  box-shadow: none !important; animation: none !important; transform: none !important;
+}
+.app-icon.mcp-app .app-tile { box-shadow: 0 0 0 1px var(--border) !important; }
+.app-icon.mcp-app.letter .app-tile { box-shadow: none !important; }
+.app-icon.using .app-tile::before { display: none !important; }
+.app-icon.selected .app-label { background: none !important; color: inherit !important; }
+.mw.using .mw-icon { box-shadow: 0 0 0 2px var(--accent), 0 0 0 7px var(--accent-soft) !important; }
+
+/* The composer is one field now, not a box in a box. */
+#input-area { background: var(--surface) !important; border-color: var(--border-strong) !important; }
+#user-input, #user-input:focus { background: transparent !important; border: none !important; }
+#send-btn:disabled { background: var(--surface-3) !important; }
+.message.user .bubble { color: var(--user-text) !important; }
+#file-preview { background: var(--surface-2) !important; border-color: var(--border) !important; }
+#file-preview-name { color: var(--text) !important; }
+
+/* Avatars are accent-filled with dark initials; the old rule made them dark
+   on dark. */
+.user-avatar, .avatar { background: var(--accent) !important; color: var(--accent-ink) !important; border: none !important; }
+
+/* Window chrome and the header take the theme's surfaces. */
+.win, .win.focused { border-color: var(--border-strong) !important; box-shadow: var(--shadow-lg) !important; }
+.win-bar { background: var(--surface-2) !important; }
+.wl { background: var(--border-strong) !important; }
+#topbar { background: color-mix(in srgb, var(--bg) 82%, transparent) !important; backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); }
+.task.active { background: var(--surface-2) !important; border-color: var(--border) !important; }
+
+/* Logos: the theme's own artwork, uncropped, wherever the new pages put it. */
+.sb-logo, #wallpaper .eagle-wrap, .hello img, .header-icon, .overlay .ntp-logo {
+  box-shadow: none !important; background: none !important; overflow: visible !important; border-radius: 0 !important;
+}
+.sb-logo img, .hello img { object-fit: contain !important; }
+#wallpaper .eagle-wrap { opacity: 1 !important; }
+
+/* The falling layer sits behind the page: the chat's main column and the
+   home page let it show through, as the old desktop did. */
+#desktop { background: transparent !important; }
+#sidebar { background: color-mix(in srgb, var(--sidebar) 94%, transparent) !important; }
+.profiles, #settings-link { background: color-mix(in srgb, var(--surface) 94%, transparent) !important; }
+html, body { background: var(--bg) !important; }
+
+/* The scene rests on the chat bar, which is centred in the column beside the
+   sidebar now, not in the window, and sits a little higher. */
+body:has(#input-area) .tg-scene { bottom: 92px; }
+@media (min-width: 900px) {
+  body:has(#sidebar) .tg-scene { left: calc(50% + var(--sidebar-w, 264px) / 2); }
+}
+@media (max-width: 760px), (max-height: 600px) {
+  .tg-scene { display: none !important; }
+}
+
+/* The message box shows it has focus by its own border (#input-area:focus-within); the
+   :focus-visible ring above drew a second, red box inside it (2026-12-11). */
+#user-input:focus-visible { outline: none !important; }
+
+/* The scene rests on the chat bar, and once the chat has messages the newest ones scroll
+   down behind it and its pictures covered their text (2026-12-11): it shows on an empty
+   chat only. */
+body:has(#messages .message) .tg-scene { display: none !important; }

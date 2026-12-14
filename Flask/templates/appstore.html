@@ -332,10 +332,34 @@
   </div>
 
   <nav class="tabs" role="tablist">
+    <button class="tab" data-tab="apps" role="tab" id="apps-tab">Connected apps<span class="count" id="apps-count" hidden>0</span></button>
     <button class="tab active" data-tab="discover" role="tab">Discover</button>
     <button class="tab" data-tab="installed" role="tab">Installed<span class="count" id="installed-count">0</span></button>
     <button class="tab" data-tab="custom" role="tab">Add custom server</button>
   </nav>
+
+  <section class="pane" id="pane-apps" hidden>   <!-- src/composio_apps.py, _composio_apps.html -->
+    <div class="ca-setup" id="ca-setup" hidden>
+      <p><b>1,000+ apps</b> (Gmail, Calendar, Slack, Notion, GitHub…), each a tap to connect, through
+         <a href="https://composio.dev" target="_blank" rel="noopener">Composio</a>.
+         Paste your Composio API key to turn it on; it's free to start.</p>
+      <div class="ca-key">
+        <input class="in" id="ca-key" type="password" placeholder="Composio API key" autocomplete="new-password" spellcheck="false"/>
+        <button type="button" class="primary" id="ca-key-save">Turn on</button>
+      </div>
+      <div class="ca-hint">Get one at <a href="https://platform.composio.dev" target="_blank" rel="noopener">platform.composio.dev</a> → Settings → API keys.
+         Other MCP servers keep working: see Discover and Add custom server.</div>
+      <div class="msg" id="ca-key-msg"></div>
+    </div>
+    <div id="ca-body" hidden>
+      <div class="msg err" id="ca-err" hidden></div>
+      <h3 class="ca-h" id="ca-mine-h" hidden>Connected</h3>
+      <div class="grid" id="ca-mine"></div>
+      <h3 class="ca-h">Popular apps</h3>
+      <div class="grid" id="ca-all"></div>
+      <div style="text-align:center;margin-top:16px"><button type="button" class="ghost" id="ca-more" hidden>Show more</button></div>
+    </div>
+  </section>
 
   <section class="pane" id="pane-discover">
     <div class="chips" id="chips"></div>
@@ -909,5 +933,6 @@
     });
   }
 </script>
+{% include "_composio_apps.html" %}
 </body>
 </html>

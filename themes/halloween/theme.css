@@ -1,0 +1,471 @@
+/* ── Halloween ─────────────────────────────────────────────────────────────
+   A theme an account picks in Settings → Theme (FreeBusiness deploy/themes.py
+   adds this file and its markup to every FreeClaw page for that account). Like
+   the Christmas theme it changes no FreeClaw code: the custom properties
+   below are most of it, and the places the stock look hardcodes its lime are
+   named further down.
+
+   Fall and Halloween: pumpkin orange on a warm near-black, the eagle with a
+   jack-o'-lantern head flickering like a candle, leaves tumbling down behind
+   everything, a bat or two crossing now and then, cobwebs in the corners. */
+
+:root {
+  --accent:        #ff8a1f !important;
+  --accent-dim:    #d9690f !important;
+  --candle:        #ffc24a;
+  --dusk:          #8b5cf6;
+
+  --bg:            #110c0a !important;
+  --surface:       #19120e !important;
+  --border:        #2c2018 !important;
+  --border-bright: #45321f !important;
+  --text:          #f5ebdf !important;
+  --muted:         #9b8a78 !important;
+
+  --user-bg:       #2b1708 !important;
+  --agent-bg:      #19120e !important;
+
+  --err:           #ff6b6b !important;
+  --error:         #ff6b6b !important;
+
+  --surface-2:     #1d150f !important;
+  --warn:          #ffc24a !important;
+  --tb:            #17100c !important;
+  --tb-border:     #2c2018 !important;
+  --omni:          #0d0907 !important;
+  --hover:         rgba(245, 235, 223, .07) !important;
+}
+
+/* ── falling leaves, bats, cobwebs ─────────────────────────────────────────
+   One <div class="fall-leaves"> that deploy/themes.py puts just inside <body>:
+   leaves (<i class="m|o">, maple or oak — size, colour, speed, drift and
+   spin as custom properties), two bats (<u class="bat">), two cobwebs (<s>).
+   Behind the page's content (<body> isolated, the layer at z-index -1), and
+   moved by transforms only. A leaf's <i> falls; its <b> is the leaf, swaying
+   (the `translate` property), spinning and fluttering as it goes. */
+body { isolation: isolate; }
+body::before { display: none !important; }
+.fall-leaves {
+  position: fixed; inset: 0; z-index: -1;
+  overflow: hidden; pointer-events: none;
+  perspective: 600px;
+}
+.fall-leaves > i {
+  /* Position, speed and start on each element; drift (f0-f5) and spin
+     (s0-s5) as fixed keyframes picked by class — never var() inside
+     @keyframes, which Safari resolves once for every element and which lined
+     all the leaves up on a single diagonal on iPhones. */
+  position: absolute; top: -40px;
+  animation-name: leaf-fall-0; animation-timing-function: linear; animation-iteration-count: infinite;
+  will-change: transform;
+}
+.fall-leaves > i.f0 { animation-name: leaf-fall-0; }
+.fall-leaves > i.f1 { animation-name: leaf-fall-1; }
+.fall-leaves > i.f2 { animation-name: leaf-fall-2; }
+.fall-leaves > i.f3 { animation-name: leaf-fall-3; }
+.fall-leaves > i.f4 { animation-name: leaf-fall-4; }
+.fall-leaves > i.f5 { animation-name: leaf-fall-5; }
+.fall-leaves > i > b {
+  display: block;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cpath d='M50 4 L56 24 L68 16 L64 36 L84 30 L72 48 L94 52 L72 60 L78 74 L58 68 L53 86 L53 98 L47 98 L47 86 L42 68 L22 74 L28 60 L6 52 L28 48 L16 30 L36 36 L32 16 L44 24 Z'/%3E%3C/svg%3E") center / contain no-repeat;
+          mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cpath d='M50 4 L56 24 L68 16 L64 36 L84 30 L72 48 L94 52 L72 60 L78 74 L58 68 L53 86 L53 98 L47 98 L47 86 L42 68 L22 74 L28 60 L6 52 L28 48 L16 30 L36 36 L32 16 L44 24 Z'/%3E%3C/svg%3E") center / contain no-repeat;
+  animation-name: leaf-sway, leaf-spin-0, leaf-flutter;
+  animation-timing-function: ease-in-out, linear, ease-in-out;
+  animation-iteration-count: infinite;
+  animation-direction: alternate, normal, alternate;
+}
+.fall-leaves > i.s0 > b { animation-name: leaf-sway, leaf-spin-0, leaf-flutter; }
+.fall-leaves > i.s1 > b { animation-name: leaf-sway, leaf-spin-1, leaf-flutter; }
+.fall-leaves > i.s2 > b { animation-name: leaf-sway, leaf-spin-2, leaf-flutter; }
+.fall-leaves > i.s3 > b { animation-name: leaf-sway, leaf-spin-3, leaf-flutter; }
+.fall-leaves > i.s4 > b { animation-name: leaf-sway, leaf-spin-4, leaf-flutter; }
+.fall-leaves > i.s5 > b { animation-name: leaf-sway, leaf-spin-5, leaf-flutter; }
+.fall-leaves > i.o > b {
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cpath d='M50 6 C72 22 84 44 78 66 C74 80 62 88 52 90 L52 98 L48 98 L48 90 C38 88 26 80 22 66 C16 44 28 22 50 6 Z'/%3E%3C/svg%3E") center / contain no-repeat;
+          mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cpath d='M50 6 C72 22 84 44 78 66 C74 80 62 88 52 90 L52 98 L48 98 L48 90 C38 88 26 80 22 66 C16 44 28 22 50 6 Z'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+@keyframes leaf-fall-0 { from { transform: translate3d(0, 0, 0); } to { transform: translate3d(-140px, calc(100vh + 80px), 0); } }
+@keyframes leaf-fall-1 { from { transform: translate3d(0, 0, 0); } to { transform: translate3d(-84px, calc(100vh + 80px), 0); } }
+@keyframes leaf-fall-2 { from { transform: translate3d(0, 0, 0); } to { transform: translate3d(-28px, calc(100vh + 80px), 0); } }
+@keyframes leaf-fall-3 { from { transform: translate3d(0, 0, 0); } to { transform: translate3d(28px, calc(100vh + 80px), 0); } }
+@keyframes leaf-fall-4 { from { transform: translate3d(0, 0, 0); } to { transform: translate3d(84px, calc(100vh + 80px), 0); } }
+@keyframes leaf-fall-5 { from { transform: translate3d(0, 0, 0); } to { transform: translate3d(140px, calc(100vh + 80px), 0); } }
+@keyframes leaf-sway {
+  from { translate: -26px 0; }
+  to   { translate:  26px 0; }
+}
+@keyframes leaf-spin-0 { from { rotate: 0deg; } to { rotate: -640deg; } }
+@keyframes leaf-spin-1 { from { rotate: 0deg; } to { rotate: -430deg; } }
+@keyframes leaf-spin-2 { from { rotate: 0deg; } to { rotate: -220deg; } }
+@keyframes leaf-spin-3 { from { rotate: 0deg; } to { rotate: 220deg; } }
+@keyframes leaf-spin-4 { from { rotate: 0deg; } to { rotate: 430deg; } }
+@keyframes leaf-spin-5 { from { rotate: 0deg; } to { rotate: 640deg; } }
+/* It flutters (`transform`), tilting back and forth without ever going
+   edge-on for long — a leaf seen from the side is a sliver. */
+@keyframes leaf-flutter {
+  from { transform: rotateX(-48deg) rotateY(18deg); }
+  to   { transform: rotateX(48deg) rotateY(-18deg); }
+}
+
+/* A bat crosses in the first part of its cycle and is off-screen the rest,
+   so they're an occasional thing, not a flock. */
+.fall-leaves .bat {
+  position: absolute; left: 0; text-decoration: none;             /* top, speed, start: inline */
+  animation-name: bat-fly; animation-timing-function: linear; animation-iteration-count: infinite;
+  will-change: transform;
+}
+.fall-leaves .bat b {
+  display: block; width: 60px; height: 30px;
+  background: #6a4a86; opacity: .8;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 120 60'%3E%3Cpath d='M60 22 C57 14 52 12 47 16 C40 8 26 4 4 14 C18 16 26 24 28 34 C36 30 44 32 48 40 C52 36 56 36 60 42 C64 36 68 36 72 40 C76 32 84 30 92 34 C94 24 102 16 116 14 C94 4 80 8 73 16 C68 12 63 14 60 22 Z'/%3E%3C/svg%3E") center / contain no-repeat;
+          mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 120 60'%3E%3Cpath d='M60 22 C57 14 52 12 47 16 C40 8 26 4 4 14 C18 16 26 24 28 34 C36 30 44 32 48 40 C52 36 56 36 60 42 C64 36 68 36 72 40 C76 32 84 30 92 34 C94 24 102 16 116 14 C94 4 80 8 73 16 C68 12 63 14 60 22 Z'/%3E%3C/svg%3E") center / contain no-repeat;
+  animation: bat-flap .26s ease-in-out infinite alternate,
+             bat-bob 1.7s ease-in-out infinite alternate;
+}
+@keyframes bat-fly {
+  0%   { transform: translateX(-80px); }
+  28%  { transform: translateX(calc(100vw + 80px)); }
+  100% { transform: translateX(calc(100vw + 80px)); }
+}
+@keyframes bat-flap { from { transform: scaleY(1); } to { transform: scaleY(.45); } }
+@keyframes bat-bob  { from { translate: 0 -12px; } to { translate: 0 12px; } }
+
+.fall-leaves .web {
+  position: absolute; top: calc(env(safe-area-inset-top) + 38px);
+  width: 190px; height: 190px; text-decoration: none;
+  background: rgba(245, 235, 223, .055);
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 200 200'%3E%3Cpath d='M0 0 L199.9 7.0 M0 0 L185.4 74.9 M0 0 L141.4 141.4 M0 0 L74.9 185.4 M0 0 L7.0 199.9 M34.0 1.2 Q26.9 5.7 31.5 12.7 Q22.8 15.1 24.0 24.0 Q15.1 22.8 12.7 31.5 Q5.7 26.9 1.2 34.0 M68.0 2.4 Q53.7 11.4 63.0 25.5 Q45.6 30.2 48.1 48.1 Q30.2 45.6 25.5 63.0 Q11.4 53.7 2.4 68.0 M103.9 3.6 Q82.1 17.5 96.4 39.0 Q69.7 46.1 73.5 73.5 Q46.1 69.7 39.0 96.4 Q17.5 82.1 3.6 103.9 M141.9 5.0 Q112.2 23.8 131.7 53.2 Q95.1 63.0 100.4 100.4 Q63.0 95.1 53.2 131.7 Q23.8 112.2 5.0 141.9 M181.9 6.4 Q143.8 30.6 168.7 68.2 Q122.0 80.7 128.7 128.7 Q80.7 122.0 68.2 168.7 Q30.6 143.8 6.4 181.9' fill='none' stroke='black' stroke-width='1.3'/%3E%3C/svg%3E") top left / contain no-repeat;
+          mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 200 200'%3E%3Cpath d='M0 0 L199.9 7.0 M0 0 L185.4 74.9 M0 0 L141.4 141.4 M0 0 L74.9 185.4 M0 0 L7.0 199.9 M34.0 1.2 Q26.9 5.7 31.5 12.7 Q22.8 15.1 24.0 24.0 Q15.1 22.8 12.7 31.5 Q5.7 26.9 1.2 34.0 M68.0 2.4 Q53.7 11.4 63.0 25.5 Q45.6 30.2 48.1 48.1 Q30.2 45.6 25.5 63.0 Q11.4 53.7 2.4 68.0 M103.9 3.6 Q82.1 17.5 96.4 39.0 Q69.7 46.1 73.5 73.5 Q46.1 69.7 39.0 96.4 Q17.5 82.1 3.6 103.9 M141.9 5.0 Q112.2 23.8 131.7 53.2 Q95.1 63.0 100.4 100.4 Q63.0 95.1 53.2 131.7 Q23.8 112.2 5.0 141.9 M181.9 6.4 Q143.8 30.6 168.7 68.2 Q122.0 80.7 128.7 128.7 Q80.7 122.0 68.2 168.7 Q30.6 143.8 6.4 181.9' fill='none' stroke='black' stroke-width='1.3'/%3E%3C/svg%3E") top left / contain no-repeat;
+}
+.fall-leaves .web.left  { left: 0; }
+.fall-leaves .web.right { right: 0; transform: scaleX(-1); }
+/* On a phone the two webs would meet in the middle and cover the top. */
+@media (max-width: 600px) {
+  .fall-leaves .web { width: 96px; height: 96px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fall-leaves > i { display: none; }
+  .fall-leaves .bat { display: none; }
+}
+
+/* ── the logo ──────────────────────────────────────────────────────────────
+   Uncropped (the stock eagle sits in a square tile, which would cut the
+   pumpkin's stem off). On the desktop the light comes from the
+   jack-o'-lantern: a soft glow behind the head, centred on it (34% across,
+   35% down the picture — measured from its orange pixels, not guessed) and
+   sized to it, fading to nothing well inside its own box so there's no edge
+   to see; only its brightness breathes, never its size. Around the whole
+   bird, a faint warm spill that follows its outline. */
+#wallpaper .eagle-wrap, #empty-state .eagle-wrap, .splash-icon, .logo, .header-icon, #overlay .ntp-logo {
+  border: none !important; background: none !important; overflow: visible !important;
+}
+#wallpaper .eagle-wrap { opacity: .85 !important; position: relative; isolation: isolate; }
+#wallpaper .eagle-wrap img, #empty-state .eagle-wrap img, .splash-icon img, .logo img, .header-icon img, #overlay .ntp-logo img {
+  object-fit: contain !important;
+  filter: drop-shadow(0 0 10px rgba(255, 140, 40, .16)) drop-shadow(0 2px 5px rgba(0, 0, 0, .4));
+}
+#wallpaper .eagle-wrap::before {
+  content: ''; position: absolute; z-index: -1; pointer-events: none;
+  left: calc(34% - 36px); top: calc(35% - 36px); width: 72px; height: 72px;
+  background: radial-gradient(closest-side, rgba(255, 176, 74, .55), rgba(255, 140, 40, .26) 45%,
+              rgba(255, 120, 30, .08) 75%, rgba(255, 120, 30, 0));
+  animation: pumpkin-light 6.1s ease-in-out infinite;
+}
+/* Brightness only, unevenly: a candle's breath. */
+@keyframes pumpkin-light {
+  0%   { opacity: .8; }
+  17%  { opacity: .95; }
+  33%  { opacity: .74; }
+  52%  { opacity: .9; }
+  68%  { opacity: .78; }
+  84%  { opacity: 1; }
+  100% { opacity: .8; }
+}
+.dot.live, .status-dot, #status-dot, .header-dot { background: var(--candle) !important; }
+
+::selection { background: rgba(255, 138, 31, .32); }
+:focus-visible { outline: 2px solid var(--accent) !important; outline-offset: 2px; }
+
+/* ── hay bales and gathered leaves ─────────────────────────────────────────
+   Resting on the top edge of the chat bar, centred under the logo: a pile of
+   leaves, two hay bales (a jack-o'-lantern on the right one), and another
+   pile — first in the layer, so the falling leaves pass in front. Hidden
+   where the window is too small for it. */
+.hw-scene {
+  position: absolute; left: 50%; bottom: 79px;             /* on the chat bar's top edge */
+  display: flex; align-items: flex-end;
+  transform: translateX(-50%) scale(1.2); transform-origin: 50% 100%;
+  opacity: .92;
+}
+.hw-scene > span { position: relative; display: block; flex: none; }
+.hw-scene .bale {
+  width: 92px; height: 46px; border-radius: 9px 9px 5px 5px;
+  background:
+    linear-gradient(90deg, rgba(70,45,10,.45), transparent 9%, transparent 91%, rgba(70,45,10,.45)),   /* rounded, shaded ends */
+    linear-gradient(90deg, transparent 26%, #6e4a1e 26% 29%, transparent 29% 71%, #6e4a1e 71% 74%, transparent 74%),
+    repeating-linear-gradient(173deg, rgba(255,240,170,.20) 0 2px, transparent 2px 5px, rgba(120,80,20,.22) 5px 6px, transparent 6px 9px),
+    repeating-linear-gradient(8deg, rgba(255,230,150,.14) 0 1px, transparent 1px 7px),
+    linear-gradient(#e2bd62, #c59a3c 60%, #a87f2e);
+  box-shadow: inset 0 3px 0 rgba(255,236,170,.35), inset 0 -5px 0 rgba(80,50,10,.35), 0 4px 10px rgba(0,0,0,.4);
+}
+.hw-scene .bale.one { margin-right: 8px; transform: rotate(-1.5deg); transform-origin: 50% 100%; }
+.hw-scene .bale.two { width: 98px; height: 50px; z-index: 1; }
+.hw-scene .pumpkin {
+  position: absolute; left: 50%; bottom: 100%; width: 38px; height: 30px; margin: 0 0 -3px -19px;
+  border-radius: 48% 48% 44% 44% / 56% 56% 44% 44%;
+  background:
+    radial-gradient(ellipse 30% 60% at 50% 50%, rgba(0,0,0,.12) 0 60%, transparent 62%),
+    radial-gradient(ellipse 30% 60% at 22% 52%, rgba(0,0,0,.10) 0 60%, transparent 62%),
+    radial-gradient(ellipse 30% 60% at 78% 52%, rgba(0,0,0,.10) 0 60%, transparent 62%),
+    radial-gradient(circle at 40% 32%, #ffae4a, #e86f12 60%, #b24d08);
+  box-shadow: 0 0 14px rgba(255, 140, 30, .35);
+}
+.hw-scene .pumpkin::before {                                   /* the stem */
+  content: ''; position: absolute; left: 50%; top: -6px; width: 5px; height: 8px; margin-left: -2px;
+  background: #4d5a24; border-radius: 2px 2px 1px 1px; transform: rotate(10deg);
+}
+.hw-scene .pumpkin .eye, .hw-scene .pumpkin .grin {           /* carved, lit from inside */
+  position: absolute; background: #ffd25e;
+  filter: drop-shadow(0 0 3px #ffb02e);
+  animation: jack-flicker 2.6s ease-in-out infinite alternate;
+}
+.hw-scene .pumpkin .eye { top: 8px; width: 8px; height: 7px; clip-path: polygon(50% 0, 100% 100%, 0 100%); }
+.hw-scene .pumpkin .eye.l { left: 8px; }
+.hw-scene .pumpkin .eye.r { right: 8px; }
+.hw-scene .pumpkin .grin {
+  left: 7px; right: 7px; top: 17px; height: 7px;
+  clip-path: polygon(0 0, 18% 30%, 32% 0, 50% 30%, 68% 0, 82% 30%, 100% 0, 88% 100%, 12% 100%);
+}
+@keyframes jack-flicker {
+  0% { opacity: .85; } 30% { opacity: 1; } 55% { opacity: .78; } 80% { opacity: .95; } 100% { opacity: .88; }
+}
+.hw-scene .leafpile { height: 40px; margin-bottom: -2px; }
+.hw-scene .leafpile.p1 { width: 70px; margin-right: -14px; z-index: 2; }
+.hw-scene .leafpile.p2 { width: 84px; margin-left: -16px; z-index: 2; }
+.hw-scene .leafpile > span {
+  position: absolute; width: var(--s); height: var(--s); background: var(--c); opacity: .95;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cpath d='M50 4 L56 24 L68 16 L64 36 L84 30 L72 48 L94 52 L72 60 L78 74 L58 68 L53 86 L53 98 L47 98 L47 86 L42 68 L22 74 L28 60 L6 52 L28 48 L16 30 L36 36 L32 16 L44 24 Z'/%3E%3C/svg%3E") center / contain no-repeat; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cpath d='M50 4 L56 24 L68 16 L64 36 L84 30 L72 48 L94 52 L72 60 L78 74 L58 68 L53 86 L53 98 L47 98 L47 86 L42 68 L22 74 L28 60 L6 52 L28 48 L16 30 L36 36 L32 16 L44 24 Z'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+.hw-scene .leafpile > span.o {
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cpath d='M50 6 C72 22 84 44 78 66 C74 80 62 88 52 90 L52 98 L48 98 L48 90 C38 88 26 80 22 66 C16 44 28 22 50 6 Z'/%3E%3C/svg%3E") center / contain no-repeat; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cpath d='M50 6 C72 22 84 44 78 66 C74 80 62 88 52 90 L52 98 L48 98 L48 90 C38 88 26 80 22 66 C16 44 28 22 50 6 Z'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+@media (max-width: 760px), (max-height: 600px) {
+  .hw-scene { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .hw-scene .pumpkin .eye, .hw-scene .pumpkin .grin { animation: none; }
+}
+
+/* ── on Home ───────────────────────────────────────────────────────────────
+   Home (the profile picker) has no chat bar for the bales to rest on, so
+   there they sit on a wide, gentle mound of late-autumn grass along the
+   bottom of the screen, bedded into it a little. Pages with neither —
+   Settings, the App Store — don't show them. Home is the page with
+   #users-grid; the chat, #input-area. */
+body:not(:has(#input-area)):not(:has(#users-grid)) .hw-scene { display: none; }
+body:has(#users-grid) .hw-scene { bottom: 40px; }
+body:has(#users-grid) .hw-scene::after {
+  content: ''; position: absolute; top: calc(100% - 7px); left: -110px; right: -110px; height: 48px;
+  border-radius: 50% 50% 0 0 / 30px 30px 0 0;
+  background:
+    repeating-linear-gradient(92deg, rgba(160, 190, 90, .10) 0 1px, transparent 1px 4px),
+    repeating-linear-gradient(86deg, rgba(20, 30, 10, .25) 0 1px, transparent 1px 6px),
+    radial-gradient(ellipse 70% 90% at 50% 0%, #56702f, #3c5322 55%, #283a17);
+  box-shadow: inset 0 3px 0 rgba(170, 200, 100, .18), 0 -3px 12px rgba(0,0,0,.3);
+}
+
+/* ── the app icons ─────────────────────────────────────────────────────────
+   Pumpkin and dusk-purple tiles; pointing at one lights it from below like a
+   candle and gives it a little shiver. */
+#icon-browser  { --tile-a: #3a2410; --tile-b: #1c1108; }
+#icon-files    { --tile-a: #2a1d3a; --tile-b: #140e1c; }
+#icon-settings { --tile-a: #2a2119; --tile-b: #15100c; }
+#icon-home     { --tile-a: #3d2208; --tile-b: #1e1104; }
+#icon-appstore { --tile-a: #241a33; --tile-b: #120d1a; }
+.app-icon.mcp-app:not(.letter) .app-tile, .mw-icon:not(.letter) { --tile-a: #2a2119; --tile-b: #15100c; }
+.app-tile { box-shadow: 0 8px 22px rgba(0,0,0,.45), inset 0 1px 0 rgba(255,194,74,.08) !important; }
+.app-icon:hover .app-tile {
+  animation: tile-shiver .5s ease-in-out, tile-candle 1.6s steps(1) infinite;
+}
+.app-icon.using:hover .app-tile { animation: usingPulse 1.6s ease-in-out infinite; }
+@keyframes tile-shiver {
+  0%, 100% { transform: translateY(-2px) rotate(0); }
+  20% { transform: translateY(-2px) rotate(-3deg); }
+  40% { transform: translateY(-2px) rotate(3deg); }
+  60% { transform: translateY(-2px) rotate(-2deg); }
+  80% { transform: translateY(-2px) rotate(1deg); }
+}
+@keyframes tile-candle {
+  0%   { box-shadow: 0 10px 26px rgba(255,138,31,.32), 0 8px 22px rgba(0,0,0,.45); }
+  30%  { box-shadow: 0 10px 30px rgba(255,170,60,.45), 0 8px 22px rgba(0,0,0,.45); }
+  55%  { box-shadow: 0 10px 22px rgba(255,120,20,.26), 0 8px 22px rgba(0,0,0,.45); }
+  80%  { box-shadow: 0 10px 28px rgba(255,160,50,.4),  0 8px 22px rgba(0,0,0,.45); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .app-icon:hover .app-tile, #wallpaper .eagle-wrap::before { animation: none; }
+}
+
+/* ── the places the stock theme hardcodes its lime ──────────────────────── */
+.header-icon, #empty-state .eagle-wrap, .splash-icon, #file-preview-bar { border-color: rgba(255, 138, 31, .22) !important; }
+#api-toggle-btn.enabled { border-color: rgba(255, 138, 31, .4) !important; }
+.user-avatar { background: #2b1708 !important; border-color: #5a3214 !important; }
+.tool-toggle:hover { border-color: rgba(255, 138, 31, .35) !important; }
+#upload-btn:active { background: rgba(255, 138, 31, .1) !important; }
+body::after { background: radial-gradient(ellipse 60% 50% at 50% 60%, rgba(255, 138, 31, .08) 0%, transparent 70%) !important; }
+.input-wrap input:focus { border-color: rgba(255, 138, 31, .55) !important; box-shadow: 0 0 0 3px rgba(255, 138, 31, .12) !important; }
+.signin:not(.past) { border-color: rgba(255, 138, 31, .35) !important; border-left-color: var(--accent) !important; background: #22140a !important; }
+.signin .approval-btn.primary, .signin .approval-btn.primary:hover { color: #1a0e04 !important; }
+
+/* ── the desktop ────────────────────────────────────────────────────────── */
+#topbar { background: rgba(17, 12, 10, .84) !important; }
+#input-area { background: rgba(25, 18, 14, .88) !important; border-color: #2f2219 !important; }
+#user-input { background: rgba(17, 12, 10, .7) !important; }
+#user-input:focus { border-color: var(--border-bright) !important; }
+#send-btn:disabled { background: #2c2018 !important; }
+.app-icon:focus-visible { border-color: rgba(255, 138, 31, .4) !important; }
+.app-icon.selected { background: rgba(255, 138, 31, .07) !important; border-color: rgba(255, 138, 31, .22) !important; }
+.app-icon.selected .app-label { background: rgba(255, 138, 31, .9) !important; color: #1a0e04 !important; }
+.task.active { border-color: rgba(255, 138, 31, .25) !important; background: rgba(255, 138, 31, .06) !important; }
+.win { border-color: #2c2018 !important; }
+.win.focused { border-color: #45321f !important;
+  box-shadow: 0 28px 70px rgba(0,0,0,.6), 0 0 0 1px rgba(0,0,0,.35), 0 0 0 1px rgba(255, 194, 74, .07) inset !important; }
+.win-bar { background: linear-gradient(#1c140f, #150f0b) !important; }
+.wl { background: #33261c !important; }
+.win.focused .wl.close, .win-lights:hover .wl.close { background: #ff6b6b !important; }
+.win.focused .wl.min,   .win-lights:hover .wl.min   { background: #ffc24a !important; }
+.win.focused .wl.max,   .win-lights:hover .wl.max   { background: #8b5cf6 !important; }
+#win-agent .win-body { background: #0c0806 !important; }
+.ab-scan { background: linear-gradient(to bottom, transparent, rgba(255, 138, 31, .09) 70%, rgba(255, 138, 31, .35) 99%, transparent) !important; }
+.message.user .bubble { border-color: #5a3214 !important; color: #fdeee0 !important; }
+#file-preview { background: #2b1708 !important; border-color: #5a3214 !important; }
+#file-preview-bar { background: rgba(255, 138, 31, .08) !important; }
+#file-preview-name { color: #fdeee0 !important; }
+.app-icon.using .app-tile { box-shadow: 0 0 0 1px rgba(255,138,31,.55), 0 0 22px 3px rgba(255,138,31,.4), 0 8px 22px rgba(0,0,0,.45); }
+@keyframes usingPulse {
+  0%, 100% { box-shadow: 0 0 0 1px rgba(255,138,31,.55), 0 0 14px 1px rgba(255,138,31,.3), 0 8px 22px rgba(0,0,0,.45); }
+  50%      { box-shadow: 0 0 0 1px rgba(255,138,31,.8),  0 0 28px 6px rgba(255,138,31,.5), 0 8px 22px rgba(0,0,0,.45); }
+}
+.app-icon.using .app-tile::before {
+  background: conic-gradient(from var(--ring), transparent 0 50%, rgba(139,92,246,.3) 62%, var(--accent) 80%, #ffd27a 84%, transparent 90%) !important;
+}
+.mw.using .mw-icon { box-shadow: 0 0 0 1px rgba(255,138,31,.6), 0 0 24px 4px rgba(255,138,31,.4) !important; }
+.mw-seg button.on-btn.active { color: #1a0e04 !important; }
+.mw-seg button.off-btn.active { background: #33261c !important; }
+
+/* ── the App Store ──────────────────────────────────────────────────────── */
+.ico { background: linear-gradient(160deg, #2a2119, #15100c) !important; }
+.app:hover { border-color: var(--border-bright) !important; }
+.badge.free { border-color: rgba(255,138,31,.25) !important; }
+.badge.local { color: #c4b0f5 !important; border-color: rgba(139,92,246,.3) !important; }
+button.primary, .chip.active, .seg button.active, .state.on { color: #1a0e04 !important; }
+.app-foot button.primary:hover, #c-submit:hover, #s-submit:hover { background: #ffa04a !important; }
+.row.flash { box-shadow: 0 0 0 3px rgba(255,138,31,.12) !important; }
+.sheet { border-color: var(--border-bright) !important; }
+
+/* ── the Browser app ────────────────────────────────────────────────────── */
+.tbtn.on { background: rgba(255, 138, 31, .12) !important; }
+.omni:hover { background: #150f0b !important; }
+#note { background: #22140a !important; border-bottom-color: #4a2a10 !important; color: #fdeee0 !important; }
+#overlay { background: radial-gradient(ellipse at 50% 40%, #19120e, var(--bg) 70%) !important; }
+#msg:not(.err) { background: #17100c !important; color: #e9ddd0 !important; }
+#menu { background: #17100c !important; border-color: #45321f !important; }
+#menu .menu-sec + .menu-sec { border-top-color: #2c2018 !important; }
+#domains .chip { background: #0d0907 !important; }
+#domains .chip .dot { background: #2c2018 !important; color: #d8c8b8 !important; }
+.take-btn:hover:not(:disabled) { background: rgba(255, 138, 31, .12) !important; }
+.take-btn.on, .take-btn.on:hover:not(:disabled) { background: var(--accent) !important; color: #1a0e04 !important; }
+body.watching .viewport { box-shadow: inset 0 0 0 2px rgba(255, 138, 31, .28) !important; }
+body.driving .viewport  { box-shadow: inset 0 0 0 2px var(--accent) !important; }
+
+
+/* ── the sidebar layout (FreeClaw UI overhaul, PR #45) ────────────────
+   FreeClaw's pages moved to a sidebar layout with one set of design tokens
+   that follows the system's light or dark setting. This theme is dark
+   whatever the system says, so every token the new pages read is pinned
+   here; and the rules above that styled the old desktop (icon tiles on a
+   wallpaper, a glass menu bar) are walked back where they'd misfire. */
+:root {
+  color-scheme: dark !important;
+  --sidebar:       #150f0c !important;
+  --surface-3:     #2a1f17 !important;
+  --border-strong: #45321f !important;
+  --text-2:        #cdbcab !important;
+  --accent-text:   var(--accent) !important;
+  --accent-ink:    #1a0e04 !important;
+  --accent-soft:   rgba(255, 138, 31, .13) !important;
+  --accent-line:   rgba(255, 138, 31, .38) !important;
+  --user-bg:       #3a1f0a !important;
+  --user-text:     #fdeee0 !important;
+  --agent-bg:      var(--surface-2) !important;
+  --code-bg:       #0d0907 !important;
+  --code-text:     #ffd9b0 !important;
+  --err-soft:      rgba(255, 107, 107, .12) !important;
+  --scrim:         rgba(0, 0, 0, .55) !important;
+  --shadow-sm:     0 1px 2px rgba(0, 0, 0, .45) !important;
+  --shadow-lg:     0 24px 64px rgba(0, 0, 0, .6), 0 0 0 1px rgba(0, 0, 0, .4) !important;
+}
+::selection { background: rgba(255, 138, 31, .3); }
+
+/* Sidebar rows: small glyphs, no tiles — none of the desktop's tile shadows,
+   shivers, glows or running rings. In use is the row's own dot. */
+.app-tile, .app-icon:hover .app-tile, .app-icon.using .app-tile, .app-icon.using:hover .app-tile {
+  box-shadow: none !important; animation: none !important; transform: none !important;
+}
+.app-icon.mcp-app .app-tile { box-shadow: 0 0 0 1px var(--border) !important; }
+.app-icon.mcp-app.letter .app-tile { box-shadow: none !important; }
+.app-icon.using .app-tile::before { display: none !important; }
+.app-icon.selected .app-label { background: none !important; color: inherit !important; }
+.mw.using .mw-icon { box-shadow: 0 0 0 2px var(--accent), 0 0 0 7px var(--accent-soft) !important; }
+
+/* The composer is one field now, not a box in a box. */
+#input-area { background: var(--surface) !important; border-color: var(--border-strong) !important; }
+#user-input, #user-input:focus { background: transparent !important; border: none !important; }
+#send-btn:disabled { background: var(--surface-3) !important; }
+.message.user .bubble { color: var(--user-text) !important; }
+#file-preview { background: var(--surface-2) !important; border-color: var(--border) !important; }
+#file-preview-name { color: var(--text) !important; }
+
+/* Avatars are accent-filled with dark initials; the old rule made them dark
+   on dark. */
+.user-avatar, .avatar { background: var(--accent) !important; color: var(--accent-ink) !important; border: none !important; }
+
+/* Window chrome and the header take the theme's surfaces. */
+.win, .win.focused { border-color: var(--border-strong) !important; box-shadow: var(--shadow-lg) !important; }
+.win-bar { background: var(--surface-2) !important; }
+.wl { background: var(--border-strong) !important; }
+#topbar { background: color-mix(in srgb, var(--bg) 82%, transparent) !important; backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); }
+.task.active { background: var(--surface-2) !important; border-color: var(--border) !important; }
+
+/* Logos: the theme's own artwork, uncropped, wherever the new pages put it. */
+.sb-logo, #wallpaper .eagle-wrap, .hello img, .header-icon, .overlay .ntp-logo {
+  box-shadow: none !important; background: none !important; overflow: visible !important; border-radius: 0 !important;
+}
+.sb-logo img, .hello img { object-fit: contain !important; }
+#wallpaper .eagle-wrap { opacity: 1 !important; }
+
+/* The falling layer sits behind the page: the chat's main column and the
+   home page let it show through, as the old desktop did. */
+#desktop { background: transparent !important; }
+#sidebar { background: color-mix(in srgb, var(--sidebar) 94%, transparent) !important; }
+.profiles, #settings-link { background: color-mix(in srgb, var(--surface) 94%, transparent) !important; }
+html, body { background: var(--bg) !important; }
+
+/* The scene rests on the chat bar, which is centred in the column beside the
+   sidebar now, not in the window, and sits a little higher. */
+body:has(#input-area) .hw-scene { bottom: 92px; }
+@media (min-width: 900px) {
+  body:has(#sidebar) .hw-scene { left: calc(50% + var(--sidebar-w, 264px) / 2); }
+}
+@media (max-width: 760px), (max-height: 600px) {
+  .hw-scene { display: none !important; }
+}
+
+/* The message box shows it has focus by its own border (#input-area:focus-within); the
+   :focus-visible ring above drew a second, red box inside it (2026-12-11). */
+#user-input:focus-visible { outline: none !important; }
+
+/* The scene rests on the chat bar, and once the chat has messages the newest ones scroll
+   down behind it and its pictures covered their text (2026-12-11): it shows on an empty
+   chat only. */
+body:has(#messages .message) .hw-scene { display: none !important; }
