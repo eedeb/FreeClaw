@@ -32,6 +32,9 @@ import src.responses_api as responses_api
 import src.anthropic_api as anthropic_api
 import src.thinking as thinking
 import src.premium as premium
+import src.tool_universe as tool_universe
+import src.turn_tools as turn_tools
+import src.advisor_hide as advisor_hide
 import src.scraper as scraper
 import src.session as sessions
 import src.shell as shell
@@ -7050,3 +7053,14 @@ def _premium_parent_dir(name):
 
 # The Terra button (src/premium.py): whether each turn is on the premium model.
 premium.install(_sys.modules[__name__], parent_dir=_premium_parent_dir)
+
+
+# Which MCP servers a conversation carries (src/tool_universe.py): Jev decides
+# on its first message, and the set only ever grows, so the cache survives.
+tool_universe.install(_sys.modules[__name__], jev)
+
+# Tools every routed turn gets (files, memory, spawn_subagent) and add_context
+# bounded per turn (src/turn_tools.py); a reply the advisor replaced, hidden on
+# the page (src/advisor_hide.py).
+turn_tools.install(_sys.modules[__name__])
+advisor_hide.install(_sys.modules[__name__], jev, advisor)
