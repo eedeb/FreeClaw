@@ -75,7 +75,13 @@ def _app_entries(user):
     driving the browser from a script)."""
     import src.agent as agent
     return {name: entry for name, entry in agent.registry_for(user).items()
-            if not (entry.get("server") or {}).get("builtin")}
+            if not _builtin(entry.get("server") or {})}
+
+
+def _builtin(server):
+    """FreeClaw's own servers; connected apps (src/composio_apps.py) carry the
+    flag only so Settings doesn't offer to delete them."""
+    return bool(server.get("builtin")) and not server.get("composio_apps")
 
 
 def find(entries, tool):

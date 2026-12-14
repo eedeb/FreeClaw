@@ -315,6 +315,39 @@ def refusal(reason, actions, feedback=""):
             "done, and stop. Do not retry it, reword it, or try another way unless they ask.")
 
 
+# Composio's remote workbench and bash run code in Composio's cloud, outside
+# these checks. Where the Developer app runs code (with these checks on every
+# app call: workbench_check below), they're refused and the agent is sent there.
+REMOTE_CODE = ("COMPOSIO_REMOTE_WORKBENCH", "COMPOSIO_REMOTE_BASH_TOOL")
+REMOTE_OFF = ("This was NOT done: Composio's remote workbench is switched off here. Write the code in the "
+              "Developer app and run it with run instead: `import freeclaw_tools as ft` there gives "
+              "ft.call(tool, arguments) for the connected apps.")
+remote_code_off = lambda: False                          # noqa: E731 — set by src/agent.py
+
+
+def workbench_check(user, entry, arguments):
+    """For src/workbench.py's CHECKS: code a run starts can't do what this user
+    would be asked about (or has switched off). Those are tool calls the agent
+    makes itself, where the person is asked. A refusal sentence, or None."""
+    actions = actions_for(entry.get("server") or {}, entry.get("tool"), arguments)
+    if not actions:
+        return None
+    import src.sensitive_data as sensitive_data
+    if any(a.get("kind") == "send" for a in actions):
+        tier, what = sensitive_data.check(arguments)
+        if tier:
+            return (f"Not done from code ({_labels(actions)}): it has {what} in it. "
+                    "Make it a tool call of your own instead, where the user decides.")
+    level = verdict(load(user), actions)
+    if level == NEVER:
+        return refusal(NEVER, actions)
+    if level == ASK:
+        return (f"Not done from code ({_labels(actions)}): the user's Settings → Permissions say to ask "
+                "them first, and code can't ask. Make this step a tool call of your own instead, "
+                "where they're asked.")
+    return None
+
+
 COMPOSIO_BROWSER_PREFIX = "BROWSER_TOOL_"
 COMPOSIO_BROWSER_REFUSAL = (
     "This was NOT done: Composio's browser (BROWSER_TOOL_*) is a separate browser with none of "
@@ -465,6 +498,9 @@ def install(agent, approvals, held=None, user_dir_of=None, log=None):
             return
         if not approvals.is_interactive():
             plain_email_fetch(entry["tool"], args)
+        if str(entry["tool"]).upper() in REMOTE_CODE and remote_code_off():
+            args[REFUSED] = REMOTE_OFF
+            return
         refused = composio_browser_refusal(entry["tool"], args)
         if refused and has_own_browser():
             args[REFUSED] = refused
