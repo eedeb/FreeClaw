@@ -22,6 +22,8 @@ import src.tool_universe as tool_universe
 import src.composio_apps as composio_apps
 import src.app_permissions as app_permissions
 import src.held_actions as held_actions
+import src.video_calls as video_calls
+import src.call_camera as call_camera
 import src.themes as themes
 import src.routines as routines
 import src.session as sessions
@@ -3333,6 +3335,11 @@ composio_apps.install_ui(app, lambda: current_user(), lambda: logged_in(),
 # (src/app_permissions.py, src/held_actions.py).
 app_permissions.install_routes(app, lambda: logged_in(), lambda: current_user(), user_exists)
 held_actions.install_routes(app, lambda: logged_in(), lambda: current_user(), user_exists, user_dir)
+
+# Video calls with your agent (/call, src/video_calls.py), and take_picture on
+# them (src/call_camera.py).
+video_calls.install(app, lambda: logged_in(), lambda: current_user())
+call_camera.install(app, agent, lambda: logged_in(), lambda: current_user())
 
 
 @app.route('/api/premium', methods=['GET', 'POST'])
