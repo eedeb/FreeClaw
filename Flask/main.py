@@ -20,6 +20,7 @@ import src.quick_setup as quick_setup
 import src.premium as premium
 import src.tool_universe as tool_universe
 import src.composio_apps as composio_apps
+import src.host_provides as host_provides
 import src.app_permissions as app_permissions
 import src.held_actions as held_actions
 import src.video_calls as video_calls
@@ -3259,6 +3260,8 @@ def api_quick_setup():
 def _apply_theme(resp):
     if resp.mimetype != 'text/html' or resp.direct_passthrough or resp.status_code >= 300:
         return resp
+    if host_provides.provided('themes'):
+        return resp
     try:
         body = resp.get_data(as_text=True)
         themed = themes.render(body)
@@ -3317,7 +3320,15 @@ def api_theme():
 
 
 # The chat page's MCP switches show the conversation's own list (src/tool_universe.py).
-tool_universe.install_ui(app, STATIC_DIR, lambda: current_user(), lambda: logged_in())
+# A host's own versions of some features stand in for FreeClaw's (src/host_provides.py);
+# the pages ask with host_provides('<name>').
+@app.context_processor
+def _host_provides_context():
+    return {'host_provides': host_provides.provided}
+
+
+if not host_provides.provided('tool_universe'):
+    tool_universe.install_ui(app, STATIC_DIR, lambda: current_user(), lambda: logged_in())
 
 
 # Connected apps: Composio's apps in the App Store on the install's own key, as
@@ -3328,18 +3339,21 @@ def _write_composio_env(updates):
     agent.invalidate_tools()
 
 
-composio_apps.install_ui(app, lambda: current_user(), lambda: logged_in(),
-                         write_env=_write_composio_env, release=mcp_client.release)
+if not host_provides.provided('composio'):
+    composio_apps.install_ui(app, lambda: current_user(), lambda: logged_in(),
+                             write_env=_write_composio_env, release=mcp_client.release)
 
 # Settings → Permissions, and the steps a scheduled run kept for you
 # (src/app_permissions.py, src/held_actions.py).
-app_permissions.install_routes(app, lambda: logged_in(), lambda: current_user(), user_exists)
-held_actions.install_routes(app, lambda: logged_in(), lambda: current_user(), user_exists, user_dir)
+if not host_provides.provided('permissions'):
+    app_permissions.install_routes(app, lambda: logged_in(), lambda: current_user(), user_exists)
+    held_actions.install_routes(app, lambda: logged_in(), lambda: current_user(), user_exists, user_dir)
 
 # Video calls with your agent (/call, src/video_calls.py), and take_picture on
 # them (src/call_camera.py).
-video_calls.install(app, lambda: logged_in(), lambda: current_user())
-call_camera.install(app, agent, lambda: logged_in(), lambda: current_user())
+if not host_provides.provided('video_calls'):
+    video_calls.install(app, lambda: logged_in(), lambda: current_user())
+    call_camera.install(app, agent, lambda: logged_in(), lambda: current_user())
 
 
 @app.route('/api/premium', methods=['GET', 'POST'])
