@@ -70,7 +70,7 @@ STEP_CAPS = {KNOW_TITLE: 14}
 STEP_CAP = 10
 PING_STEP_CAP = 20
 CAP_TEXT = "Not run: this scheduled run has used its {cap} steps. Write the reply now with what you've found."
-PIN_GROUPS = ("mcp:Composio", "search")
+PIN_GROUPS = ("mcp:Composio", "mcp:Composio apps", "search")   # src/composio_apps.py
 MEMORY_MARK = "\U0001F9E0 "          # a reply that starts with it is shown as a card (chat.html)
 
 _ROUTINE = re.compile(r"Routine: ([^.\n]{1,60})\.")

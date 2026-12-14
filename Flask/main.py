@@ -19,6 +19,7 @@ import src.mcp_catalog as mcp_catalog
 import src.quick_setup as quick_setup
 import src.premium as premium
 import src.tool_universe as tool_universe
+import src.composio_apps as composio_apps
 import src.themes as themes
 import src.routines as routines
 import src.session as sessions
@@ -3190,7 +3191,8 @@ def api_set_jev():
 def api_quick_setup_state():
     if not logged_in():
         return jsonify({'error': 'Unauthorized'}), 401
-    return jsonify(quick_setup.status(_read_env(), agent.read_providers(), jev.api_key()))
+    return jsonify({**quick_setup.status(_read_env(), agent.read_providers(), jev.api_key()),
+                    'composio': composio_apps.enabled()})
 
 
 @app.route('/api/quick-setup', methods=['POST'])
@@ -3207,6 +3209,9 @@ def api_quick_setup():
         jev_key = str(data.get('jev_key') or '').strip()
         if jev_key:
             jev_key = quick_setup.clean_key(jev_key, 'Jev')
+        composio_key = str(data.get('composio_key') or '').strip()
+        if composio_key:
+            composio_key = quick_setup.clean_key(composio_key, 'Composio')
     except quick_setup.SetupError as e:
         return jsonify({'error': str(e)}), 400
     # Both keys tried before anything is saved: a typo is caught here, not as
@@ -3218,6 +3223,10 @@ def api_quick_setup():
         ok, message = jev.check_key(jev_key)
         if not ok:
             return jsonify({'error': message}), 400
+    if composio_key:
+        ok, message = composio_apps.check_key(composio_key)
+        if not ok:
+            return jsonify({'error': message}), 400
     try:
         with config_lock:
             providers, env, vision = quick_setup.plan(preset, key, agent.read_providers())
@@ -3226,13 +3235,16 @@ def api_quick_setup():
             updates[agent._VISION_PROVIDER_KEY] = vision
             if jev_key:
                 updates[jev.ENV_KEY] = jev_key
+            if composio_key:
+                updates[composio_apps.KEY_ENV] = composio_key
             _write_env(updates)
     except quick_setup.SetupError as e:
         return jsonify({'error': str(e)}), 400
     except Exception as e:
         return _log_and_error(e, message=str(e))
     agent.invalidate_tools()
-    return jsonify({'ok': True, **quick_setup.status(_read_env(), agent.read_providers(), jev.api_key())})
+    return jsonify({'ok': True, **quick_setup.status(_read_env(), agent.read_providers(), jev.api_key()),
+                    'composio': composio_apps.enabled()})
 
 
 # ── THEMES AND THE EAGLE (src/themes.py) ────────────────────
@@ -3302,6 +3314,18 @@ def api_theme():
 
 # The chat page's MCP switches show the conversation's own list (src/tool_universe.py).
 tool_universe.install_ui(app, STATIC_DIR, lambda: current_user(), lambda: logged_in())
+
+
+# Connected apps: Composio's apps in the App Store on the install's own key, as
+# one "Composio" MCP server per user beside every other (src/composio_apps.py).
+def _write_composio_env(updates):
+    with config_lock:
+        _write_env(updates)
+    agent.invalidate_tools()
+
+
+composio_apps.install_ui(app, lambda: current_user(), lambda: logged_in(),
+                         write_env=_write_composio_env, release=mcp_client.release)
 
 
 @app.route('/api/premium', methods=['GET', 'POST'])

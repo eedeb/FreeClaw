@@ -7081,3 +7081,8 @@ citation_marks.install(_sys.modules[__name__])
 # and how a scheduled run is kept on track (src/routine_runs.py).
 import src.routines as _routines  # noqa: E402
 routine_runs.install(_sys.modules[__name__], _routines)
+
+# Connected apps: each user's Composio session is an MCP server in their list
+# (src/composio_apps.py); every other server stays as it is.
+import src.composio_apps as _composio_apps  # noqa: E402
+_composio_apps.install(mcp_client)
