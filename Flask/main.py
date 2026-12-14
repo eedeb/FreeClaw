@@ -18,6 +18,7 @@ import src.mcp_client as mcp_client
 import src.mcp_catalog as mcp_catalog
 import src.quick_setup as quick_setup
 import src.premium as premium
+import src.tool_universe as tool_universe
 import src.routines as routines
 import src.session as sessions
 import src.side_questions as side_questions
@@ -3231,6 +3232,10 @@ def api_quick_setup():
         return _log_and_error(e, message=str(e))
     agent.invalidate_tools()
     return jsonify({'ok': True, **quick_setup.status(_read_env(), agent.read_providers(), jev.api_key())})
+
+
+# The chat page's MCP switches show the conversation's own list (src/tool_universe.py).
+tool_universe.install_ui(app, STATIC_DIR, lambda: current_user(), lambda: logged_in())
 
 
 @app.route('/api/premium', methods=['GET', 'POST'])
