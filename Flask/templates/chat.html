@@ -2854,7 +2854,8 @@
 
     const head = document.createElement('div');
     head.className = 'approval-head';
-    head.textContent = evt.where ? `run this command in ${evt.where}?` : 'run this command?';
+    head.textContent = evt.kind === 'action' ? (evt.title || 'allow this?')   // src/app_permissions.py
+      : evt.where ? `run this command in ${evt.where}?` : 'run this command?';
 
     const cmd = document.createElement('div');
     cmd.className = 'tool-code';
@@ -2867,13 +2868,15 @@
     note.className = 'approval-note';
     note.textContent = 'Always-allow applies to you only, on this machine. '
       + 'Manage saved rules in Settings → Bash Approvals.';
+    if (evt.kind === 'action') note.textContent = 'Always allow remembers this action for this agent. '
+      + 'Change it in Settings → Permissions.';
 
     // "Always allow this exact command" is offered for anything; the broader
     // program-level rule only when the server says the command is simple
     // enough for one to be safe (evt.program is null otherwise).
     const choices = [
       { decision: 'once', label: 'allow once' },
-      { decision: 'always_exact', label: 'always allow this command' },
+      { decision: 'always_exact', label: evt.kind === 'action' ? 'always allow this' : 'always allow this command' },
     ];
     if (evt.program) {
       choices.push({ decision: 'always_program', label: `always allow all "${evt.program}" commands` });
@@ -5227,5 +5230,6 @@
 
 </script>
 {% include "_reactions.html" %}
+{% include "_held_actions.html" %}
 </body>
 </html>

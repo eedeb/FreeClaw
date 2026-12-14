@@ -314,6 +314,7 @@
     <a href="#terra">Terra</a>
     <a href="#theme">Theme</a>
     <a href="#mcp">MCP servers</a>
+    <a href="#permissions">Permissions</a>
     <a href="#approvals">Approvals</a>
     <a href="#environment">Environment</a>
     <a href="#update-section" id="sec-nav-update" hidden>Update</a>
@@ -434,6 +435,26 @@
       <input id="theme-word" placeholder="Name on screen (default: FreeClaw)" maxlength="40" autocomplete="off" spellcheck="false"/>
       <button id="theme-save" class="primary">Save theme</button>
       <div id="theme-msg" class="msg"></div>
+    </div>
+  </section>
+
+  <!-- ── PERMISSIONS ── (src/app_permissions.py) -->
+  <section id="permissions">
+    <div class="sec-head"><h2>Permissions</h2></div>
+    <div class="sec-desc">What your agent may do in the apps you added (connected apps and MCP servers you installed)
+      without asking. Reading is always allowed; FreeClaw's own tools (the browser, files) aren't affected. A scheduled
+      task can't ask, so a step it needs you for waits in the chat until you say go ahead. Whatever's set here, a card
+      or Social Security number is never sent, and bank, ID or health details are asked about.</div>
+    <div class="form">
+      <div class="form-label">For the agent <b id="perm-user">…</b></div>
+      <div class="grid2">
+        <label><div class="form-label"><b>Sending</b> to other people (email, messages, posts, invites)</div>
+          <select id="perm-send"><option value="allow">Allowed</option><option value="ask">Ask me first</option><option value="never">Never</option></select></label>
+        <label><div class="form-label"><b>Changing</b> things (events, files, pages, drafts, deleting)</div>
+          <select id="perm-change"><option value="allow">Allowed</option><option value="ask">Ask me first</option><option value="never">Never</option></select></label>
+      </div>
+      <div id="perm-allowed"></div>
+      <div id="perm-msg" class="msg"></div>
     </div>
   </section>
 
@@ -997,6 +1018,39 @@
     } catch (e) { showMsg(msg, e.message, false); }
   });
   loadTerra().catch(() => {});
+
+  // ── Permissions (/api/permissions) ──
+  function drawPermissions(d) {
+    $('perm-user').textContent = d.user || '';
+    $('perm-send').value = d.send; $('perm-change').value = d.change;
+    const box = $('perm-allowed'); box.innerHTML = '';
+    if (!(d.allowed || []).length) return;
+    const h = document.createElement('div'); h.className = 'form-label';
+    h.textContent = 'Always allowed (chosen on an approval card):'; box.appendChild(h);
+    d.allowed.forEach(k => {
+      const row = document.createElement('div'); row.className = 'form-check';
+      const name = document.createElement('span'); name.className = 'mono'; name.textContent = k;
+      const x = document.createElement('button'); x.type = 'button'; x.className = 'small'; x.textContent = 'remove';
+      x.onclick = () => savePermissions({ forget: k });
+      row.append(name, x); box.appendChild(row);
+    });
+  }
+  async function loadPermissions() {
+    const res = await fetch('/api/permissions');
+    if (res.ok) drawPermissions(await res.json());
+  }
+  async function savePermissions(body) {
+    const msg = $('perm-msg');
+    try {
+      const res = await fetch('/api/permissions', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(d.error || `Error ${res.status}`);
+      drawPermissions(d); showMsg(msg, 'Saved.', true);
+    } catch (e) { showMsg(msg, e.message, false); }
+  }
+  $('perm-send').addEventListener('change', e => savePermissions({ send: e.target.value }));
+  $('perm-change').addEventListener('change', e => savePermissions({ change: e.target.value }));
+  loadPermissions().catch(() => {});
 
   // ── Theme (/api/theme) ──
   async function loadTheme() {

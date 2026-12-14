@@ -20,6 +20,8 @@ import src.quick_setup as quick_setup
 import src.premium as premium
 import src.tool_universe as tool_universe
 import src.composio_apps as composio_apps
+import src.app_permissions as app_permissions
+import src.held_actions as held_actions
 import src.themes as themes
 import src.routines as routines
 import src.session as sessions
@@ -3326,6 +3328,11 @@ def _write_composio_env(updates):
 
 composio_apps.install_ui(app, lambda: current_user(), lambda: logged_in(),
                          write_env=_write_composio_env, release=mcp_client.release)
+
+# Settings → Permissions, and the steps a scheduled run kept for you
+# (src/app_permissions.py, src/held_actions.py).
+app_permissions.install_routes(app, lambda: logged_in(), lambda: current_user(), user_exists)
+held_actions.install_routes(app, lambda: logged_in(), lambda: current_user(), user_exists, user_dir)
 
 
 @app.route('/api/premium', methods=['GET', 'POST'])
