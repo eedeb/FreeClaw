@@ -7118,3 +7118,8 @@ _app_permissions.remote_code_off = lambda: not dev_server.disabled()
 import src.composio_helpers as _composio_helpers  # noqa: E402
 _composio_helpers.install(_sys.modules[__name__], mcp_client,
                           log=lambda m: logger.info("composio: %s", m))
+
+# watch_video: a link or a file, its details, what's said and frames you can see
+# (src/watch_video.py); decoding in bubblewrap's walls where there is bwrap.
+import src.watch_video as _watch_video  # noqa: E402
+_watch_video.install(_sys.modules[__name__], log=lambda m: logger.info("video: %s", m))
