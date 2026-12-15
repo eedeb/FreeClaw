@@ -186,7 +186,20 @@ def for_user(server, user):
     # would show each of them the others' browsing.
     env = {**(server.get("env") or {}), "FC_BROWSER_USER": user.strip(),
            "FC_BROWSER_STORAGE_STATE": path}
+    # Where its download tool saves: this user's own files (the folder their file tools read).
+    files = _browser_downloads(user)
+    if files:
+        env["FC_BROWSER_DOWNLOAD_DIR"] = files
     return {**server, "env": env}
+
+
+def _browser_downloads(user):
+    """`user`'s files folder, or "" for a name that isn't one path segment."""
+    user = (user or "").strip()
+    if not prefs_path(user):
+        return ""
+    # A sub-agent's files are its main agent's (the same folder as its Developer one).
+    return os.path.join(STATIC_ROOT, _workspace_owner(user), "files")
 
 
 def _workspace_owner(user):
