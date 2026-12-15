@@ -1322,6 +1322,28 @@
     .ctx-row-meta { flex-shrink: 0; font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
     #ctx-list-empty, #ctx-binary { font-size: 13px; color: var(--muted); line-height: 1.6; padding: 20px 18px; }
     #ctx-file-view { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+    /* A Markdown file, rendered. The text is still there under "edit". */
+    #ctx-md { flex: 1; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch;
+      padding: 16px 20px 24px; font-size: 14px; line-height: 1.65; overflow-wrap: anywhere; }
+    #ctx-md > :first-child { margin-top: 0; }
+    #ctx-md p { margin: 0 0 .8em; }
+    #ctx-md h1, #ctx-md h2, #ctx-md h3, #ctx-md h4, #ctx-md h5, #ctx-md h6 { font-weight: 650; margin: 1.2em 0 .45em; letter-spacing: -0.01em; line-height: 1.3; }
+    #ctx-md h1 { font-size: 1.45em; } #ctx-md h2 { font-size: 1.25em; } #ctx-md h3 { font-size: 1.1em; }
+    #ctx-md h4, #ctx-md h5, #ctx-md h6 { font-size: 1em; }
+    #ctx-md code { font-family: var(--mono); font-size: .86em; background: var(--surface-3); padding: 1px 5px; border-radius: 5px; }
+    #ctx-md pre { background: var(--code-bg); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; overflow-x: auto; margin: .8em 0; }
+    #ctx-md pre code { background: none; padding: 0; color: var(--code-text); font-size: .84em; }
+    #ctx-md ul, #ctx-md ol { padding-left: 22px; margin: .4em 0 .8em; }
+    #ctx-md li { margin-bottom: 3px; }
+    #ctx-md blockquote { border-left: 3px solid var(--accent-line); padding-left: 12px; color: var(--text-2); margin: .8em 0; }
+    #ctx-md a { color: var(--accent-text); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+    #ctx-md table { border-collapse: collapse; margin: .8em 0; font-size: .93em; display: block; overflow-x: auto; }
+    #ctx-md th, #ctx-md td { border: 1px solid var(--border-strong); padding: 5px 9px; text-align: left; }
+    #ctx-md hr { border: none; border-top: 1px solid var(--border-strong); margin: 1.2em 0; }
+    #ctx-md img { max-width: 100%; height: auto; border-radius: 8px; }
+    #ctx-mode { background: none; border: 1px solid var(--border); border-radius: 8px; color: var(--text-2);
+      font-size: 13px; padding: 6px 12px; cursor: pointer; flex-shrink: 0; }
+    #ctx-mode:hover { background: var(--surface-2); }
     #ctx-image-wrap {
       flex: 1;
       min-height: 0;
@@ -1823,12 +1845,14 @@
         <div id="ctx-file-view" hidden>
           <textarea id="ctx-text" spellcheck="false" autocapitalize="off" autocorrect="off"
                     placeholder="Loading…" hidden></textarea>
+          <div id="ctx-md" hidden></div>
           <div id="ctx-image-wrap" hidden><img id="ctx-image" alt=""/><video id="ctx-video" controls playsinline preload="metadata" hidden></video><audio id="ctx-audio" controls preload="metadata" hidden></audio></div>
           <div id="ctx-binary" hidden></div>
         </div>
 
         <div class="ctx-foot">
           <span id="ctx-status"></span>
+          <button id="ctx-mode" hidden></button>
           <button id="ctx-delete" hidden>delete</button>
           <button id="ctx-save" hidden>save</button>
         </div>
@@ -3831,6 +3855,8 @@
   }
   const ctxBinary    = document.getElementById('ctx-binary');
   const ctxSave      = document.getElementById('ctx-save');
+  const ctxMd        = document.getElementById('ctx-md');
+  const ctxModeBtn   = document.getElementById('ctx-mode');
   const ctxDelete    = document.getElementById('ctx-delete');
   const ctxStatus    = document.getElementById('ctx-status');
   const ctxUserEl    = document.getElementById('ctx-user');
@@ -3910,6 +3936,10 @@
     ctxBack.hidden = listing === FILES_ROOT;
     ctxSave.hidden = true;
     ctxDelete.hidden = true;
+    ctxModeBtn.hidden = true;
+    ctxMd.hidden = true;
+    ctxMd.textContent = '';
+    ctxMdEditing = false;
     ctxHeading.textContent = shownPath(listing);
     // Drop the image or video so a closed panel isn't still holding it.
     ctxDropMedia();
@@ -4204,6 +4234,122 @@
   }
   ctxDropTarget(ctxBack, null);
 
+  // ── Markdown files, rendered ──
+  // A file whose name ends in .md opens as a page rather than as raw text,
+  // with a button to edit the text (and back). What marked makes is never put
+  // on the page as it comes: a file can have been written by a web page the
+  // agent read, and the Files window shares this origin, so the HTML is
+  // rebuilt from a short list of safe elements. Links to other files here
+  // open them in this window, pictures in this folder show, and everything
+  // else stays a plain address.
+  let ctxMdEditing = false;
+  const ctxIsMarkdown = f => !!f && f.kind === 'text' && /\.(md|markdown|mdown)$/i.test(f.name);
+
+  // 'files/a/b.md' + '../c/d.png' -> 'files/c/d.png'; null if it leaves files/.
+  function ctxResolveRel(fromFile, href) {
+    if (!href || /^[a-z][a-z0-9+.-]*:/i.test(href) || /^[\/#?]/.test(href)) return null;
+    let rel = href.split('#')[0].split('?')[0];
+    try { rel = decodeURIComponent(rel); } catch (_) { /* as written */ }
+    const parts = parentDir(fromFile).split('/').filter(Boolean);
+    for (const seg of rel.split('/')) {
+      if (!seg || seg === '.') continue;
+      if (seg === '..') { if (parts.length <= 1) return null; parts.pop(); }
+      else parts.push(seg);
+    }
+    return parts.length > 1 && parts[0] === FILES_ROOT ? parts.join('/') : null;
+  }
+
+  const MD_TAGS = new Set(['P','BR','HR','H1','H2','H3','H4','H5','H6','UL','OL','LI','BLOCKQUOTE','PRE','CODE',
+    'EM','STRONG','DEL','B','I','U','SUP','SUB','A','TABLE','THEAD','TBODY','TR','TH','TD','IMG','SPAN']);
+  const MD_DROP = new Set(['SCRIPT','STYLE','IFRAME','OBJECT','EMBED','FORM','TEXTAREA','SELECT','LINK','META',
+    'BASE','SVG','MATH','AUDIO','VIDEO','SOURCE','TEMPLATE','NOSCRIPT','FRAME','FRAMESET','APPLET','BUTTON']);
+
+  function ctxCleanMarkdown(root, file) {
+    const walk = node => {
+      for (const el of Array.from(node.children)) {
+        const tag = el.tagName;
+        if (MD_DROP.has(tag)) { el.remove(); continue; }
+        if (tag === 'INPUT') {   // a task-list box
+          el.replaceWith(document.createTextNode(el.checked ? '☑ ' : '☐ '));
+          continue;
+        }
+        walk(el);
+        if (!MD_TAGS.has(tag)) { el.replaceWith(...Array.from(el.childNodes)); continue; }
+        const keep = {};
+        if (tag === 'A') {
+          const href = (el.getAttribute('href') || '').trim();
+          if (/^(https?:|mailto:)/i.test(href)) {
+            keep.href = href; keep.target = '_blank'; keep.rel = 'noopener noreferrer';
+          } else {
+            const to = ctxResolveRel(file.name, href);
+            if (to) { keep['data-path'] = to; keep.href = '#'; }
+            else { el.replaceWith(...Array.from(el.childNodes)); continue; }
+          }
+        } else if (tag === 'IMG') {
+          const to = ctxResolveRel(file.name, (el.getAttribute('src') || '').trim());
+          if (!to) { el.replaceWith(document.createTextNode(el.getAttribute('alt') || '')); continue; }
+          keep['data-src'] = ctxFileUrl(to) + '?raw=1'; keep.alt = el.getAttribute('alt') || ''; keep.loading = 'lazy';
+        } else if (tag === 'TD' || tag === 'TH') {
+          for (const k of ['colspan', 'rowspan']) if (/^\d{1,2}$/.test(el.getAttribute(k) || '')) keep[k] = el.getAttribute(k);
+          if (/^(left|right|center)$/.test(el.getAttribute('align') || '')) keep.style = 'text-align:' + el.getAttribute('align');
+        } else if (tag === 'OL' && /^\d{1,6}$/.test(el.getAttribute('start') || '')) {
+          keep.start = el.getAttribute('start');
+        }
+        for (const a of Array.from(el.attributes)) el.removeAttribute(a.name);
+        for (const [k, v] of Object.entries(keep)) el.setAttribute(k, v);
+      }
+    };
+    walk(root);
+  }
+
+  function ctxRenderMarkdown(text, file) {
+    // No literal closing body tag in here: the server puts its own script in front
+    // of the first one it finds in this page, which landed inside a string.
+    const doc = new DOMParser().parseFromString(
+      marked.parse(text || '', { async: false }), 'text/html');
+    ctxCleanMarkdown(doc.body, file);
+    return doc.body.innerHTML;
+  }
+
+  function ctxShowMarkdown(f) {
+    ctxMdEditing = false;
+    ctxMd.innerHTML = ctxRenderMarkdown(ctxText.value, f);
+    // Set as a property, not in the markup: a host that serves this page under a
+    // prefix rewrites /api/... addresses as they're assigned to img.src.
+    ctxMd.querySelectorAll('img[data-src]').forEach(im => { im.src = im.getAttribute('data-src'); im.removeAttribute('data-src'); });
+    ctxMd.scrollTop = 0;
+    ctxMd.hidden = false;
+    ctxText.hidden = true;
+    ctxSave.hidden = true;
+    ctxModeBtn.hidden = !!f.readonly;
+    ctxModeBtn.textContent = 'edit';
+    ctxModeBtn.title = 'Edit the text of this file';
+  }
+
+  function ctxShowMarkdownSource(f) {
+    ctxMdEditing = true;
+    ctxMd.hidden = true;
+    ctxText.hidden = false;
+    ctxSave.hidden = !!f.readonly;
+    ctxModeBtn.hidden = false;
+    ctxModeBtn.textContent = 'preview';
+    ctxModeBtn.title = 'See it rendered';
+    ctxText.focus();
+  }
+
+  ctxModeBtn.addEventListener('click', () => {
+    if (!ctxIsMarkdown(ctxOpenFile) || ctxText.disabled) return;
+    if (ctxMdEditing) ctxShowMarkdown(ctxOpenFile); else ctxShowMarkdownSource(ctxOpenFile);
+  });
+  ctxMd.addEventListener('click', e => {
+    const a = e.target.closest && e.target.closest('a');
+    if (!a) return;
+    const path = a.getAttribute('data-path');
+    if (!path) return;   // a real address: let the browser open it
+    e.preventDefault();
+    if (ctxConfirmLeave()) ctxReveal(path);
+  });
+
   // ── one file ──
   async function ctxOpenFileView(f) {
     ctxOpenFile = f;
@@ -4214,6 +4360,10 @@
     ctxHeading.textContent = shownPath(f.name);
     ctxText.hidden = true;
     ctxText.readOnly = !!f.readonly;
+    ctxMd.hidden = true;
+    ctxMd.textContent = '';
+    ctxModeBtn.hidden = true;
+    ctxMdEditing = false;
     ctxImageWrap.hidden = true;
     ctxBinary.hidden = true;
     ctxDropMedia();
@@ -4266,6 +4416,8 @@
       ctxText.value = ctxOriginal;
       ctxText.placeholder = 'Empty — nothing in here yet.';
       ctxText.disabled = false;
+      // A Markdown file opens rendered; "edit" brings the text back.
+      if (ctxIsMarkdown(f)) ctxShowMarkdown(f);
     } catch (e) {
       if (!ctxOpenFile || ctxOpenFile.name !== f.name) return;
       ctxText.placeholder = '';
