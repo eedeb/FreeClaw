@@ -4326,8 +4326,10 @@
   }
 
   function ctxRenderMarkdown(text, file) {
+    // No literal closing body tag in here: the server puts its own script in front
+    // of the first one it finds in this page, which landed inside a string.
     const doc = new DOMParser().parseFromString(
-      '<body>' + marked.parse(text || '', { async: false }) + '</body>', 'text/html');
+      marked.parse(text || '', { async: false }), 'text/html');
     ctxCleanMarkdown(doc.body, file);
     return doc.body.innerHTML;
   }
