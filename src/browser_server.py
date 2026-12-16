@@ -38,6 +38,7 @@ so in its log.
 import asyncio
 import base64
 import json
+import mimetypes
 import os
 import re
 import shutil
@@ -45,6 +46,7 @@ import subprocess
 import sys
 import threading
 import time
+from urllib.parse import unquote, urlsplit
 
 # The viewport the agent browses at, and the size of every screenshot it is
 # shown — so an x,y the model reads off a screenshot is exactly the point it
@@ -289,7 +291,9 @@ def chrome_user_agent(browser):
 def context_kwargs(browser, storage_state=None):
     """The `new_context()` arguments: the locale, the viewport, a plain-Chrome
     user agent, and the saved logins if there are any."""
-    kwargs = {"locale": LOCALE, "viewport": dict(VIEWPORT)}
+    # accept_downloads: the download tool saves what a click or a link starts; any
+    # download nothing asked for is deleted the moment it arrives (Browser._on_download).
+    kwargs = {"locale": LOCALE, "viewport": dict(VIEWPORT), "accept_downloads": True}
     user_agent = chrome_user_agent(browser)
     if user_agent:
         kwargs["user_agent"] = user_agent
@@ -514,6 +518,12 @@ TOOLS = [
                     "Use it to reach a named item instead of scrolling for it.",
      "inputSchema": {"type": "object", "properties": {"text": {"type": "string"}},
                      "required": ["text"]}},
+    {"name": "download",
+     "description": "Save a file (a PDF, a document, an image...) to your files, then read it with "
+                    "read_file. Click its Download button or link: x,y. Or give its address: url "
+                    "(with neither, the page you're on). Not for web pages: read those.",
+     "inputSchema": {"type": "object", "properties": {
+         **_XY, "url": {"type": "string"}}}},
     # Internal: FreeClaw's fast loop (browser_do) only — the builtin entry in
     # src/mcp_client.py excludes it from the model's tool list. Does one plain
     # action and answers with the page's controls as JSON, no screenshot.
@@ -850,6 +860,11 @@ class Browser:
         self._pending = {}
         # Screen waiting left for the tool call under way; None outside one.
         self._ready_left = None
+        # Where the download tool saves: the user's files folder, from the
+        # environment (a shared host is told per user instead).
+        self.download_dir = (os.environ.get("FC_BROWSER_DOWNLOAD_DIR") or "").strip()
+        # Set by the download tool while it waits for a click to start a file.
+        self._want_download = None
 
         # The live view.
         self.watch_until = 0.0
@@ -940,7 +955,25 @@ class Browser:
         self.page = page
         self.new_tab = True
         self._track_requests(page)
+        page.on("download", self._on_download)
         asyncio.ensure_future(self._trim_tabs(page))
+
+    def _on_download(self, download):
+        """A page started a file. The download tool, when it's waiting for
+        one, takes it; any other is deleted at once, so a page can't fill the
+        disk by starting downloads."""
+        want = self._want_download
+        if want is not None and not want.done():
+            want.set_result(download)
+            return
+        asyncio.ensure_future(self._drop(download))
+
+    @staticmethod
+    async def _drop(download):
+        try:
+            await download.delete()
+        except Exception:                                    # noqa: BLE001 — the browser closed first
+            pass
 
     def _track_requests(self, page):
         """Count the page's own document, fetch and XHR requests while
@@ -1362,6 +1395,51 @@ def _web_url(raw):
     return url
 
 
+# ── downloads ────────────────────────────────────────────────
+
+DOWNLOAD_MAX = int(os.environ.get("FC_BROWSER_DOWNLOAD_MAX_MB") or 50) * 1024 * 1024
+DOWNLOAD_START_SECONDS = 20
+# Never saved: pages and scripts that would run if opened from the files, and programs.
+_NO_DOWNLOAD = frozenset((".html", ".htm", ".xhtml", ".svg", ".js", ".mjs", ".exe", ".msi",
+                          ".bat", ".cmd", ".com", ".scr", ".sh", ".dll", ".jar", ".apk", ".app"))
+
+
+def _download_name(name, url, ctype):
+    """A safe file name: the one the site gave, else the address's last part,
+    else one made from the type. A ToolError for a kind that isn't saved."""
+    name = unquote(name or "")
+    if not name.strip():
+        name = unquote(os.path.basename(urlsplit(url).path))
+    name = re.sub(r"[^\w .()+,\-]", "_", os.path.basename(name.replace("\\", "/"))).strip(" .")[:120]
+    if not name:
+        name = "download"
+    if not os.path.splitext(name)[1] and ctype:
+        name += mimetypes.guess_extension(ctype) or ""
+    if os.path.splitext(name)[1].lower() in _NO_DOWNLOAD:
+        raise ToolError("That kind of file isn't saved to your files.")
+    return name
+
+
+def _free_path(folder, name):
+    """folder/name, or folder/name (2) when that's taken."""
+    os.makedirs(folder, exist_ok=True)
+    stem, ext = os.path.splitext(name)
+    path, n = os.path.join(folder, name), 1
+    while os.path.exists(path):
+        n += 1
+        path = os.path.join(folder, f"{stem} ({n}){ext}")
+    return path
+
+
+def _write_file(path, data):
+    with open(path, "xb") as f:
+        f.write(data)
+
+
+def _size_text(n):
+    return f"{n / 1048576:.1f} MB" if n >= 1048576 else f"{max(1, round(n / 1024))} KB"
+
+
 # ── the tools ────────────────────────────────────────────────
 
 class Tools:
@@ -1496,6 +1574,76 @@ class Tools:
             content = await self._reply(f"Couldn't load {url}: {error}")
             raise ToolError(content)
         return await self._reply()
+
+    # ── downloading ──
+
+    async def t_download(self, url="", x=None, y=None):
+        folder = self.b.download_dir
+        if not folder:
+            raise ToolError("Downloads aren't set up here.")
+        page = await self.b.ensure()
+        if x is not None and y is not None:
+            x, y = self._model_xy(x, y)
+            want = asyncio.get_running_loop().create_future()
+            self.b._want_download = want
+            try:
+                self._status("Downloading")
+                await self.b.glide(x, y)
+                self.b.mark("click")
+                await page.mouse.click(x, y)
+                try:
+                    download = await asyncio.wait_for(want, DOWNLOAD_START_SECONDS)
+                except asyncio.TimeoutError:
+                    raise ToolError(await self._reply(
+                        "That click didn't start a download. Look for the file's own Download "
+                        "button or link, or give its address as url."))
+            finally:
+                self.b._want_download = None
+            try:
+                failure = await download.failure()
+                if failure:
+                    raise ToolError(f"The download failed: {failure}")
+                size = os.path.getsize(await download.path())
+                if size > DOWNLOAD_MAX:
+                    raise ToolError(f"That file is {size // 1048576} MB; the limit is "
+                                    f"{DOWNLOAD_MAX // 1048576} MB.")
+                name = _download_name(download.suggested_filename, download.url, "")
+                dest = _free_path(folder, name)
+                await download.save_as(dest)
+            finally:
+                await download.delete()
+        else:
+            url = _web_url(url or page.url)
+            self._status("Downloading")
+            try:
+                resp = await self.b.context.request.get(url, timeout=60000, max_redirects=5)
+            except Exception as e:                           # noqa: BLE001
+                raise ToolError(f"Couldn't fetch {url}: {(str(e).strip().splitlines() or [''])[0]}")
+            if not resp.ok:
+                raise ToolError(f"{url} answered {resp.status} {resp.status_text}.".strip())
+            headers = resp.headers
+            ctype = (headers.get("content-type") or "").split(";")[0].strip().lower()
+            if ctype in ("text/html", "application/xhtml+xml"):
+                raise ToolError("That address is a web page, not a file. Open it and click the "
+                                "file's Download button or link, then use download with x,y.")
+            try:
+                if int(headers.get("content-length") or 0) > DOWNLOAD_MAX:
+                    raise ToolError(f"That file is over the {DOWNLOAD_MAX // 1048576} MB limit.")
+            except ValueError:
+                pass
+            body = await resp.body()
+            if len(body) > DOWNLOAD_MAX:
+                raise ToolError(f"That file is over the {DOWNLOAD_MAX // 1048576} MB limit.")
+            disposition = headers.get("content-disposition") or ""
+            m = re.search(r"filename\*=(?:UTF-8'')?([^;]+)", disposition, re.I) \
+                or re.search(r'filename="?([^";]+)"?', disposition, re.I)
+            name = _download_name(m.group(1).strip().strip('"') if m else "", url, ctype)
+            dest = _free_path(folder, name)
+            _write_file(dest, body)
+            size = len(body)
+        return await self._reply(
+            f'Saved "{os.path.basename(dest)}" ({_size_text(size)}) to your files. '
+            "Open it with read_file.", image=False)
 
     async def t_back(self):
         page = await self.b.ensure()
