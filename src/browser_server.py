@@ -599,6 +599,37 @@ _SCREEN_JS = r"""
 }
 """
 SCREEN_READY_SECONDS = 4
+# fast_step's wait for a page change gives up this long after the last
+# request the page started (or the action, if it started none); longer after
+# a link, Enter or a dropdown, which are usually going somewhere.
+CHANGE_IDLE_SECONDS = 0.4
+CHANGE_IDLE_LEAVING_SECONDS = 1.0
+# A scroll is over when nothing has scrolled for this long (Browser.scrolled).
+SCROLL_QUIET_MS = 80
+SCROLL_WAIT_MS = 600
+_SCROLLED_JS = r"""
+([quiet, most]) => new Promise((done) => {
+    const t0 = performance.now();
+    let last = t0;
+    const moved = () => { last = performance.now(); };
+    addEventListener("scroll", moved, {capture: true, passive: true});
+    const end = () => { removeEventListener("scroll", moved, {capture: true}); done(); };
+    const tick = () => {
+        const now = performance.now();
+        if (now - t0 >= most || (now - t0 >= 40 && now - last >= quiet)) end();
+        else setTimeout(tick, 16);
+    };
+    setTimeout(tick, 16);
+})
+"""
+# How often screen_ready looks: two looks this far apart showing the same
+# screen is "stopped changing".
+SCREEN_POLL_SECONDS = 0.12
+# The beat after an action for whatever it set off to start (settle): a
+# click's navigation or fetch starts within a frame or two, so a page that has
+# started nothing by then isn't going anywhere, and one that has goes on to
+# screen_ready at once, which waits for what it brings.
+SETTLE_SECONDS = 0.12
 # And at most this much waiting for the screen per tool call, however many
 # times the call waits: a fast_step click waits after the click, then again
 # when the page it reads is mid-navigation, and on ESPN — scores and ads
@@ -858,6 +889,15 @@ class Browser:
         # for screen_ready: an app page (ESPN Fantasy, Gmail) draws its shell
         # first — signed-out header and all — and its data a second later.
         self._pending = {}
+        # When the page last started any request (page -> monotonic time):
+        # after an action, whether it set anything off.
+        self._last_request = {}
+        # One DevTools session per page for screenshots (page -> session).
+        self._shot_cdp = {}
+        # What the screen looked like when screen_ready last found it ready
+        # (page -> (look, when)), so a call that only looks can skip the wait.
+        self._ready_seen = {}
+        self._looking_only = False       # settle(acted=False) under way
         # Screen waiting left for the tool call under way; None outside one.
         self._ready_left = None
         # Where the download tool saves: the user's files folder, from the
@@ -982,6 +1022,7 @@ class Browser:
         pending = self._pending.setdefault(page, {})
 
         def started(request):
+            self._last_request[page] = time.monotonic()
             try:
                 if request.resource_type in ("document", "fetch", "xhr") and \
                         _site(request.url) == _site(page.url or request.url):
@@ -995,7 +1036,22 @@ class Browser:
         page.on("request", started)
         page.on("requestfinished", ended)
         page.on("requestfailed", ended)
-        page.on("close", lambda *_: self._pending.pop(page, None))
+        page.on("close", lambda *_: (self._pending.pop(page, None), self._last_request.pop(page, None),
+                                     self._shot_cdp.pop(page, None), self._ready_seen.pop(page, None)))
+
+    async def scrolled(self, page):
+        """Once a wheel's scrolling has stopped: no scroll event anywhere in
+        the page for SCROLL_QUIET_MS, at most SCROLL_WAIT_MS (a smooth scroll
+        runs ~150-300ms; one that ended at an edge never starts)."""
+        try:
+            await asyncio.wait_for(page.evaluate(_SCROLLED_JS, [SCROLL_QUIET_MS, SCROLL_WAIT_MS]),
+                                   SCROLL_WAIT_MS / 1000 + 1)
+        except Exception:                                    # noqa: BLE001 — mid-navigation
+            await asyncio.sleep(0.2)
+
+    def requested_since(self, page, when):
+        """Whether the page has started any request since `when`."""
+        return self._last_request.get(page, 0.0) >= when
 
     def loading_data(self, page, recent=3.0):
         """Whether the page has its own requests out that started in the last
@@ -1093,13 +1149,24 @@ class Browser:
 
     # ── looking ──
 
-    async def settle(self, quick=False):
+    async def settle(self, quick=False, acted=True):
         """Give whatever the action set off a moment to land: a click starts
         its navigation a beat later, and a screenshot taken at once shows the
         page being left. Then wait for what's on screen to be ready — not
         the whole page: a shop keeps loading below the fold for seconds
-        after the part anyone can see or click is there."""
-        await asyncio.sleep(0.15 if quick else 0.25)
+        after the part anyone can see or click is there.
+
+        The beat is at most SETTLE_SECONDS, over as soon as the page starts a
+        request. With acted=False (a screenshot, read_text, find: nothing was
+        done to the page since it was last looked at) there's no beat at all."""
+        if acted:
+            started = time.monotonic()
+            deadline = started + SETTLE_SECONDS
+            while time.monotonic() < deadline:
+                page = self.current()
+                if page is not None and self.requested_since(page, started):
+                    break
+                await asyncio.sleep(0.03)
         page = self.current()
         if page is None:
             return
@@ -1109,7 +1176,11 @@ class Browser:
             except Exception:                                # noqa: BLE001
                 pass
             return
-        await self.screen_ready(page)
+        self._looking_only = not acted
+        try:
+            await self.screen_ready(page)
+        finally:
+            self._looking_only = False
 
     async def screen_ready(self, page, limit=SCREEN_READY_SECONDS):
         """Until the page's own data has arrived and the viewport stops
@@ -1134,6 +1205,12 @@ class Browser:
         def close(a, b):
             return abs(a - b) <= max(2, 0.05 * max(a, b))
 
+        def ready(look):
+            self._ready_seen[page] = (look, time.monotonic())
+
+        # A call that only looks, at a page that has started nothing since it
+        # was last found ready and shows the same screen: ready on one look.
+        before = self._ready_seen.get(page) if getattr(self, "_looking_only", False) else None
         last = None
         while time.monotonic() < deadline:
             try:
@@ -1145,14 +1222,20 @@ class Browser:
             except Exception:                                # noqa: BLE001 — mid-navigation
                 seen, state, count = None, "loading", 0
                 page = self.current() or page
+            if before and seen == before[0] and state == "complete" \
+                    and not self.requested_since(page, before[1]) and not self.loading_data(page):
+                ready(seen)
+                return
+            before = None
             if seen and count and last:
                 same = seen == last[0]
                 near = count >= 15 and close(count, last[1]) and close(text, last[2])
                 if ((same and (count >= 15 or state != "loading")) or near) \
                         and not self.loading_data(page):
+                    ready(seen)
                     return
             last = (seen, count, text) if seen else None
-            await asyncio.sleep(0.25)
+            await asyncio.sleep(SCREEN_POLL_SECONDS)
 
     async def shot(self):
         """The page as the model sees it, base64 JPEG. Retried once: in the
@@ -1177,8 +1260,12 @@ class Browser:
     async def _scaled_shot(self, page):
         """The viewport at SHOT size. page.screenshot can't scale, so Chrome's
         own capture, clipped to what's showing — the clip is in document
-        coordinates, so it starts at the scroll position."""
-        cdp = await page.context.new_cdp_session(page)
+        coordinates, so it starts at the scroll position. One DevTools session
+        per page, kept: opening and closing one was two round trips a shot."""
+        cdp = self._shot_cdp.get(page)
+        if cdp is None:
+            cdp = await page.context.new_cdp_session(page)
+            self._shot_cdp[page] = cdp
         try:
             view = (await cdp.send("Page.getLayoutMetrics")).get("cssVisualViewport") or {}
             shot = await asyncio.wait_for(cdp.send("Page.captureScreenshot", {
@@ -1187,11 +1274,14 @@ class Browser:
                          "width": VIEWPORT["width"], "height": VIEWPORT["height"],
                          "scale": SHOT_SCALE}}), 10)
             return shot.get("data") or None
-        finally:
+        except Exception:
+            # A session the page's navigation left behind: the next shot opens a new one.
+            self._shot_cdp.pop(page, None)
             try:
                 await cdp.detach()
-            except Exception:                                # noqa: BLE001 — page went away
+            except Exception:                                # noqa: BLE001 — already gone
                 pass
+            raise
 
     async def where(self):
         page = self.current()
@@ -1515,9 +1605,10 @@ class Tools:
         except Exception as e:                               # noqa: BLE001 — the clear still stands
             _log(f"couldn't save the logins after clearing a check: {e}")
 
-    async def _reply(self, text="", image=True):
-        """The page as it now is: where it is, any notes, and a screenshot."""
-        await self.b.settle()
+    async def _reply(self, text="", image=True, acted=True):
+        """The page as it now is: where it is, any notes, and a screenshot.
+        acted=False when this call only looked (see Browser.settle)."""
+        await self.b.settle(acted=acted)
         note = await self._unlock()
         where = await self.b.where()
         self._status("", busy=False, **where)
@@ -1727,8 +1818,8 @@ class Tools:
         dy = {"up": -step_y, "down": step_y}.get(direction, 0)
         await page.mouse.wheel(dx, dy)
         # Smooth scrolling animates; a screenshot at once catches it midway.
-        await asyncio.sleep(0.35)
-        return await self._reply()
+        await self.b.scrolled(page)
+        return await self._reply(acted=False)
 
     # ── the keyboard ──
 
@@ -1764,7 +1855,7 @@ class Tools:
     async def t_screenshot(self):
         await self.b.ensure()
         self._status("Looking at the page")
-        return await self._reply()
+        return await self._reply(acted=False)
 
     async def t_read_text(self, start=0):
         try:
@@ -1773,7 +1864,7 @@ class Tools:
             start = 0
         page = await self.b.ensure()
         self._status("Reading the page")
-        await self.b.settle(quick=True)
+        await self.b.settle(quick=True, acted=False)
         try:
             text = await page.evaluate("() => document.body ? document.body.innerText : ''")
         except Exception as e:                               # noqa: BLE001 — mid-navigation
@@ -1782,7 +1873,7 @@ class Tools:
         chunk = text[start:start + TEXT_CHUNK]
         rest = len(text) - start - len(chunk)
         note = f"\n[{rest} more characters: read_text start={start + len(chunk)}]" if rest > 0 else ""
-        content = await self._reply(image=False)
+        content = await self._reply(image=False, acted=False)
         content[0]["text"] += "\n\n" + (chunk or "(no text)") + note
         return content
 
@@ -1792,7 +1883,7 @@ class Tools:
             raise ToolError("text is required.")
         page = await self.b.ensure()
         self._status(f"Looking for “{text[:40]}”")
-        await self.b.settle(quick=True)
+        await self.b.settle(quick=True, acted=False)
         try:
             hits = await page.evaluate(_FIND_JS, text)
             # Nothing showing: scroll the best match into view — inside
@@ -1818,26 +1909,38 @@ class Tools:
                              f"{'up' if h.get('where') == 'above' else 'down'} "
                              f"(or find it by name to bring it into view)")
         found = "\n".join(lines) if lines else f"Nothing matching \"{text}\" on this page."
-        content = await self._reply(image=False)
+        content = await self._reply(image=False, acted=False)
         content[0]["text"] = found + "\n" + content[0]["text"]
         return content
 
     # ── the fast loop's eyes and hands ──
 
-    async def _await_change(self, page, url_before, budget):
+    async def _await_change(self, page, url_before, budget, acted_at=None,
+                            idle=CHANGE_IDLE_SECONDS):
         """After a fast_step action: wait (up to `budget` seconds) for the URL
         to change — a search submitted with Enter can take a second to start
         navigating, and settle() alone would read the page being left — then
         for what's on screen to be ready (settle), so results that render in
         after load (most shops) are there to be read. Not the whole page:
-        waiting for a shop's bottom to finish loading cost seconds a step."""
-        deadline = time.monotonic() + budget
+        waiting for a shop's bottom to finish loading cost seconds a step.
+
+        Over early when the action plainly set nothing off: no request
+        started since it for `idle` seconds (a button that opens a menu),
+        or the requests it did start have all come back and the page has
+        been quiet that long without going anywhere (a filter fetched in
+        place). The full budget is for a page that is busy getting somewhere."""
+        acted_at = acted_at if acted_at is not None else time.monotonic()
+        deadline = acted_at + budget
         while time.monotonic() < deadline:
             page = self.b.current() or page
             if self.b.new_tab or page.url != url_before:
                 break
-            await asyncio.sleep(0.15)
-        await self.b.settle()
+            now = time.monotonic()
+            quiet = now - max(acted_at, self.b._last_request.get(page, 0.0))
+            if quiet >= idle and not self.b.loading_data(page):
+                break
+            await asyncio.sleep(0.05)
+        await self.b.settle(acted=False)
         return self.b.current() or page
 
     async def t_fast_step(self, action="observe", x=None, y=None, text="", enter=False, label="",
@@ -1853,6 +1956,7 @@ class Tools:
         url_before = page.url
         what = str(label or "")[:40]
         stale = False
+        acted_at = None
         if action in ("click", "type", "select") and ref:
             # Jev may pick a control below the screen: bring that very element
             # into view and click where it now is.
@@ -1906,12 +2010,14 @@ class Tools:
                          if what else "Clicking")
             await self.b.glide(x, y)
             self.b.mark("click")
+            acted_at = time.monotonic()
             await page.mouse.click(x, y)
             if action == "type":
                 await page.keyboard.press("Control+A")
                 await page.keyboard.type(str(text or ""), delay=0)
                 if enter:
                     await page.keyboard.press("Enter")
+                acted_at = time.monotonic()
         elif action == "select":
             # A <select> at x,y, set to the option whose text is `text`, the
             # way a person picking from it would: change and input fire.
@@ -1937,7 +2043,7 @@ class Tools:
         elif action == "scroll":
             self._status("Scrolling down")
             await page.mouse.wheel(0, VIEWPORT["height"] * 0.8)
-            await asyncio.sleep(0.35)
+            await self.b.scrolled(page)
         elif action == "back":
             self._status("Going back")
             try:
@@ -1950,7 +2056,9 @@ class Tools:
         clicked = action in ("click", "clicked")
         budget = (4.0 if (action == "type" and enter) else 5.0 if (clicked and link)
                   else 5.0 if action == "select" else 1.5 if clicked else 0.0)
-        page = await self._await_change(page, url_before, budget)
+        leaving = (action == "type" and enter) or (clicked and link) or action == "select"
+        page = await self._await_change(page, url_before, budget, acted_at,
+                                        CHANGE_IDLE_LEAVING_SECONDS if leaving else CHANGE_IDLE_SECONDS)
         note = await self._unlock()
         if note:
             page = await self.b.ensure()                     # reopened in a fresh tab
