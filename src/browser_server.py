@@ -340,6 +340,17 @@ LIVE_MIN_FRAME_GAP = 1 / 12
 # smaller a frame than full-size at 55 (amazon 38KB -> 24KB, espn 56KB -> 34KB)
 # and still reads fine for watching and for typing a login.
 LIVE_MAX_WIDTH = 1024
+# While the person has control they're using it, not watching it: frames at
+# the page's own size, sharper, and twice as often, so typing, clicking and
+# scrolling look like a browser of their own. Back to the above on hand-back.
+# Moving frames are lighter (a page scrolling past isn't read), and once the
+# page has been still for LIVE_SHARP_AFTER one sharp frame replaces the last:
+# what remote desktops do, so text is crisp without every frame costing that.
+LIVE_HD_QUALITY = int(os.environ.get("FC_LIVE_HD_QUALITY") or 55)
+LIVE_SHARP_QUALITY = int(os.environ.get("FC_LIVE_SHARP_QUALITY") or 85)
+LIVE_SHARP_AFTER = 0.25
+LIVE_HD_MIN_FRAME_GAP = 1 / max(1, int(os.environ.get("FC_LIVE_HD_FPS") or 24))
+LIVE_HD_MAX_WIDTH = VIEWPORT["width"]
 # How long the watched cursor takes to reach a target before the click lands,
 # so the person sees where it's going rather than a click appearing from
 # nowhere. Matched by the viewer's own animation.
@@ -934,6 +945,10 @@ class Browser:
         self.control_until = 0.0
         self._cdp = None
         self._cast_page = None
+        self._cast_hd = False            # the screencast running is the HD one
+        self._sharpen = None             # the sharp frame waiting for the page to be still
+        self._cast_sharp = False         # the frames running are the sharp ones
+        self._cast_fresh = False         # the next frame answers a (re)start
 
     # ── lifecycle ──
 
@@ -1399,7 +1414,9 @@ class Browser:
             while self.watched():
                 if self.alive():
                     page = self.current()
-                    if page is not None and page is not self._cast_page:
+                    if page is not None and (page is not self._cast_page
+                                             or self._cast_hd != self.controlled()):
+                        # A new page, or the person took control or gave it back.
                         await self._cast(page)
                         first = True
                     if first and page is not None:
@@ -1414,29 +1431,39 @@ class Browser:
                         self._emit("live", await self.where())
                     if page is not None:
                         self._last_url = page.url
-                await asyncio.sleep(0.5)
+                # Often enough that taking control turns HD on, and a link
+                # clicked shows its address, without a wait anyone notices.
+                await asyncio.sleep(0.25)
         finally:
             await self._stop_cast()
 
-    async def _send_still(self, page):
+    def _live(self):
+        """(quality, max width, min frame gap) for the live view now."""
+        if self.controlled():
+            return LIVE_HD_QUALITY, LIVE_HD_MAX_WIDTH, LIVE_HD_MIN_FRAME_GAP
+        return LIVE_QUALITY, LIVE_MAX_WIDTH, LIVE_MIN_FRAME_GAP
+
+    async def _send_still(self, page, quality=None):
         """The starting frame, the size the screencast sends: through its
         CDP session when there is one, since page.screenshot can't scale."""
         cdp = self._cdp
+        live_quality, width, _ = self._live()
+        quality = quality or live_quality
         try:
             if cdp is not None:
                 # The clip is in document coordinates: offset by the scroll,
                 # or a scrolled page sends its top instead of what's showing.
                 view = (await cdp.send("Page.getLayoutMetrics")).get("cssVisualViewport") or {}
                 shot = await cdp.send("Page.captureScreenshot", {
-                    "format": "jpeg", "quality": LIVE_QUALITY,
+                    "format": "jpeg", "quality": quality,
                     "clip": {"x": view.get("pageX", 0), "y": view.get("pageY", 0),
                              "width": VIEWPORT["width"],
                              "height": VIEWPORT["height"],
-                             "scale": LIVE_MAX_WIDTH / VIEWPORT["width"]}})
+                             "scale": width / VIEWPORT["width"]}})
                 data = shot.get("data") or ""
             else:
                 data = base64.b64encode(await page.screenshot(
-                    type="jpeg", quality=LIVE_QUALITY, timeout=5000)).decode("ascii")
+                    type="jpeg", quality=quality, timeout=5000)).decode("ascii")
         except Exception:                                    # noqa: BLE001 — mid-navigation
             return
         self._emit("frame", {"data": data})
@@ -1444,22 +1471,41 @@ class Browser:
     async def _cast(self, page):
         await self._stop_cast()
         self._cast_page = page
+        self._cast_hd = self.controlled()
         try:
             cdp = await page.context.new_cdp_session(page)
             # Bound to this session: frames still in flight from the page
             # being left mustn't be published over the new one.
             cdp.on("Page.screencastFrame", lambda params, c=cdp: self._on_frame(c, params))
-            await cdp.send("Page.startScreencast", {
-                "format": "jpeg", "quality": LIVE_QUALITY,
-                "maxWidth": LIVE_MAX_WIDTH,
-                "maxHeight": round(VIEWPORT["height"] * LIVE_MAX_WIDTH / VIEWPORT["width"]),
-            })
             self._cdp = cdp
+            await self._screencast(cdp, sharp=False)
         except Exception as e:                               # noqa: BLE001 — a picture is optional
+            self._cdp = None
             _log(f"screencast unavailable: {e}")
+
+    async def _screencast(self, cdp, sharp):
+        """(Re)start the frames at the quality for now. Chromium answers a
+        start with exactly one frame of the page as it is, which is how the
+        sharp frame is made: a restart at LIVE_SHARP_QUALITY once the page
+        is still. (A captureScreenshot would do too, but it makes the
+        screencast send a frame of its own after it, at the moving quality,
+        over the sharp one.)"""
+        quality, width, _ = self._live()
+        if sharp:
+            quality = LIVE_SHARP_QUALITY
+        self._cast_sharp = sharp
+        self._cast_fresh = True          # the next frame is the start's, not a change
+        await cdp.send("Page.startScreencast", {
+            "format": "jpeg", "quality": quality,
+            "maxWidth": width,
+            "maxHeight": round(VIEWPORT["height"] * width / VIEWPORT["width"]),
+        })
 
     async def _stop_cast(self):
         cdp, self._cdp, self._cast_page = self._cdp, None, None
+        if self._sharpen is not None:
+            self._sharpen.cancel()
+            self._sharpen = None
         if cdp is None:
             return
         for call in (lambda: cdp.send("Page.stopScreencast"), cdp.detach):
@@ -1475,9 +1521,36 @@ class Browser:
         # Chromium sends the next frame only once this one is acked, so the
         # ack's delay is the frame-rate cap.
         asyncio.ensure_future(self._ack(cdp, params.get("sessionId")))
+        fresh, self._cast_fresh = self._cast_fresh, False
+        if not self._cast_hd:
+            return
+        if self._cast_sharp:
+            if not fresh:
+                # Moving again: back to the lighter frames.
+                self._restart(cdp, sharp=False)
+            return
+        # Moving: the sharp frame waits until it has been still a moment.
+        if self._sharpen is not None:
+            self._sharpen.cancel()
+        self._sharpen = asyncio.ensure_future(self._sharp_when_still(cdp))
+
+    def _restart(self, cdp, sharp):
+        async def go():
+            try:
+                await cdp.send("Page.stopScreencast")
+                if cdp is self._cdp:
+                    await self._screencast(cdp, sharp)
+            except Exception:                                # noqa: BLE001 — page went away
+                pass
+        asyncio.ensure_future(go())
+
+    async def _sharp_when_still(self, cdp):
+        await asyncio.sleep(LIVE_SHARP_AFTER)
+        if cdp is self._cdp and self.controlled():
+            self._restart(cdp, sharp=True)
 
     async def _ack(self, cdp, session_id):
-        await asyncio.sleep(LIVE_MIN_FRAME_GAP)
+        await asyncio.sleep(self._live()[2])
         if cdp is not self._cdp:
             return
         try:

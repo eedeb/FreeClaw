@@ -1718,7 +1718,11 @@ def api_browser_agent_input():
         if problem:
             return jsonify({'error': problem}), 400
         commands.append(command)
-    if not browser_live.send_input(name, commands):
+    # Numbered by the page so it needn't wait for one answer to send the next.
+    stream, seq = data.get('stream'), data.get('seq')
+    stream = stream if isinstance(stream, str) and 0 < len(stream) <= 64 else None
+    seq = seq if isinstance(seq, int) and not isinstance(seq, bool) and 0 <= seq < 2 ** 31 else None
+    if not browser_live.send_input(name, commands, stream, seq):
         return jsonify({'error': "You don't have control of the agent's browser."}), 409
     return jsonify({'ok': True})
 

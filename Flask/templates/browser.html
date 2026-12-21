@@ -587,6 +587,8 @@
       // Resizing a canvas clears it, so only when the size actually changed.
       if (screen.width !== viewport.width) screen.width = viewport.width;
       if (screen.height !== viewport.height) screen.height = viewport.height;
+      // Set each time: resizing the canvas resets it.
+      ctx.imageSmoothingQuality = 'high';
       ctx.drawImage(image, 0, 0, screen.width, screen.height);
       tintLetterbox();
       if (!gotFrame) { gotFrame = true; overlay.classList.add('hidden'); }
@@ -612,11 +614,15 @@
   }
 
   // ── input ──
-  // Sent in order, one request at a time: whatever piles up while one is in
-  // flight goes as the next batch. One request per keystroke raced on the
-  // server and could deliver a fast-typed password out of order.
+  // Sent at once, without waiting for the last request's answer: a click
+  // isn't held up behind a pointer move still on its way. Each request is
+  // numbered, and the server forwards them in that order whatever order they
+  // arrive in, so a fast-typed password can't land scrambled. A few at most
+  // are in flight; what piles up beyond that goes as the next batch.
   const outbox = [];
-  let sending = false;
+  const STREAM = Math.random().toString(36).slice(2) + Date.now().toString(36);
+  const MAX_IN_FLIGHT = 4;
+  let nextSeq = 0, inFlight = 0;
 
   function send(command) {
     // Only once the user has taken control of it.
@@ -635,17 +641,16 @@
     flush();
   }
 
-  async function flush() {
-    if (sending || !outbox.length) return;
-    sending = true;
+  function flush() {
+    if (inFlight >= MAX_IN_FLIGHT || !outbox.length) return;
+    inFlight++;
     // Not retried on failure: typing a password in twice is worse than once
     // not at all, and the error says to try again.
     const batch = outbox.splice(0, outbox.length);
-    try {
-      await api('agent/input', { method: 'POST', body: JSON.stringify({ batch: batch }) });
-    } catch (e) { say(e.message, 'err'); }
-    sending = false;
-    flush();
+    const body = JSON.stringify({ batch: batch, stream: STREAM, seq: nextSeq++ });
+    api('agent/input', { method: 'POST', body: body })
+      .catch((e) => say(e.message, 'err'))
+      .finally(() => { inFlight--; flush(); });
   }
 
   // ── input forwarding ──
@@ -1125,7 +1130,7 @@
     handingBack = true;
     if (held) release(lastAt);
     // What's still queued goes first: the click that submits a login.
-    for (let i = 0; i < 100 && (sending || outbox.length); i++) {
+    for (let i = 0; i < 100 && (inFlight || outbox.length); i++) {
       flush();
       await new Promise((r) => setTimeout(r, 50));
     }
