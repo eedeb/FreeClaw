@@ -167,6 +167,10 @@ class _Feed:
         self.control = {"held": False}
         self.asked = 0.0
         self.handbacks = 0
+        # The viewer sends its inputs without waiting for the last request to
+        # finish, numbered; they're forwarded in that order (send_input).
+        self.in_stream = None
+        self.in_next = 0
 
 
 def _feed(user):
@@ -365,13 +369,36 @@ def holding(user):
         return feed is not None and _holding(feed)
 
 
-def send_input(user, commands):
+# A numbered batch waits at most this long for the ones before it, which may
+# still be on their way (or lost: then it goes anyway).
+ORDER_WAIT = 1.0
+
+
+def send_input(user, commands, stream=None, seq=None):
     """Forward what the person did, in order. False if they don't have
-    control (any more)."""
+    control (any more).
+
+    `stream` and `seq`: the viewer numbers its requests (seq from 0, per page
+    load `stream`) so it can send the next before the last is answered; a
+    request handled ahead of an earlier one waits for it here."""
     with _lock:
         feed = _feeds.get(user)
         if feed is None or not _holding(feed):
             return False
+        if stream is not None and isinstance(seq, int):
+            if feed.in_stream != stream:
+                feed.in_stream, feed.in_next = stream, 0
+            deadline = time.monotonic() + ORDER_WAIT
+            while feed.in_stream == stream and seq > feed.in_next:
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    break
+                feed.ready.wait(left)
+            if feed.in_stream == stream:
+                feed.in_next = max(feed.in_next, seq + 1)
+            feed.ready.notify_all()
+            if not _holding(feed) or feed.proc is None:
+                return False
         box = _outbox(feed.proc)
         for command in commands:
             if not box.put(INPUT, command):
