@@ -32,6 +32,7 @@ reading its input. The threads piled up until none could be made
 """
 
 import collections
+import math
 import threading
 import time
 
@@ -63,13 +64,21 @@ BACKLOG = 64
 
 # At most this many messages wait for one child; past it, input is refused
 # (a child that far behind isn't reading). Mouse moves don't pile up: a move
-# behind another move replaces it.
+# behind another move replaces it, and a scroll behind a scroll adds to it.
 OUTBOX_MAX = 500
 INPUT = "notifications/freeclaw/input"
 
 _lock = threading.Lock()
 _feeds = {}                       # FreeClaw user -> _Feed
 _outboxes = {}                    # child -> _Outbox
+
+
+def _dy(params):
+    try:
+        dy = float(params.get("dy") or 0)
+    except (TypeError, ValueError):
+        return 0.0
+    return dy if math.isfinite(dy) else 0.0
 
 
 class _Outbox:
@@ -88,9 +97,13 @@ class _Outbox:
             if self.closed:
                 return False
             last = self.items[-1] if self.items else None
-            if (method == INPUT and isinstance(params, dict) and params.get("kind") == "move"
-                    and last is not None and last[0] == INPUT and last[1].get("kind") == "move"):
+            kind = params.get("kind") if method == INPUT and isinstance(params, dict) else None
+            behind = last[1].get("kind") if last is not None and last[0] == INPUT else None
+            if kind == "move" and behind == "move":
                 self.items[-1] = (method, params)
+            elif kind == "scroll" and behind == "scroll":
+                # Wheel ticks waiting behind each other go as one scroll.
+                self.items[-1] = (method, {**last[1], "dy": _dy(last[1]) + _dy(params)})
             elif len(self.items) >= OUTBOX_MAX:
                 return False
             else:
