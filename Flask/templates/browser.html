@@ -621,6 +621,9 @@
   function send(command) {
     // Only once the user has taken control of it.
     if (!controlling) return;
+    // When it happened: the agent's browser plays inputs with the gaps they
+    // had here, not in the bursts the requests carry them in.
+    command.t = Math.round(performance.now());
     // Pointer moves queued behind a slow request collapse into the latest:
     // the path is lost only while the line is backed up, and a batch can
     // never outgrow the server's limit and take the button's release with it.
@@ -769,19 +772,36 @@
     'ArrowLeft', 'ArrowRight', 'Home', 'End', 'PageUp', 'PageDown',
   ]);
 
+  // Each key pressed and let go, as the remote page would get them from a
+  // keyboard plugged into it: Shift and the rest too, so a capital is Shift
+  // held with a letter, and the page's key events are real ones.
+  const MODIFIER_KEYS = new Set(['Shift', 'Control', 'Alt', 'Meta']);
+  const keysDown = new Map();   // e.code -> the key sent down for it
+  function letGoOfKeys() {
+    keysDown.forEach((key) => send({ kind: 'keyup', key: key }));
+    keysDown.clear();
+  }
   screen.addEventListener('keydown', (e) => {
-    if (!controlling) return;
+    if (!controlling || e.isComposing) return;
     // Let the real clipboard shortcuts through; everything else that reaches
     // here is meant for the remote page.
     if ((e.ctrlKey || e.metaKey) && ['c', 'v', 'x', 'a'].includes(e.key.toLowerCase())) return;
-    if (NAMED_KEYS.has(e.key)) {
-      e.preventDefault();
-      send({ kind: 'key', key: e.key });
-    } else if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
-      e.preventDefault();
-      send({ kind: 'text', text: e.key });
-    }
+    if (!(NAMED_KEYS.has(e.key) || MODIFIER_KEYS.has(e.key) || e.key.length === 1)) return;
+    e.preventDefault();
+    keysDown.set(e.code || e.key, e.key);
+    send({ kind: 'keydown', key: e.key });
   });
+  screen.addEventListener('keyup', (e) => {
+    const key = keysDown.get(e.code || e.key);
+    if (key === undefined) return;
+    e.preventDefault();
+    keysDown.delete(e.code || e.key);
+    send({ kind: 'keyup', key: key });
+  });
+  // Focus gone mid-press (another window, another tab): the keyup comes
+  // there, so the keys are let go of now.
+  screen.addEventListener('blur', letGoOfKeys);
+  window.addEventListener('blur', letGoOfKeys);
 
   screen.addEventListener('paste', (e) => {
     const text = (e.clipboardData || window.clipboardData).getData('text');
@@ -812,7 +832,7 @@
     const added = now.slice(same).split('\n');
     added.forEach((part, i) => {
       if (i) send({ kind: 'key', key: 'Enter' });
-      if (part) send({ kind: 'text', text: part });
+      if (part) send({ kind: 'type', text: part });
     });
     kbdShadow = now;
     // Emptied, sent, or grown long: back to the one space (never mid-word,
