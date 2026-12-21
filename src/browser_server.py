@@ -409,6 +409,13 @@ LOCKOUT_JS = ("() => [document.title || '', (document.body ? document.body.inner
 # isn't a stale check — most likely the site refusing the server's address —
 # and clearing on every step would only look more like a bot.
 AUTO_CLEAR_EVERY = 600
+# The other sign of a lockout: the page itself loaded, but the site's bot
+# protection is refusing its own scripts and data. Cloudflare marks those
+# refusals "cf-mitigated: challenge"; it does that when the browser carries a
+# clearance cookie earned on another address (regmovies.com: the page drew its
+# header and nothing else, Login and Sign Up never appeared). The same cure as
+# a block page: the site's check cookies out, the page reopened.
+CHALLENGED_TYPES = frozenset(("script", "fetch", "xhr", "stylesheet"))
 
 # read_text hands back this much at a time, then says where to carry on.
 TEXT_CHUNK = 8000
@@ -889,6 +896,9 @@ class Browser:
         # for screen_ready: an app page (ESPN Fantasy, Gmail) draws its shell
         # first — signed-out header and all — and its data a second later.
         self._pending = {}
+        # The page's own scripts and data its site's bot protection refused
+        # since it last navigated (page -> count): see CHALLENGED_TYPES.
+        self._challenged = {}
         # When the page last started any request (page -> monotonic time):
         # after an action, whether it set anything off.
         self._last_request = {}
@@ -1033,10 +1043,26 @@ class Browser:
         def ended(request):
             pending.pop(request, None)
 
+        def answered(response):
+            try:
+                if response.status == 403 and response.request.resource_type in CHALLENGED_TYPES \
+                        and (response.headers.get("cf-mitigated") or "").lower() == "challenge" \
+                        and _site(response.url) == _site(page.url or response.url):
+                    self._challenged[page] = self._challenged.get(page, 0) + 1
+            except Exception:                                # noqa: BLE001
+                pass
+
+        def navigated(frame):
+            if frame == page.main_frame:
+                self._challenged.pop(page, None)
+
         page.on("request", started)
         page.on("requestfinished", ended)
         page.on("requestfailed", ended)
+        page.on("response", answered)
+        page.on("framenavigated", navigated)
         page.on("close", lambda *_: (self._pending.pop(page, None), self._last_request.pop(page, None),
+                                     self._challenged.pop(page, None),
                                      self._shot_cdp.pop(page, None), self._ready_seen.pop(page, None)))
 
     async def scrolled(self, page):
@@ -1052,6 +1078,11 @@ class Browser:
     def requested_since(self, page, when):
         """Whether the page has started any request since `when`."""
         return self._last_request.get(page, 0.0) >= when
+
+    def challenged(self, page):
+        """Whether the site's bot protection has refused this page's own
+        scripts or data since it loaded (CHALLENGED_TYPES)."""
+        return bool(self._challenged.get(page))
 
     def loading_data(self, page, recent=3.0):
         """Whether the page has its own requests out that started in the last
@@ -1557,6 +1588,8 @@ class Tools:
         self._emit("live", {"action": action, "busy": busy, **extra})
 
     async def _locked_out(self, page):
+        if self.b.challenged(page):
+            return True
         try:
             title, body = await page.evaluate(LOCKOUT_JS)
         except Exception:                                    # noqa: BLE001 — mid-navigation
