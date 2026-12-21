@@ -1629,7 +1629,7 @@ def api_browser_agent_stream():
 
 
 _INPUT_KINDS =('click', 'down', 'move', 'up', 'text', 'key', 'scroll', 'nav', 'back',
-                'forward', 'reload', 'clear_checks')
+                'forward', 'reload', 'clear_checks', 'keydown', 'keyup', 'type')
 # A generous burst — a long paste arrives as one 'text', not a command per key.
 _INPUT_BATCH_LIMIT = 200
 
@@ -1641,6 +1641,8 @@ def _checked_input(data):
     kind = str(data.get('kind', '')).strip()
     if kind not in _INPUT_KINDS:
         return None, f'Unknown input kind {kind!r}.'
+    if kind in ('keydown', 'keyup') and not (isinstance(data.get('key'), str) and 0 < len(data['key']) <= 32):
+        return None, 'A key needs its name.'
     if kind == 'nav':
         url = str(data.get('url', '')).strip()
         url = _browser_address(url)

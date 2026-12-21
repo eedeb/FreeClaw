@@ -371,7 +371,15 @@ INPUT_SECONDS = 40.0
 CONTROL_WAIT = 40.0
 # What a person driving the browser can send (Flask/main.py checks the same).
 INPUT_KINDS = frozenset(("click", "down", "move", "up", "text", "key", "scroll",
-                         "nav", "back", "forward", "reload", "clear_checks"))
+                         "nav", "back", "forward", "reload", "clear_checks",
+                         "keydown", "keyup", "type"))
+# Someone controlling the browser is a person at a remote screen, and the page
+# should see what a person's keyboard and mouse make: each key pressed and let
+# go (not text dropped into the field), at the pace they did it. Their page
+# stamps each input with when it happened (`t`, ms); the inputs are played
+# with the same gaps, up to this long each, so a batch that arrived together
+# isn't a burst no hand could type.
+INPUT_GAP_MAX = 1.0
 
 # Cookies a site's bot protection leaves to say "this browser passed": AWS WAF,
 # Cloudflare, Akamai, Imperva, DataDome, HUMAN (PerimeterX) and Kasada. One
@@ -2219,6 +2227,7 @@ class Server:
         # What the person does while they have control, applied in the order
         # they did it by one task (`_input_loop`).
         self._inputs = asyncio.Queue()
+        self._held_keys = set()           # keys the person has down (keydown/keyup)
         self._input_task = None
         self._control_task = None
         self._used = 0                       # bumped by every tool call
@@ -2372,7 +2381,21 @@ class Server:
                 await asyncio.wait_for(self._inputs.join(), 30)
             except asyncio.TimeoutError:
                 pass
+            await self._let_go_of_keys()
             self.event("control", await self._handed_back())
+
+    async def _let_go_of_keys(self):
+        """Keys the person still held when control ended (their tab closed
+        mid-press), let go, so the agent doesn't type with Shift down."""
+        held, self._held_keys = self._held_keys, set()
+        if not held or not self.browser.alive():
+            return
+        try:
+            page = await self.browser.ensure()
+            for key in held:
+                await page.keyboard.up(key)
+        except Exception:                                    # noqa: BLE001
+            pass
 
     async def _handed_back(self):
         released = {"held": False}
@@ -2396,9 +2419,17 @@ class Server:
         self._inputs.put_nowait(command)
 
     async def _input_loop(self):
+        clock = None                     # (their `t`, our monotonic time) of the last input
         while True:
             command = await self._inputs.get()
             try:
+                t = command.get("t")
+                if isinstance(t, (int, float)) and not isinstance(t, bool):
+                    if clock is not None and t > clock[0]:
+                        wait = min((t - clock[0]) / 1000.0, INPUT_GAP_MAX) - (time.monotonic() - clock[1])
+                        if wait > 0:
+                            await asyncio.sleep(wait)
+                    clock = (t, time.monotonic())
                 if self.browser.controlled():
                     # The lock, so a tool call already under way finishes
                     # before the person's first click lands on its page.
@@ -2442,6 +2473,23 @@ class Server:
             await page.keyboard.insert_text(str(command.get("text") or ""))
         elif kind == "key":
             await page.keyboard.press(str(command.get("key") or ""))
+        elif kind == "keydown":
+            key = str(command.get("key") or "")
+            try:
+                await page.keyboard.down(key)
+                self._held_keys.add(key)
+            except Exception:                                # noqa: BLE001 — not a key Chromium knows
+                if len(key) == 1:
+                    await page.keyboard.insert_text(key)     # a letter no US keyboard has
+        elif kind == "keyup":
+            key = str(command.get("key") or "")
+            if key in self._held_keys:
+                self._held_keys.discard(key)
+                await page.keyboard.up(key)
+        elif kind == "type":
+            # Typed on a phone's keyboard, which hands over whole words: each
+            # letter pressed in turn (letters no US keyboard has as text).
+            await page.keyboard.type(str(command.get("text") or ""), delay=45)
         elif kind == "scroll":
             await page.mouse.wheel(0, float(command.get("dy") or 0))
         elif kind == "nav":
