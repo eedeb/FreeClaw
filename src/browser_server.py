@@ -38,6 +38,7 @@ so in its log.
 import asyncio
 import base64
 import json
+import math
 import mimetypes
 import os
 import re
@@ -2192,6 +2193,15 @@ NO_CHECK = (
     "call request_captcha_help again for this page.")
 
 
+def _scroll_dy(command):
+    """A scroll command's distance, 0 for one that isn't a number."""
+    try:
+        dy = float(command.get("dy") or 0)
+    except (TypeError, ValueError):
+        return 0.0
+    return dy if math.isfinite(dy) else 0.0
+
+
 def _button(name):
     return name if name in ("left", "middle", "right") else "left"
 
@@ -2227,6 +2237,7 @@ class Server:
         # What the person does while they have control, applied in the order
         # they did it by one task (`_input_loop`).
         self._inputs = asyncio.Queue()
+        self._last_input = None           # the last one queued (`_input`)
         self._held_keys = set()           # keys the person has down (keydown/keyup)
         self._input_task = None
         self._control_task = None
@@ -2416,12 +2427,23 @@ class Server:
             return
         if not self.browser.controlled():
             return                                   # late, from a viewer that let go
+        # A wheel turns in many small ticks, each slower to apply than the
+        # next one is to arrive: queued one by one they kept the page
+        # scrolling for seconds after the person stopped. Ticks still waiting
+        # behind each other become one scroll by their sum.
+        last = self._last_input
+        if (command["kind"] == "scroll" and last is not None and last["kind"] == "scroll"
+                and not last.get("taken")):
+            last["dy"] = _scroll_dy(last) + _scroll_dy(command)
+            return
+        self._last_input = command
         self._inputs.put_nowait(command)
 
     async def _input_loop(self):
         clock = None                     # (their `t`, our monotonic time) of the last input
         while True:
             command = await self._inputs.get()
+            command["taken"] = True          # later ticks no longer add to it
             try:
                 t = command.get("t")
                 if isinstance(t, (int, float)) and not isinstance(t, bool):
@@ -2491,7 +2513,7 @@ class Server:
             # letter pressed in turn (letters no US keyboard has as text).
             await page.keyboard.type(str(command.get("text") or ""), delay=45)
         elif kind == "scroll":
-            await page.mouse.wheel(0, float(command.get("dy") or 0))
+            await page.mouse.wheel(0, _scroll_dy(command))
         elif kind == "nav":
             await page.goto(_web_url(command.get("url")), wait_until="commit",
                             timeout=30000)
