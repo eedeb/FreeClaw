@@ -135,6 +135,34 @@ class TestOutbox(unittest.TestCase):
         self.assertLessEqual(len(scrolls), 2, "the waiting ticks became one scroll")
         self.assertEqual(sum(p["dy"] if isinstance(p["dy"], (int, float)) else 0 for p in scrolls), 500)
 
+    def test_numbered_requests_go_in_their_order_whatever_order_they_come(self):
+        done = []
+
+        def late(seq, key):
+            live.send_input(self.user, [{"kind": "key", "key": key}], "s1", seq)
+            done.append(seq)
+        # 2 and 1 arrive before 0, as threads of a server can take them.
+        threads = [threading.Thread(target=late, args=(2, "c")), threading.Thread(target=late, args=(1, "b"))]
+        for t in threads:
+            t.start()
+        time.sleep(0.2)
+        self.assertEqual(done, [], "the later ones waited for the first")
+        live.send_input(self.user, [{"kind": "key", "key": "a"}], "s1", 0)
+        for t in threads:
+            t.join(3)
+        self.assertTrue(wait_for(lambda: len(self.inputs()) == 3))
+        self.assertEqual([p["key"] for p in self.inputs()], ["a", "b", "c"])
+
+    def test_a_lost_request_holds_the_next_only_briefly(self):
+        live.send_input(self.user, [{"kind": "key", "key": "a"}], "s2", 0)
+        _, took = timed(live.send_input, self.user, [{"kind": "key", "key": "c"}], "s2", 2)
+        self.assertLess(took, live.ORDER_WAIT + 0.5)
+        self.assertGreater(took, live.ORDER_WAIT - 0.2)
+        self.assertTrue(wait_for(lambda: [p["key"] for p in self.inputs()] == ["a", "c"]))
+        # A new page load starts its own numbering.
+        _, took = timed(live.send_input, self.user, [{"kind": "key", "key": "d"}], "s3", 0)
+        self.assertLess(took, 0.3)
+
     def test_keys_are_never_dropped_until_the_cap(self):
         self.child.reading.clear()
         sent = [live.send_input(self.user, [{"kind": "key", "key": "a"}]) for _ in range(live.OUTBOX_MAX + 20)]
