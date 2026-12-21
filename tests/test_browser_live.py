@@ -123,6 +123,18 @@ class TestOutbox(unittest.TestCase):
         self.assertEqual([p for p in self.inputs() if p["kind"] == "move"][0]["x"], 299)
         self.assertEqual(kinds[0], "down")
 
+    def test_scrolls_waiting_behind_each_other_add_up(self):
+        self.child.reading.clear()
+        live.send_input(self.user, [{"kind": "click", "x": 1, "y": 1}])
+        for _ in range(50):
+            live.send_input(self.user, [{"kind": "scroll", "dy": 10}])
+        live.send_input(self.user, [{"kind": "scroll", "dy": "junk"}, {"kind": "key", "key": "a"}])
+        self.child.reading.set()
+        self.assertTrue(wait_for(lambda: self.inputs() and self.inputs()[-1]["kind"] == "key"))
+        scrolls = [p for p in self.inputs() if p["kind"] == "scroll"]
+        self.assertLessEqual(len(scrolls), 2, "the waiting ticks became one scroll")
+        self.assertEqual(sum(p["dy"] if isinstance(p["dy"], (int, float)) else 0 for p in scrolls), 500)
+
     def test_keys_are_never_dropped_until_the_cap(self):
         self.child.reading.clear()
         sent = [live.send_input(self.user, [{"kind": "key", "key": "a"}]) for _ in range(live.OUTBOX_MAX + 20)]
@@ -151,6 +163,34 @@ class TestOutbox(unittest.TestCase):
         result = live.release(self.user, timeout=5)
         self.assertEqual(result and result.get("held"), False)
 
+
+
+class TestChildInputQueue(unittest.TestCase):
+    """The child's own queue (src/browser_server.Server._input)."""
+
+    def test_waiting_scrolls_add_up_but_a_taken_one_doesnt_grow(self):
+        import asyncio
+        import src.browser_server as bs
+
+        async def go():
+            server = bs.Server()
+            server.browser.controlled = lambda: True
+            server._input({"kind": "scroll", "dy": 10, "t": 1})
+            server._input({"kind": "scroll", "dy": 15, "t": 2})
+            self.assertEqual(server._inputs.qsize(), 1)
+            first = await server._inputs.get()
+            first["taken"] = True
+            self.assertEqual(first["dy"], 25)
+            server._input({"kind": "scroll", "dy": 5, "t": 3})
+            server._input({"kind": "click", "x": 1, "y": 1})
+            server._input({"kind": "scroll", "dy": "x", "t": 4})
+            server._input({"kind": "scroll", "dy": float("inf"), "t": 5})
+            self.assertEqual(first["dy"], 25, "a scroll already being applied isn't changed")
+            queued = [server._inputs.get_nowait() for _ in range(server._inputs.qsize())]
+            self.assertEqual([c["kind"] for c in queued], ["scroll", "click", "scroll"])
+            self.assertEqual(bs._scroll_dy(queued[2]), 0.0)
+
+        asyncio.run(go())
 
 if __name__ == "__main__":
     unittest.main()

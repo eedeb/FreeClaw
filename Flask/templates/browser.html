@@ -627,8 +627,10 @@
     // Pointer moves queued behind a slow request collapse into the latest:
     // the path is lost only while the line is backed up, and a batch can
     // never outgrow the server's limit and take the button's release with it.
+    // Wheel ticks waiting the same way add up into one scroll.
     const last = outbox[outbox.length - 1];
     if (command.kind === 'move' && last && last.kind === 'move') outbox[outbox.length - 1] = command;
+    else if (command.kind === 'scroll' && last && last.kind === 'scroll') last.dy += command.dy;
     else outbox.push(command);
     flush();
   }
@@ -764,7 +766,9 @@
 
   screen.addEventListener('wheel', (e) => {
     e.preventDefault();
-    send({ kind: 'scroll', dy: e.deltaY });
+    // In lines or pages (some mice, in some browsers) rather than pixels.
+    const unit = e.deltaMode === 1 ? 40 : e.deltaMode === 2 ? viewport.height : 1;
+    send({ kind: 'scroll', dy: e.deltaY * unit });
   }, { passive: false });
 
   const NAMED_KEYS = new Set([
