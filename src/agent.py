@@ -931,6 +931,16 @@ TOOL_CALL_RUN_LIMIT = 2
 # for itself whether it's getting anywhere.
 _REPEATABLE_TOOLS = frozenset(f"mcp_browser_{t}" for t in ("click", "scroll", "key", "back", "drag"))
 
+# The ones that only look. Asking again is how a page that changes by itself
+# is followed (a score being counted, results still coming in), so two in a
+# row aren't a loop: what they answered decides (_same_answer_again), and the
+# browser itself waits a moment before giving the same answer twice. It gets
+# one more go at that than other tools. A page that never stops changing is
+# still held, after LOOK_RUN_LIMIT in a row.
+_LOOK_TOOLS = frozenset(f"mcp_browser_{t}" for t in ("screenshot", "read_text", "find"))
+LOOK_RUN_LIMIT = 6
+LOOK_REPEAT_LIMIT = 3
+
 THROTTLE_NOTICE = (
     "'{name}' was NOT run. You have called it {limit} times in a row{same} without answering the "
     "user, so this call was held back automatically. Stop and reconsider: has the request already "
@@ -965,6 +975,11 @@ def _call_signature(args_dict):
     return hashlib.sha1(canonical.encode("utf-8", "replace")).hexdigest()
 
 
+def _identical_limit(name):
+    """How many identical calls in a row go through before one is held."""
+    return LOOK_RUN_LIMIT if name in _LOOK_TOOLS else TOOL_CALL_RUN_LIMIT
+
+
 def _throttle_tool_call(name, args_dict=None):
     """Why this call should be held back instead of run — IDENTICAL_REPEAT or
     SAME_TOOL_RUN — or None to let it through. The caller quotes the reason
@@ -986,7 +1001,7 @@ def _throttle_tool_call(name, args_dict=None):
     # the model is progressing, so only the arguments are counted there.
     identical = signature == sess.last_call_signature
     if (identical and name not in _REPEATABLE_TOOLS
-            and sess.identical_tool_calls >= TOOL_CALL_RUN_LIMIT):
+            and sess.identical_tool_calls >= _identical_limit(name)):
         held = IDENTICAL_REPEAT
     elif (not name.startswith(_MCP_TOOL_PREFIX) and name != LOAD_TOOLS_NAME
             and sess.consecutive_tool_calls >= TOOL_CALL_RUN_LIMIT):
@@ -1026,15 +1041,30 @@ def _repeat_exempt(name):
     return name in _REPEATABLE_TOOLS or name.endswith("check_job")
 
 
+def _repeat_limit(name):
+    """How many times running a call may give the same result this turn."""
+    return LOOK_REPEAT_LIMIT if name in _LOOK_TOOLS else TURN_REPEAT_LIMIT
+
+
 def _same_answer_again(name, args_dict):
     """The notice for a call that has already answered the same way
-    TURN_REPEAT_LIMIT times this turn, or None to run it."""
+    _repeat_limit times this turn, or None to run it."""
     if _repeat_exempt(name):
         return None
     seen = (getattr(_sess(), "turn_answers", None) or {}).get((name, _call_signature(args_dict)))
-    if not seen or seen[1] < TURN_REPEAT_LIMIT:
+    if not seen or seen[1] < _repeat_limit(name):
         return None
     return REPEAT_NOTICE.format(name=name, n=seen[1], result=seen[2][:TURN_REPEAT_SHOWN])
+
+
+def _answer_digest(result):
+    """What makes two results the same: the text and any images with it. A
+    browser screenshot's text is only the page's title and address, the same
+    however much the page itself has changed."""
+    digest = hashlib.sha1(str(result).encode("utf-8", "replace"))
+    for image in getattr(result, "images", None) or ():
+        digest.update(b"\0" + str(image).encode("utf-8", "replace"))
+    return digest.hexdigest()
 
 
 def _note_answer(name, args_dict, result):
@@ -1042,7 +1072,7 @@ def _note_answer(name, args_dict, result):
     if not hasattr(sess, "turn_answers") or sess.turn_answers is None:
         sess.turn_answers = {}
     key = (name, _call_signature(args_dict))
-    digest = hashlib.sha1(str(result).encode("utf-8", "replace")).hexdigest()
+    digest = _answer_digest(result)
     seen = sess.turn_answers.get(key)
     if seen and seen[0] == digest:
         seen[1] += 1
@@ -6783,17 +6813,17 @@ def agent_stream(user_input=None, system_input=None, tool_input=None, tool_id=No
                     held = "same_answer"
                     result = again
                     logger.info("Tool '%s' not run — the same call gave the same result %d times this turn",
-                                command_name, TURN_REPEAT_LIMIT)
+                                command_name, _repeat_limit(command_name))
                     yield {"type": "tool_throttled", "name": command_name,
-                           "limit": TURN_REPEAT_LIMIT, "reason": "same_answer"}
+                           "limit": _repeat_limit(command_name), "reason": "same_answer"}
                 elif held:
                     same = _THROTTLE_CLAUSE[held]
-                    result = THROTTLE_NOTICE.format(name=command_name,
-                                                    limit=TOOL_CALL_RUN_LIMIT, same=same)
+                    limit = _identical_limit(command_name) if held == IDENTICAL_REPEAT else TOOL_CALL_RUN_LIMIT
+                    result = THROTTLE_NOTICE.format(name=command_name, limit=limit, same=same)
                     logger.info("Tool '%s' held back — called %d times in a row%s without answering",
-                                command_name, TOOL_CALL_RUN_LIMIT, same)
+                                command_name, limit, same)
                     yield {"type": "tool_throttled", "name": command_name,
-                           "limit": TOOL_CALL_RUN_LIMIT, "reason": held}
+                           "limit": limit, "reason": held}
                 elif command_name == 'run_bash_command' or _is_developer_run(command_name):
                     # The approval gate. Deliberately here rather than inside
                     # _run_tool: asking the user means emitting an event and
