@@ -374,6 +374,12 @@ PURGE_AFTER_IDLE = 10.0
 # with the browser, and the next one started from the old ones, which many
 # sites answer by signing the person out.
 SAVE_LOGINS_AFTER_IDLE = 5.0
+# The same look asked for twice with nothing done in between is someone waiting
+# for the page: when it would answer the same, the second waits up to this long
+# for the page to change (a score being counted, results coming in).
+LOOK_TOOLS = frozenset(("screenshot", "read_text", "find"))
+LOOK_WAIT_SECONDS = 3.0
+LOOK_POLL_SECONDS = 0.2
 
 # The person taking the wheel (notifications/freeclaw/control): FreeClaw
 # renews this lease while their Browser app holds control, so a closed tab
@@ -513,8 +519,8 @@ TOOLS = [
          **_XY, "text": {"type": "string"}, "double": {"type": "boolean"},
          "button": {"type": "string", "enum": ["left", "right", "middle"]}}}},
     {"name": "type",
-     "description": "Type text into the field at x,y (clicks it first), or without x,y where focus "
-                    "is. enter=true presses Enter after.",
+     "description": "Type text into the field at x,y (clicks it first; replaces what a one-line "
+                    "field holds), or without x,y where focus is. enter=true presses Enter after.",
      "inputSchema": {"type": "object", "properties": {
          "text": {"type": "string"}, **_XY, "enter": {"type": "boolean"}}, "required": ["text"]}},
     {"name": "key",
@@ -1727,6 +1733,15 @@ def _size_text(n):
 
 # ── the tools ────────────────────────────────────────────────
 
+_FOCUSED_JS = """() => {
+    let el = document.activeElement;
+    while (el && el.shadowRoot && el.shadowRoot.activeElement) el = el.shadowRoot.activeElement;
+    return el;
+}"""
+_FILLED_LINE_JS = """(el) => !!el && el.tagName === "INPUT" && !el.readOnly && !el.disabled && !!el.value
+    && ["text", "search", "email", "url", "tel", "password", "number"].includes(el.type)"""
+
+
 class Tools:
     """What each tool does. Returns MCP content blocks; raises ToolError for
     a mistake the model should see."""
@@ -1736,16 +1751,43 @@ class Tools:
         self._emit = emit
         self._auto_cleared = {}          # site -> when its check was last cleared here
         self._unchecked = None           # the page last asked about that showed no check
+        self._last_look = None           # (name, args, answer) when the last call only looked
 
     async def run(self, name, args):
         if name not in TOOL_NAMES:
             raise ToolError(f"Unknown tool {name!r}.")
         args = args if isinstance(args, dict) else {}
+        last, self._last_look = self._last_look, None
         self.b._ready_left = READY_SECONDS_PER_CALL
         try:
-            return await getattr(self, "t_" + name)(**_known(name, args))
+            tool, known = getattr(self, "t_" + name), _known(name, args)
+            content = await tool(**known)
+            if name in LOOK_TOOLS:
+                if last == (name, known, content) and await self._page_changed():
+                    self.b._ready_left = READY_SECONDS_PER_CALL
+                    content = await tool(**known)
+                self._last_look = (name, known, content)
+            return content
         finally:
             self.b._ready_left = None
+
+    async def _page_changed(self):
+        """Wait up to LOOK_WAIT_SECONDS for the page's address or text to
+        change. False when nothing did, or the person took over."""
+        async def state():
+            page = self.b.current()
+            try:
+                return page.url, await page.evaluate(
+                    "() => document.title + '\\n' + (document.body ? document.body.innerText : '')")
+            except Exception:                                # noqa: BLE001 — closed or mid-navigation
+                return None
+        before = await state()
+        until = time.monotonic() + LOOK_WAIT_SECONDS
+        while time.monotonic() < until and not self.b.controlled():
+            await asyncio.sleep(LOOK_POLL_SECONDS)
+            if await state() != before:
+                return True
+        return False
 
     def _status(self, action, busy=True, **extra):
         """What the viewer's status line says the agent is doing."""
@@ -2053,6 +2095,8 @@ class Tools:
             await page.mouse.click(*at)
             # A search box can open a bigger one in its place and focus that.
             await self.b.settle(quick=True)
+            if text and await self._in_filled_line(page):
+                await page.keyboard.press("Control+A")
         delay = 0
         if self.b.watched() and text:
             delay = min(TYPE_DELAY_MS, TYPE_BUDGET_MS / len(text))
@@ -2060,6 +2104,23 @@ class Tools:
         if enter:
             await page.keyboard.press("Enter")
         return await self._reply()
+
+    async def _in_filled_line(self, page):
+        """Whether focus is in a one-line field that already holds something.
+        The click before typing put the caret wherever it landed, so typing
+        would go into the middle of it. A longer text (a textarea, an editor)
+        is left alone: there a place in it can be just what was meant."""
+        frame = page.main_frame
+        try:
+            for _ in range(5):                               # frames within frames
+                focused = await frame.evaluate_handle(_FOCUSED_JS)
+                inner = focused.as_element() and await focused.as_element().content_frame()
+                if not inner:
+                    return bool(await focused.evaluate(_FILLED_LINE_JS))
+                frame = inner
+        except Exception:                                    # noqa: BLE001 — mid-navigation
+            pass
+        return False
 
     async def t_key(self, key=""):
         key = str(key or "").strip()
