@@ -354,7 +354,7 @@ LIVE_HD_MAX_WIDTH = VIEWPORT["width"]
 # How long the watched cursor takes to reach a target before the click lands,
 # so the person sees where it's going rather than a click appearing from
 # nowhere. Matched by the viewer's own animation.
-CURSOR_GLIDE = 0.4
+CURSOR_GLIDE = 0.15
 # FreeClaw renews the lease every few seconds while a viewer is open; this is
 # the most it can ask for, so a FreeClaw that went away stops the frames soon.
 MAX_WATCH_LEASE = 30.0
@@ -651,12 +651,16 @@ _SCROLLED_JS = r"""
 """
 # How often screen_ready looks: two looks this far apart showing the same
 # screen is "stopped changing".
-SCREEN_POLL_SECONDS = 0.12
+SCREEN_POLL_SECONDS = 0.07
 # The beat after an action for whatever it set off to start (settle): a
 # click's navigation or fetch starts within a frame or two, so a page that has
 # started nothing by then isn't going anywhere, and one that has goes on to
 # screen_ready at once, which waits for what it brings.
-SETTLE_SECONDS = 0.12
+SETTLE_SECONDS = 0.08
+# But a page can wait a moment before acting on a click (a script that
+# navigates after a short timeout): until this long after the action, a
+# request the page starts still sends settle back to wait for what it brings.
+ACTED_WATCH_SECONDS = 0.25
 # And at most this much waiting for the screen per tool call, however many
 # times the call waits: a fast_step click waits after the click, then again
 # when the page it reads is mid-navigation, and on ESPN — scores and ads
@@ -922,6 +926,7 @@ class Browser:
         # When the page last started any request (page -> monotonic time):
         # after an action, whether it set anything off.
         self._last_request = {}
+        self._last_data = {}             # page -> when it last asked its own site for a page or data
         # One DevTools session per page for screenshots (page -> session).
         self._shot_cdp = {}
         # What the screen looked like when screen_ready last found it ready
@@ -1060,7 +1065,7 @@ class Browser:
             try:
                 if request.resource_type in ("document", "fetch", "xhr") and \
                         _site(request.url) == _site(page.url or request.url):
-                    pending[request] = time.monotonic()
+                    pending[request] = self._last_data[page] = time.monotonic()
             except Exception:                                # noqa: BLE001
                 pass
 
@@ -1086,7 +1091,7 @@ class Browser:
         page.on("response", answered)
         page.on("framenavigated", navigated)
         page.on("close", lambda *_: (self._pending.pop(page, None), self._last_request.pop(page, None),
-                                     self._challenged.pop(page, None),
+                                     self._challenged.pop(page, None), self._last_data.pop(page, None),
                                      self._shot_cdp.pop(page, None), self._ready_seen.pop(page, None)))
 
     async def scrolled(self, page):
@@ -1098,6 +1103,11 @@ class Browser:
                                    SCROLL_WAIT_MS / 1000 + 1)
         except Exception:                                    # noqa: BLE001 — mid-navigation
             await asyncio.sleep(0.2)
+
+    def data_since(self, page, when):
+        """Whether the page has asked its own site for a page or data since
+        `when` (not scripts, images, or ads)."""
+        return self._last_data.get(page, 0.0) >= when
 
     def requested_since(self, page, when):
         """Whether the page has started any request since `when`."""
@@ -1204,7 +1214,7 @@ class Browser:
 
     # ── looking ──
 
-    async def settle(self, quick=False, acted=True):
+    async def settle(self, quick=False, acted=True, defer_late=False):
         """Give whatever the action set off a moment to land: a click starts
         its navigation a beat later, and a screenshot taken at once shows the
         page being left. Then wait for what's on screen to be ready — not
@@ -1234,8 +1244,34 @@ class Browser:
         self._looking_only = not acted
         try:
             await self.screen_ready(page)
+            if acted:
+                self._late = (started + ACTED_WATCH_SECONDS, time.monotonic(), page.url)
+                if not defer_late:
+                    await self.late_start()
         finally:
             self._looking_only = False
+
+    async def late_start(self):
+        """Ready already, but soon after the action: watch the rest of
+        ACTED_WATCH_SECONDS for the page starting something after all, and
+        wait for what it brings. True if it did. (settle(defer_late=True)
+        leaves this to the caller, to look at the page meanwhile.)"""
+        late, self._late = getattr(self, "_late", None), None
+        if late is None:
+            return False
+        deadline, ready_at, url = late
+        while True:
+            page = self.current()
+            if page is None:
+                return False
+            # A new page or the page's own data, not the scripts and pictures
+            # a click on a search box can fetch without changing anything.
+            if page.url != url or self.data_since(page, ready_at):
+                await self.screen_ready(page)
+                return True
+            if time.monotonic() >= deadline:
+                return False
+            await asyncio.sleep(0.03)
 
     async def screen_ready(self, page, limit=SCREEN_READY_SECONDS):
         """Until the page's own data has arrived and the viewport stops
@@ -1371,8 +1407,10 @@ class Browser:
         page = self.current()
         if self.watched():
             self._emit("cursor", {"x": x, "y": y, "kind": "move", "ms": int(CURSOR_GLIDE * 1000)})
-            await page.mouse.move(x, y, steps=12)
-            await asyncio.sleep(CURSOR_GLIDE)
+            started = time.monotonic()
+            await page.mouse.move(x, y, steps=4)
+            # The glide's length in all, the moves' own time included.
+            await asyncio.sleep(max(0.0, CURSOR_GLIDE - (time.monotonic() - started)))
         else:
             await page.mouse.move(x, y)
         self.mouse = (x, y)
@@ -1723,9 +1761,16 @@ class Tools:
     async def _reply(self, text="", image=True, acted=True):
         """The page as it now is: where it is, any notes, and a screenshot.
         acted=False when this call only looked (see Browser.settle)."""
-        await self.b.settle(acted=acted)
+        await self.b.settle(acted=acted, defer_late=True)
         note = await self._unlock()
-        where = await self.b.where()
+        # All three at once: each is a round trip to the page, and none changes it.
+        where, extent, data = await asyncio.gather(self.b.where(), self.b.extent(),
+                                                   self._shot_if(image))
+        if await self.b.late_start():
+            # The page started something after all: look again at what it brought.
+            note = note or await self._unlock()
+            where, extent, data = await asyncio.gather(self.b.where(), self.b.extent(),
+                                                       self._shot_if(image))
         self._status("", busy=False, **where)
         lines = []
         if text:
@@ -1737,15 +1782,15 @@ class Tools:
             lines.append("It opened in a new tab; you're on that tab now (back closes it).")
         title = where.get("title") or "(untitled)"
         lines.append(f"{title} | {where.get('url') or 'about:blank'}")
-        extent = await self.b.extent()
         if extent:
             lines.append(extent)
         content = [{"type": "text", "text": "\n".join(lines)}]
-        if image:
-            data = await self.b.shot()
-            if data:
-                content.append({"type": "image", "data": data, "mimeType": "image/jpeg"})
+        if data:
+            content.append({"type": "image", "data": data, "mimeType": "image/jpeg"})
         return content
+
+    async def _shot_if(self, image):
+        return await self.b.shot() if image else None
 
     def _model_xy(self, x, y, label="x,y"):
         """An x,y the model read off a screenshot, in page pixels: checked
