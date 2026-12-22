@@ -336,6 +336,8 @@ def _file_logins(user, params):
     state, problem = browser_handoff.read_state_file(params.get("state_file"))
     if problem:
         result["error"] = "Couldn't read the logins from this session."
+    elif params.get("renewed"):
+        result["saved"] = browser_profiles.renew(user, state.get("cookies"))
     elif browser_profiles.write_state(user, state):
         result["saved"] = True
     else:

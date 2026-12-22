@@ -369,6 +369,11 @@ MAX_TABS = 3
 # caches and collect garbage in every page. Measured ~15MB on average and
 # ~50MB at the peak; done between steps, because in a step it costs ~2s.
 PURGE_AFTER_IDLE = 10.0
+# Sites renew their login cookies as the agent browses. Once it has done
+# nothing for this long, the ones that changed are saved; before, they went
+# with the browser, and the next one started from the old ones, which many
+# sites answer by signing the person out.
+SAVE_LOGINS_AFTER_IDLE = 5.0
 
 # The person taking the wheel (notifications/freeclaw/control): FreeClaw
 # renews this lease while their Browser app holds control, so a closed tab
@@ -502,15 +507,16 @@ TOOLS = [
      "inputSchema": {"type": "object", "properties": {"url": {"type": "string"}},
                      "required": ["url"]}},
     {"name": "click",
-     "description": "Click at x,y. If it opens a new page it worked: don't repeat it.",
+     "description": "Click at x,y, or give text instead: the exact words on the button, link or "
+                    "field. If it opens a new page it worked: don't repeat it.",
      "inputSchema": {"type": "object", "properties": {
-         **_XY, "double": {"type": "boolean"},
-         "button": {"type": "string", "enum": ["left", "right", "middle"]}},
-         "required": ["x", "y"]}},
+         **_XY, "text": {"type": "string"}, "double": {"type": "boolean"},
+         "button": {"type": "string", "enum": ["left", "right", "middle"]}}}},
     {"name": "type",
-     "description": "Type text where focus is: click the field first. enter=true presses Enter after.",
+     "description": "Type text into the field at x,y (clicks it first), or without x,y where focus "
+                    "is. enter=true presses Enter after.",
      "inputSchema": {"type": "object", "properties": {
-         "text": {"type": "string"}, "enter": {"type": "boolean"}}, "required": ["text"]}},
+         "text": {"type": "string"}, **_XY, "enter": {"type": "boolean"}}, "required": ["text"]}},
     {"name": "key",
      "description": "Press a key or chord: Enter, Escape, Tab, ArrowDown, Backspace, Control+A...",
      "inputSchema": {"type": "object", "properties": {"key": {"type": "string"}},
@@ -560,6 +566,10 @@ TOOLS = [
          "action": {"type": "string", "enum": ["observe", "click", "type", "select", "scroll", "back", "probe"]},
          **_XY, "text": {"type": "string"}, "enter": {"type": "boolean"},
          "label": {"type": "string"}, "ref": {"type": "integer"}, "link": {"type": "boolean"}}}},
+    # Internal too: FreeClaw calls it when a message looks like it needs the
+    # browser, so Chromium is up by the time the model's first step arrives.
+    {"name": "warm", "description": "Internal: start the browser.",
+     "inputSchema": {"type": "object", "properties": {}}},
     {"name": "request_captcha_help",
      "description": "Hand the current page to the user to solve a CAPTCHA or human check. "
                     "End your turn after.\nreason: shown to them.",
@@ -940,6 +950,9 @@ class Browser:
         self.download_dir = (os.environ.get("FC_BROWSER_DOWNLOAD_DIR") or "").strip()
         # Set by the download tool while it waits for a click to start a file.
         self._want_download = None
+        # The cookies as last loaded or saved (key -> (value, expires)), for
+        # login_changes; empty when it started without saved logins.
+        self._jar = {}
 
         # The live view.
         self.watch_until = 0.0
@@ -975,6 +988,11 @@ class Browser:
         async with self._launch_lock:
             if not self.alive():
                 await self._launch()
+                self._jar = {}
+                try:
+                    self.note_jar(await self.context.cookies())
+                except Exception:                            # noqa: BLE001 — nothing saved early, then
+                    pass
             page = self.current()
             if page is None:
                 page = await self.context.new_page()
@@ -1014,6 +1032,28 @@ class Browser:
         _log(f"chromium ready ({'with saved logins' if state else 'signed out'})")
         if self.watched():
             self._start_watching()
+
+    def note_jar(self, cookies):
+        """`cookies` are what the saved logins now hold."""
+        self._jar = {_cookie_key(c): (c.get("value"), c.get("expires") or 0) for c in cookies or ()}
+
+    async def login_changes(self):
+        """The cookies that are new or renewed since the logins were loaded or
+        last saved. Nothing when it started without any: a sign-in is saved
+        by handing back, and browsing signed out isn't one. A cookie that
+        went isn't reported; the saved one stays."""
+        if not self._jar or not self.alive():
+            return []
+        cookies = await self.context.cookies()
+
+        def changed(c):
+            was = self._jar.get(_cookie_key(c))
+            return (was is None or was[0] != c.get("value")
+                    or abs((c.get("expires") or 0) - was[1]) > 3600)
+
+        out = [c for c in cookies if changed(c)]
+        self.note_jar(cookies)
+        return out
 
     async def close(self):
         await self._stop_cast()
@@ -1622,6 +1662,10 @@ def _site(url):
     return ".".join(labels[-2:])
 
 
+def _cookie_key(cookie):
+    return (cookie.get("name"), (cookie.get("domain") or "").lower(), cookie.get("path") or "/")
+
+
 def _web_url(raw):
     """What navigate should open for `raw`, or a ToolError. Only the web:
     file:// and chrome:// would turn the browser into a reader for the
@@ -1754,6 +1798,7 @@ class Tools:
         try:
             import src.browser_handoff as browser_handoff
             state = await self.b.context.storage_state()
+            self.b.note_jar(state.get("cookies"))
             self._emit("logins", {"state_file": browser_handoff.write_state_file(state)})
         except Exception as e:                               # noqa: BLE001 — the clear still stands
             _log(f"couldn't save the logins after clearing a check: {e}")
@@ -1917,8 +1962,20 @@ class Tools:
 
     # ── pointing ──
 
-    async def t_click(self, x=None, y=None, double=False, button="left"):
-        x, y = self._model_xy(x, y)
+    async def t_warm(self):
+        await self.b.ensure()
+        return [{"type": "text", "text": "ready"}]
+
+    async def t_click(self, x=None, y=None, double=False, button="left", text=""):
+        text = " ".join(str(text or "").split())
+        if text and x is None and y is None:
+            found = await self._named(text)
+            if isinstance(found, str):
+                content = await self._reply(found, acted=False)
+                raise ToolError(content)
+            x, y = found
+        else:
+            x, y = self._model_xy(x, y)
         button = button if button in ("left", "right", "middle") else "left"
         page = await self.b.ensure()
         self._status("Double-clicking" if double else "Clicking")
@@ -1983,12 +2040,19 @@ class Tools:
 
     # ── the keyboard ──
 
-    async def t_type(self, text="", enter=False):
+    async def t_type(self, text="", enter=False, x=None, y=None):
         text = str(text or "")
         if not text and not enter:
             raise ToolError("text is required.")
+        at = None if x is None and y is None else self._model_xy(x, y)
         page = await self.b.ensure()
         self._status("Typing")
+        if at:
+            await self.b.glide(*at)
+            self.b.mark("click")
+            await page.mouse.click(*at)
+            # A search box can open a bigger one in its place and focus that.
+            await self.b.settle(quick=True)
         delay = 0
         if self.b.watched() and text:
             delay = min(TYPE_DELAY_MS, TYPE_BUDGET_MS / len(text))
@@ -2043,6 +2107,15 @@ class Tools:
             raise ToolError("text is required.")
         page = await self.b.ensure()
         self._status(f"Looking for “{text[:40]}”")
+        hits = await self._matches(page, text)
+        found = self._listed(hits) or f"Nothing matching \"{text}\" on this page."
+        content = await self._reply(image=False, acted=False)
+        content[0]["text"] = found + "\n" + content[0]["text"]
+        return content
+
+    async def _matches(self, page, text):
+        """What on the page matches `text` (_FIND_JS), the best match
+        scrolled into view when none is showing."""
         await self.b.settle(quick=True, acted=False)
         try:
             hits = await page.evaluate(_FIND_JS, text)
@@ -2057,8 +2130,12 @@ class Tools:
                 hits = await page.evaluate(_FIND_JS, text)
         except Exception as e:                               # noqa: BLE001 — mid-navigation
             raise ToolError(f"Couldn't search the page yet ({str(e).splitlines()[0]}). Try again.")
+        return hits or []
+
+    @staticmethod
+    def _listed(hits):
         lines = []
-        for h in hits or []:
+        for h in hits:
             label = f"{h.get('kind')} \"{h.get('text')}\""
             if h.get("onScreen"):
                 # Measured on the page; told in screenshot pixels.
@@ -2068,10 +2145,23 @@ class Tools:
                 lines.append(f"{label}: off-screen, scroll "
                              f"{'up' if h.get('where') == 'above' else 'down'} "
                              f"(or find it by name to bring it into view)")
-        found = "\n".join(lines) if lines else f"Nothing matching \"{text}\" on this page."
-        content = await self._reply(image=False, acted=False)
-        content[0]["text"] = found + "\n" + content[0]["text"]
-        return content
+        return "\n".join(lines)
+
+    async def _named(self, text):
+        """Where to click for the one control called `text`, in page pixels —
+        or, when that isn't clear, what to tell the model. Never a guess
+        between two: a click can't be taken back."""
+        page = await self.b.ensure()
+        hits = await self._matches(page, text)
+        controls = [h for h in hits if h.get("interactive")]
+        exact = [h for h in controls if " ".join(str(h.get("text")).split()).lower() == text.lower()]
+        pick = exact if exact else controls
+        if len(pick) == 1 and pick[0].get("onScreen"):
+            return self._xy(pick[0].get("x"), pick[0].get("y"))
+        if not hits:
+            return f"Not clicked: nothing matching \"{text}\" on this page."
+        return (f"Not clicked: \"{text}\" isn't one clear control here. Click the one you mean "
+                "by x,y:\n" + self._listed(hits))
 
     # ── the fast loop's eyes and hands ──
 
@@ -2440,6 +2530,22 @@ class Server:
             self._tool_lock.release()
             self._used += 1
             asyncio.ensure_future(self._purge_when_idle(self._used))
+            asyncio.ensure_future(self._save_when_idle(self._used))
+
+    async def _save_when_idle(self, used):
+        """The login cookies sites renewed while the agent browsed, sent to be
+        saved once it pauses (SAVE_LOGINS_AFTER_IDLE)."""
+        await asyncio.sleep(SAVE_LOGINS_AFTER_IDLE)
+        if used != self._used or self._tool_lock.locked() or self.browser.controlled():
+            return                               # a later step, or the hand-back, saves them
+        try:
+            import src.browser_handoff as browser_handoff
+            changed = await self.browser.login_changes()
+            if changed:
+                self.event("logins", {"renewed": True, "state_file":
+                                      browser_handoff.write_state_file({"cookies": changed})})
+        except Exception as e:                               # noqa: BLE001 — the next pause tries again
+            _log(f"couldn't save the renewed logins: {type(e).__name__}")
 
     async def _purge_when_idle(self, used):
         """Purge once nothing has used the browser for PURGE_AFTER_IDLE."""
@@ -2533,6 +2639,7 @@ class Server:
         try:
             import src.browser_handoff as browser_handoff
             state = await self.browser.context.storage_state()
+            self.browser.note_jar(state.get("cookies"))
             released["state_file"] = browser_handoff.write_state_file(state)
         except Exception as e:                               # noqa: BLE001 — told, not fatal
             _log(f"couldn't take the logins after control: {e}")
