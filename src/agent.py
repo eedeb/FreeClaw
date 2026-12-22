@@ -2338,7 +2338,8 @@ def _pings_block():
     shown = "".join(f"\n- {ln}" for ln in lines[:PING_PREVIEW_LIMIT])
     more = len(lines) - PING_PREVIEW_LIMIT
     tail = f"\n(+{more} more — read_file ping.md)" if more > 0 else ""
-    return "\nScheduled pings (ping.md, soonest first):" + shown + tail
+    return ("\nScheduled pings (ping.md, soonest first). Each is set up and runs at its time; "
+            "edit_file changes one, cancel_ping removes one:" + shown + tail)
 
 
 # The Developer app's toolbox: projects/toolbox/, scripts that worked before,
@@ -4474,7 +4475,10 @@ def _run_tool(command_name, args_dict, bash_approved=False):
         # because the file itself is only re-read at reset — without this the
         # model can't consult what it just saved.
         sess.note_context_write(name, entry)
-        return f"Saved under '{name}'." + (" (new section)" if created else "")
+        # What it did and what it didn't: an agent asked to add something to a
+        # scheduled brief saved a note about it and said the brief was changed.
+        return (f"Saved under '{name}'" + (" (new section)" if created else "") + ". Only a note: a "
+                "scheduled ping changes when its line in ping.md is edited.")
 
     if command_name == 'add_header':
         name = _clean_header(args_dict.get('header'))
