@@ -110,7 +110,7 @@ BUILTIN_SERVERS = [
         "needs_browser": True,
         "builtin": True,
         # Internal to FreeClaw's fast loop (agent.browser_do), never offered.
-        "exclude_tools": ["fast_step"],
+        "exclude_tools": ["fast_step", "warm"],
     },
     {
         "name": "developer",
@@ -1378,6 +1378,20 @@ def call_tool(server, tool_name, arguments):
     if "error" in msg:
         return "MCP error: " + _err_text(msg["error"])
     return _stringify_result(msg.get("result") or {})
+
+
+def warm_browser(server):
+    """Start this user's browser ahead of the step that will want it, in the
+    background. Through call_tool, so whatever an install puts around browser
+    calls applies; how it went doesn't matter to anyone (a step that finds no
+    browser starts it, as ever)."""
+    def run():
+        try:
+            call_tool(server, "warm", {})
+        except Exception:                                # noqa: BLE001
+            logger.info("Couldn't start the browser early", exc_info=True)
+
+    threading.Thread(target=run, daemon=True, name="browser-warm").start()
 
 
 def _image_data_url(block):

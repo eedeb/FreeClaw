@@ -28,6 +28,7 @@ profile lock with it, and a much larger change. Cookies cover the common case.
 import json
 import os
 import re
+import threading
 
 from src.logging_setup import get_logger
 
@@ -118,6 +119,41 @@ def write_state(user, state):
         return False
     logger.info("Saved browser logins for %r (%s)", user, ", ".join(domains(user)) or "no cookies")
     return True
+
+
+_renew_lock = threading.Lock()
+
+
+def renewed(state, cookies):
+    """`state` with `cookies` over its own, but only those of sites it already
+    has: the logins someone saved, kept current, and nothing about where else
+    the agent browsed. None when that changes nothing."""
+    from src.browser_server import _cookie_key, _site
+
+    def site(cookie):
+        return _site("https://" + (cookie.get("domain") or "").lstrip("."))
+
+    have = {_cookie_key(c): c for c in state.get("cookies") or []}
+    sites = {site(c) for c in have.values()}
+    fresh = {_cookie_key(c): c for c in cookies or [] if site(c) in sites}
+    if all(have.get(k) == c for k, c in fresh.items()):
+        return None
+    return {**state, "cookies": list({**have, **fresh}.values())}
+
+
+def renew(user, cookies):
+    """Save login cookies that sites renewed while the agent browsed. Only
+    onto logins that are still saved: ones cleared meanwhile stay cleared."""
+    with _renew_lock:
+        path = state_path(user)
+        if not path or not has_state(user):
+            return False
+        try:
+            with open(path, encoding="utf-8") as f:
+                state = renewed(json.load(f), cookies)
+        except (OSError, ValueError, AttributeError):
+            return False
+        return bool(state) and write_state(user, state)
 
 
 def has_state(user):
