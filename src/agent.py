@@ -38,6 +38,7 @@ import src.advisor_hide as advisor_hide
 import src.citation_marks as citation_marks
 import src.calc_tool as calc_tool
 import src.image_gen as image_gen
+import src.browser_live as browser_live
 import src.routine_runs as routine_runs
 import src.scraper as scraper
 import src.session as sessions
@@ -3243,6 +3244,28 @@ def _builtin_browser(registry):
                  if e["server"].get("builtin") and e["server"].get("needs_browser")), None)
 
 
+# How sure Jev must be that a message needs the browser before it's started
+# ahead of the first step. Over the bar for offering its tools (jev's
+# SERVER_THRESHOLD): a browser nobody uses costs memory until it's idled out.
+WARM_BROWSER_AT = 0.6
+
+
+def _warm_browser(route):
+    """Start the browser while the model is still deciding its first step,
+    when this message looks like it needs one. Starting takes 1-3 seconds,
+    which the first step used to spend."""
+    try:
+        user = _tools_user()
+        server = _builtin_browser(registry_for(user))
+        if server is None or (route.servers.get(f"mcp:{server.get('name')}") or 0) < WARM_BROWSER_AT:
+            return
+        if browser_live.status(user).get("control"):
+            return                                       # the person is driving it
+        mcp_client.warm_browser(mcp_client.for_user(server, approvals.current_user()))
+    except Exception:                                    # noqa: BLE001 — only ever a head start
+        logger.warning("Couldn't start the browser early", exc_info=True)
+
+
 def _fast_type_text(goal, element, page):
     """What to type into `element` for `goal` — one short request to the
     turn's provider chain, no tools — or None if the field isn't for typing."""
@@ -6147,6 +6170,7 @@ def agent_stream(user_input=None, system_input=None, tool_input=None, tool_id=No
                                                 full_start, picked)
             check_tools = _apply_depth_limit(check_tools, sess)
             _pin_turn_prefix(full_start, check_tools, full_start, picked=picked)
+            _warm_browser(route)
             digest_items = [jev.one_line(m["content"], _JEV_PREVIEW) for m in skipped
                             if m.get("role") == "user" and isinstance(m.get("content"), str)
                             ][-DIGEST_MAX_ITEMS:]
