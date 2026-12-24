@@ -11,11 +11,18 @@ last request is still answered: the turn carries on with it (agent_stream's
 end of turn), and one that arrives later still, while the turn is winding up,
 is run by whoever is closing it (Flask's /chat: close()).
 
+An emoji reaction (Flask/templates/_reactions.html) is a message too, but not
+something to act on: it never starts a turn, interrupts one, or gets a reply
+of its own. It's put in the conversation (when the turn ends, if one is
+running), and the agent reads it just ahead of the person's next message
+(turn_start).
+
 Only while a turn is open to it: start() when one starts, close() when it
 ends. add() refuses at any other time, so the caller sends the message as a
 turn of its own instead and nothing is lost between the two.
 """
 
+import re
 import threading
 from datetime import datetime
 
@@ -26,12 +33,29 @@ _lock = threading.Lock()
 MAX_WAITING = 10
 MAX_CHARS = 8000
 
+# What the page sends for a reaction (its RE).
+_REACTION = re.compile(r"Reacted \S{1,8} to (?:\u201c[\s\S]*\u201d|a message)\s*")
+
+
+def is_reaction(text):
+    return bool(_REACTION.fullmatch(str(text or "").strip()))
+
+
+def turn_start(messages):
+    """Where the turn of the message at the end of `messages` starts: there,
+    or at the reactions made since the reply before it."""
+    i = len(messages) - 1
+    while i > 1 and messages[i - 1].get("role") == "user" and is_reaction(messages[i - 1].get("content")):
+        i -= 1
+    return i
+
 
 def start(sess):
     """A turn has started on `sess` and takes messages mid-turn."""
     with _lock:
         sess.steering_open = True
         sess.steering = []
+        sess.steering_reactions = []
 
 
 def add(sess, text, source="chat"):
@@ -43,9 +67,11 @@ def add(sess, text, source="chat"):
     with _lock:
         if not getattr(sess, "steering_open", False):
             return False
-        waiting = getattr(sess, "steering", None)
+        kind = "steering_reactions" if is_reaction(text) else "steering"
+        waiting = getattr(sess, kind, None)
         if waiting is None:
-            waiting = sess.steering = []
+            waiting = []
+            setattr(sess, kind, waiting)
         if len(waiting) >= MAX_WAITING:
             return False
         waiting.append({"text": text, "source": source,
@@ -75,7 +101,20 @@ def close(sess):
         sess.steering = []
         if not waiting:
             sess.steering_open = False
+            _keep_reactions(sess)
         return waiting
+
+
+def _keep_reactions(sess):
+    """This turn's reactions, into the conversation. Under the lock."""
+    sess.messages.extend(as_message(i) for i in getattr(sess, "steering_reactions", None) or ())
+    sess.steering_reactions = []
+
+
+def keep_reactions(sess):
+    """For a turn that failed, before what it did is saved."""
+    with _lock:
+        _keep_reactions(sess)
 
 
 def is_open(sess):
@@ -99,5 +138,6 @@ def shut(sess):
     with _lock:
         waiting = list(getattr(sess, "steering", None) or ())
         sess.steering = []
+        sess.steering_reactions = []
         sess.steering_open = False
         return waiting

@@ -59,11 +59,12 @@ class TestQueue(unittest.TestCase):
 
 
 class TestTurn(unittest.TestCase):
-    def run_turn(self, streams, during_tool=None, during_request=None):
+    def run_turn(self, streams, during_tool=None, during_request=None, before=()):
         streams = list(streams)
         sent = []
         sess = sessions.Session(name="steertest")
         sess.messages.append({"role": "system", "content": "s"})
+        sess.messages.extend(before)
         steering.start(sess)
 
         def fake_create(**kw):
@@ -115,6 +116,44 @@ class TestTurn(unittest.TestCase):
         self.assertEqual(sent[2][-1]["content"], "make it shorter")
         self.assertEqual(sess.messages[-1]["content"], "Made it shorter.")
         self.assertIn({"type": "steer", "text": "make it shorter"}, events)
+
+    def test_a_reaction_waits_for_the_end_and_changes_nothing(self):
+        react = "Reacted \U0001f44d to \u201cI'll check the calendar\u2026\u201d"
+        for when in ({"during_tool": react}, {"during_request": (2, react)}):
+            events, sent, sess = self.run_turn(
+                [[chunk(calls=[call(0, "c1", "read_file", '{"filename": "a.txt"}')], finish="tool_calls")],
+                 [chunk("Here's the report.", finish="stop")]], **when)
+            self.assertEqual(len(sent), 2)                       # no reply of its own
+            self.assertNotIn("steer", [e["type"] for e in events])
+            self.assertFalse(any("Reacted" in str(m.get("content")) for r in sent for m in r))
+            self.assertEqual(sess.messages[-1]["content"], "Here's the report.")
+            self.assertEqual(steering.close(sess), [])           # kept, for the next message
+            self.assertEqual(sess.messages[-1]["content"], react)
+            self.assertTrue(sess.messages[-1]["steered"])
+            self.assertFalse(steering.is_open(sess))
+
+    def test_reactions_are_read_just_ahead_of_the_next_message(self):
+        r = {"role": "user", "content": "Reacted \u2764\ufe0f to \u201cHi\u201d", "steered": True}
+        old = [{"role": "system", "content": "s"}, {"role": "user", "content": "q"}, {"role": "assistant", "content": "Hi"}]
+        new = {"role": "user", "content": "next"}
+        self.assertEqual(steering.turn_start(old + [new]), 3)
+        self.assertEqual(steering.turn_start(old + [r, r, new]), 3)
+        self.assertEqual(steering.turn_start(old[:1] + [new]), 1)
+
+    def test_the_model_is_sent_the_reaction_then_the_message(self):
+        react = "Reacted \u2764\ufe0f to \u201cHi there\u201d"
+        _, sent, _ = self.run_turn([[chunk("Done.", finish="stop")]], before=[
+            {"role": "user", "content": "hi"}, {"role": "assistant", "content": "Hi there"},
+            {"role": "user", "content": react, "steered": True}])
+        said = [m["content"] for m in sent[0] if m["role"] == "user"]
+        self.assertEqual(said[-2], react)
+        self.assertTrue(said[-1].startswith("write the report"))
+
+    def test_what_counts_as_a_reaction(self):
+        for text in ("Reacted \u2764\ufe0f to \u201cHi\u201d", "Reacted \U0001f44d to a message"):
+            self.assertTrue(steering.is_reaction(text))
+        for text in ("also cc Sam", "Reacted badly to the news", "Reacted \U0001f44d to \u201cHi\u201d and stop please"):
+            self.assertFalse(steering.is_reaction(text))
 
     def test_nothing_waiting_changes_nothing(self):
         events, sent, sess = self.run_turn([[chunk("Hi!", finish="stop")]])
