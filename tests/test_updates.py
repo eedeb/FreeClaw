@@ -8,6 +8,7 @@ Run from the repo root:  python -m unittest tests.test_updates
 import json
 import os
 import shutil
+import subprocess
 import sys
 import unittest
 from unittest import mock
@@ -97,6 +98,47 @@ class TestApi(unittest.TestCase):
         pieces = [json.loads(ln[6:])["choices"][0]["delta"].get("content", "")
                   for ln in self.ask(True).splitlines() if ln.startswith("data: {")]
         self.assertEqual("".join(pieces), "I'll look now.\n\nIt's five.")
+
+
+class TestWorkingLine(unittest.TestCase):
+    """The chat's one line for a running turn (chat.html workingLine)."""
+
+    @classmethod
+    def setUpClass(cls):
+        with open(os.path.join(ROOT, "Flask", "templates", "chat.html"), encoding="utf-8") as f:
+            cls.page = f.read()
+
+    def function(self, name):
+        start = self.page.index(f"  function {name}(")
+        return self.page[start:self.page.index("\n  }\n", start) + 5]
+
+    @unittest.skipUnless(shutil.which("node"), "needs node")
+    def test_each_step_in_plain_words(self):
+        cases = [
+            (["web_search", {"query": "dentist hours"}], "Searching for \u201cdentist hours\u201d"),
+            (["mcp_Composio_COMPOSIO_MULTI_EXECUTE_TOOL", {"tools": [{"tool_slug": "GMAIL_FETCH_EMAILS"},
+                                                                     {"tool_slug": "GMAIL_GET"}]}], "Using Gmail"),
+            (["mcp_Composio_COMPOSIO_MULTI_EXECUTE_TOOL", {"tools": "oops"}], "Using your apps"),
+            (["mcp_browser_navigate", {"url": "https://www.example.com/a?b=c"}], "Opening example.com"),
+            (["mcp_browser_navigate", {"url": "::"}], "Using the browser"),
+            (["mcp_developer_run", {"command": "ls"}], "Running code"),
+            (["mcp_Stoop_stoop_do", None], "Using Stoop"),
+            (["read_file", {"filename": "notes/plan.md"}], "Working on plan.md"),
+            (["get_time", {}], "Using get time"),
+        ]
+        js = ("let mcpServers = [];\n" + self.function("stepName") + self.function("workingOn")
+              + f"console.log(JSON.stringify({json.dumps([c[0] for c in cases])}.map(a => workingOn(...a))));")
+        out = subprocess.run(["node", "-e", js], capture_output=True, text=True, timeout=30)
+        self.assertEqual(json.loads(out.stdout or "null"), [c[1] for c in cases], out.stderr[-400:])
+
+    def test_what_a_tool_was_given_is_never_html(self):
+        self.assertIn("el.textContent = text;", self.function("stepNameEl"))
+        self.assertNotIn("innerHTML", self.function("workingLine"))
+
+    def test_the_mascot_and_hosts_still_find_the_steps(self):
+        for hook in ('<span class="tool-live-label">running tool: ${name}</span>', "<span>tool: ${toolName}</span>",
+                     '<span class="tool-name">${toolName}</span>', "'tool-group tool-live'"):
+            self.assertIn(hook, self.page)
 
 
 if __name__ == "__main__":
