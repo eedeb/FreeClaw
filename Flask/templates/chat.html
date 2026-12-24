@@ -963,10 +963,57 @@
 
     /* A finished message's steps, folded into one pill (stepsFolder). Open,
        the steps sit indented under it, each still its own pill. */
-    .steps-body { display: none; margin: 4px 0 0 12px; padding-left: 10px;
-                  border-left: 1px solid var(--border); }
-    .steps-body.open { display: flex; flex-direction: column; gap: 2px; }
-    .steps-body > .tool-group { margin-left: 0; max-width: 100%; opacity: 1; animation: none; }
+    .steps-body { display: none; margin-top: 6px; padding: 5px; border: 1px solid var(--border);
+                  border-radius: 14px; background: var(--surface); }
+    .steps-body.open { display: flex; flex-direction: column; width: 440px; max-width: 100%; }
+    .steps-body > .tool-group { margin: 0; width: 100%; max-width: 100%; align-items: stretch; opacity: 1; animation: none; }
+    .tool-group.steps-group { margin-left: 6px; }      /* in line with the words in the bubbles */
+    /* Small quiet words rather than a pill. The tint is the page's own colour, seen only
+       where a theme draws something behind the chat. */
+    .steps-toggle { border-color: transparent !important; padding: 2px 9px; font-size: 12px; font-weight: 450;
+                    background: color-mix(in srgb, var(--bg) 82%, transparent); }
+    .steps-toggle:hover { background: var(--surface-2); }
+    .steps-toggle .tool-toggle-arrow, .steps-body .tool-toggle-arrow {
+      order: 9; flex: none; width: 5px; height: 5px; font-size: 0; margin: 0 2px;
+      border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(-45deg); opacity: 0.55; }
+    .steps-toggle.open .tool-toggle-arrow, .steps-body .tool-toggle.open .tool-toggle-arrow { transform: rotate(45deg); }
+    /* One step: a dot and what it did. The tool's own name is inside, with the call. */
+    .steps-body .tool-toggle { width: 100%; border: 0; background: none; border-radius: 9px;
+                               padding: 6px 10px; font-size: 13px; font-weight: 450; color: var(--text-2); }
+    .steps-body .tool-toggle:hover { background: var(--surface-2); }
+    .steps-body .tool-toggle > span:not(.step-name) { display: none; }
+    .step-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .step-name::before { content: ''; display: inline-block; width: 5px; height: 5px; border-radius: 50%;
+                         background: var(--muted); opacity: 0.6; margin: 0 10px 2px 0; }
+    .steps-body .tool-live:not(.done) .step-name::before { background: var(--accent); opacity: 1; }
+    .steps-body .step-failed .step-name::before { background: var(--err); opacity: 1; }
+    .steps-body .step-thought .tool-toggle { color: var(--muted); }
+    .steps-body .step-thought .step-name::before { opacity: 0.25; }
+    .steps-body .tool-details { margin: 2px 6px 8px 24px; }
+
+    /* The turn being worked on: one line, always the last thing in the chat, with an orb and
+       what it's doing now. Its steps go in the body, seen only when it's opened. */
+    .tool-group.steps-group.working { align-self: flex-start; align-items: stretch; animation: none; opacity: 1; }
+    .work-orb { display: none; }
+    .working .steps-toggle { font-size: 13.5px; padding: 7px 13px 7px 11px; gap: 9px; background: var(--agent-bg); }
+    .working .steps-label { color: var(--text); font-weight: 600; }
+    .working .work-orb {
+      display: block; position: relative; flex: none; width: 11px; height: 11px; border-radius: 50%;
+      background: radial-gradient(circle at 35% 30%, #fff 0%, var(--accent) 45%, var(--accent) 100%);
+      animation: orbBreathe 1.8s ease-in-out infinite;
+    }
+    .working .work-orb::after {
+      content: ''; position: absolute; inset: -7px; border-radius: 50%;
+      background: radial-gradient(circle, var(--accent) 0%, transparent 68%);
+      animation: orbGlow 1.8s ease-in-out infinite;
+    }
+    @keyframes orbBreathe { 0%, 100% { transform: scale(0.86); } 50% { transform: scale(1.08); } }
+    @keyframes orbGlow { 0%, 100% { opacity: 0.18; transform: scale(0.8); } 50% { opacity: 0.6; transform: scale(1.15); } }
+    .work-now { color: var(--muted); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .work-now:empty { display: none; }
+    .work-now.changed { animation: workNow 0.28s ease-out; }
+    @keyframes workNow { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+    .working.waiting .work-orb, .working.waiting .work-orb::after { animation: none; }
     .tool-code {
       font-family: var(--mono);
       font-size: 11.5px;
@@ -1484,6 +1531,7 @@
       #messages { padding-left: 14px; padding-right: 14px; }
       .message { max-width: 90%; }
       .tool-group { margin-left: 0; max-width: 92%; }
+      .working .steps-toggle { max-width: 80%; }     /* clear of the corner, where a mascot may stand */
       #input-area { width: calc(100% - 20px); margin-bottom: calc(10px + env(safe-area-inset-bottom)); }
       .win {
         left: 0 !important; top: 0 !important;
@@ -1513,6 +1561,7 @@
     }
     @media (prefers-reduced-motion: reduce) {
       .app-icon.using::after, .message, .tool-group { animation: none; opacity: 1; }
+      .working .work-orb, .working .work-orb::after, .work-now.changed { animation: none; }
     }
 
     /* Leaving for the user picker. */
@@ -2366,6 +2415,10 @@
     const toggle = document.createElement('div');
     toggle.className = 'tool-toggle';
     toggle.innerHTML = `<i class="tool-toggle-arrow">▶</i><span>tool: ${toolName}</span>`;
+    let callArgs = {};
+    try { callArgs = JSON.parse(argsStr || '{}') || {}; } catch { /* malformed */ }
+    toggle.appendChild(stepNameEl(workingOn(toolName, callArgs)));
+    if (isError) group.classList.add('step-failed');
 
     // Details panel
     const details = document.createElement('div');
@@ -2424,6 +2477,7 @@
     const toggle = document.createElement('div');
     toggle.className = 'tool-toggle';
     toggle.innerHTML = `<i class="tool-toggle-arrow">▶</i><span class="reasoning-label">${live ? 'reasoning…' : 'see reasoning'}</span>`;
+    if (parent) { toggle.appendChild(stepNameEl('Thinking')); group.classList.add('step-thought'); }
 
     const details = document.createElement('div');
     details.className = 'tool-details';
@@ -2546,7 +2600,8 @@
     toggle.setAttribute('role', 'button');
     toggle.setAttribute('aria-expanded', 'false');
     toggle.tabIndex = 0;
-    toggle.innerHTML = '<i class="tool-toggle-arrow">▶</i><span class="steps-label"></span>';
+    toggle.innerHTML = '<span class="work-orb"></span><span class="steps-label"></span>'
+      + '<span class="work-now"></span><i class="tool-toggle-arrow">▶</i>';
     const body = document.createElement('div');
     body.className = 'steps-body';
     const flip = () => {
@@ -2561,21 +2616,21 @@
     group.appendChild(toggle);
     group.appendChild(body);
     messagesEl.appendChild(group);
-    const names = [];
     let tools = 0;
     return {
-      body,
-      tool(name) { tools++; if (name && !names.includes(name)) names.push(name); },
+      group, body, flip,
+      tool() { tools++; },
+      count: () => tools,
+      isOpen: () => body.classList.contains('open'),
       close() {
         if (!tools) {
           // Nothing but reasoning: put it back where it was, unfolded.
+          body.querySelectorAll('.step-name').forEach(el => el.remove());
           while (body.firstChild) group.before(body.firstChild);
           group.remove();
           return;
         }
-        const shown = names.slice(0, 3).map(stepName).join(', ') + (names.length > 3 ? '…' : '');
-        group.querySelector('.steps-label').textContent =
-          `Used ${tools} tool${tools === 1 ? '' : 's'}` + (shown ? ` · ${shown}` : '');
+        group.querySelector('.steps-label').textContent = `Used ${tools} tool${tools === 1 ? '' : 's'}`;
       },
     };
   }
@@ -2589,6 +2644,97 @@
     // Before the server list has loaded, any mcp_<one word>_ prefix goes.
     return (s ? name.slice(`mcp_${s.name}_`.length) : name.replace(/^mcp_[^_]+_/, ''))
       .replace(/_/g, ' ').toLowerCase();
+  }
+
+  function stepNameEl(text) {
+    const el = document.createElement('span');
+    el.className = 'step-name';
+    el.textContent = text;
+    return el;
+  }
+
+  // What a tool call is doing, in a few plain words, for the working line.
+  function workingOn(name, args, mcp) {
+    const n = String(name || ''), a = args || {}, low = n.toLowerCase();
+    const short = (v, max) => { v = String(v || '').replace(/\s+/g, ' ').trim(); return v.length > max ? v.slice(0, max - 1) + '…' : v; };
+    const app = v => { v = String(v || '').replace(/^google/i, 'Google '); return v.charAt(0).toUpperCase() + v.slice(1); };
+    if (low === 'web_search' || low === 'search') return a.query ? `Searching for “${short(a.query, 44)}”` : 'Searching the web';
+    if (low.endsWith('composio_multi_execute_tool')) {
+      const slugs = (Array.isArray(a.tools) ? a.tools : []).map(t => String((t && t.tool_slug) || '').split('_')[0].toLowerCase());
+      const apps = [...new Set(slugs.filter(Boolean))].map(app);
+      return apps.length ? 'Using ' + short(apps.join(', '), 44) : 'Using your apps';
+    }
+    if (low.includes('composio')) return 'Looking through your apps';
+    if (low.startsWith('mcp_browser_') || low === 'browser_do') {
+      let host = '';
+      try { if (a.url) host = new URL(/^https?:/i.test(a.url) ? a.url : 'https://' + a.url).host.replace(/^www\./, ''); } catch { /* not a link */ }
+      return host ? 'Opening ' + short(host, 44) : /read|find|screenshot/.test(low) ? 'Reading the page' : 'Using the browser';
+    }
+    if (/^mcp_developer_(run|start_job|check_job)$/.test(low)) return 'Running code';
+    if (low.startsWith('mcp_developer_')) return 'Working on code';
+    if (low === 'mcp_mail_send_email') return 'Sending an email';
+    if (low.startsWith('mcp_mail_')) return 'Checking its inbox';
+    if (low === 'search_context' || low === 'search_history') return 'Checking what it remembers';
+    if (low === 'add_context') return 'Saving a note';
+    if (low === 'add_ping' || low === 'cancel_ping') return 'Updating the schedule';
+    if (low === 'update_plan') return 'Planning';
+    if (low === 'load_tools') return 'Getting the right tools';
+    if (low === 'spawn_subagent') return 'Handing off part of the work';
+    if (low === 'generate_image') return 'Making an image';
+    if (/file/.test(low)) return a.filename ? 'Working on ' + short(String(a.filename).split('/').pop(), 40) : 'Looking through files';
+    const server = (n.match(/^mcp_([^_]+)_/) || [])[1];
+    return 'Using ' + short(mcp || server || stepName(n), 44);
+  }
+
+  // The line shown while a turn runs: a stepsFolder with the orb. It stays at the bottom,
+  // under whatever was said last, and folds to "Used 3 tools" when the reply starts.
+  // While nothing but the model is running it also carries the old thinking dots' classes,
+  // and the steps inside keep theirs: the mascot reads both.
+  const WORK_DWELL = 700;           // ms each status is readable for, at least
+  function workingLine() {
+    removeEmpty();
+    const folder = stepsFolder();
+    const el = folder.group;
+    const label = el.querySelector('.steps-label'), now = el.querySelector('.work-now');
+    let timer = null, since = 0;
+    const say = text => {
+      clearTimeout(timer);
+      const put = () => {
+        if (now.textContent === text) return;
+        since = Date.now();
+        now.textContent = text;
+        now.classList.remove('changed'); void now.offsetWidth; now.classList.add('changed');
+      };
+      const wait = since + WORK_DWELL - Date.now();
+      if (wait > 0) timer = setTimeout(put, wait); else put();
+    };
+    const mark = thinking => ['message', 'agent', 'thinking'].forEach(c => el.classList.toggle(c, thinking));
+    const wake = thinking => {
+      el.classList.add('working');
+      el.classList.remove('waiting');
+      label.textContent = 'Working';
+      mark(thinking);
+      if (messagesEl.lastElementChild !== el) messagesEl.appendChild(el);
+      messagesEl.scrollTop = messagesEl.scrollHeight;
+    };
+    wake(true);
+    return {
+      body: folder.body, isOpen: folder.isOpen,
+      think() { wake(true); say(''); },
+      tool(name, args, mcp) { folder.tool(); wake(false); say(workingOn(name, args, mcp)); },
+      // Nothing runs until they answer the card below it.
+      wait() { mark(false); el.classList.add('waiting'); say('Waiting for you'); },
+      // The reply is being written, or the turn is over: a quiet line above it, or nothing.
+      rest() {
+        clearTimeout(timer);
+        mark(false);
+        el.classList.remove('working', 'waiting');
+        now.textContent = ''; since = 0;
+        if (!folder.body.childElementCount) { el.remove(); return; }
+        const n = folder.count();
+        label.textContent = n ? `Used ${n} tool${n === 1 ? '' : 's'}` : 'see reasoning';
+      },
+    };
   }
 
   // ── Render full conversation returned by the agent ───────
@@ -2667,8 +2813,8 @@
         // Said beside a tool call: an update, shown ahead of the step it introduced.
         const update = !!(msg.tool_calls && msg.tool_calls.length) && !!text.trim();
         if (update) {
-          endSteps();
           addMessage('agent', text, null, { countTokens: false }).classList.add('update');
+          if (steps) messagesEl.appendChild(steps.group);     // one line for the turn's steps, under its updates
         }
         // Tool calls next (if any)
         if (msg.tool_calls && msg.tool_calls.length > 0) {
@@ -2693,7 +2839,7 @@
               continue;
             }
             addToolBlock(fn.name || tc.id, fn.arguments || '', resultText, isError, stepsHere());
-            steps.tool(fn.name || '');
+            steps.tool();
             const midTurn = typeof resultText === 'string' ? resultText.indexOf(ADVISOR_MID_TURN) : -1;
             if (midTurn >= 0) {
               addOpenNote(ADVISOR_STEP_NOTE, resultText.slice(midTurn + ADVISOR_MID_TURN.length), stepsHere());
@@ -2722,15 +2868,16 @@
   }
 
   // ── Live tool-call indicator (shown while a tool is running) ─────
-  function addToolLive(name) {
+  function addToolLive(name, parent, doing) {
     removeEmpty();
     const wrap = document.createElement('div');
     wrap.className = 'tool-group tool-live';
     const pill = document.createElement('div');
     pill.className = 'tool-toggle';
     pill.innerHTML = `<span class="tool-live-dot"></span><span class="tool-live-label">running tool: ${name}</span>`;
+    if (doing) pill.appendChild(stepNameEl(doing));
     wrap.appendChild(pill);
-    messagesEl.appendChild(wrap);
+    (parent || messagesEl).appendChild(wrap);
     messagesEl.scrollTop = messagesEl.scrollHeight;
     return wrap;
   }
@@ -3007,23 +3154,6 @@
   }
 
   // ── Thinking indicator ───────────────────────────────────
-  function addThinking() {
-    removeEmpty();
-    const wrap = document.createElement('div');
-    wrap.className = 'message agent thinking';
-    const label = document.createElement('div');
-    label.className = 'msg-label';
-    label.textContent = 'agent';
-    const bubble = document.createElement('div');
-    bubble.className = 'bubble';
-    bubble.innerHTML = '<div class="dot"></div><div class="dot"></div><div class="dot"></div>';
-    wrap.appendChild(label);
-    wrap.appendChild(bubble);
-    messagesEl.appendChild(wrap);
-    messagesEl.scrollTop = messagesEl.scrollHeight;
-    return wrap;
-  }
-
   // ── File upload helpers ──────────────────────────────────
 
   function clearFile() {
@@ -3188,7 +3318,7 @@
       const bubble = addMessage('user', text, null, { steered: true });
       bubble.classList.add('steer-pending');
       // The working dots belong after it.
-      const dots = messagesEl.querySelector('.message.agent.thinking');
+      const dots = messagesEl.querySelector('.steps-group.working');
       if (dots) messagesEl.appendChild(dots);
       messagesEl.scrollTop = messagesEl.scrollHeight;
       let res = null;
@@ -3309,7 +3439,7 @@
   // (/api/turn/live) — a Discord message, a phone call, the app on another
   // device, a scheduled ping — shown just as if it had been sent here.
   async function streamTurn(request, live = false) {
-    let thinking = addThinking();
+    let work = workingLine();
     let liveWrap = null, liveBubble = null, liveText = '';
     let activeToolIndicator = null;
     let currentProvider = null;
@@ -3338,7 +3468,7 @@
       const res = await request;
       if (live && res.status !== 200) {
         // It finished between the poll that saw it and this request.
-        if (thinking.parentNode) thinking.remove();
+        work.rest();
         setBusy(false);
         checkForUpdates();
         return;
@@ -3350,7 +3480,7 @@
       // plain JSON rather than an event-stream.
       if (!contentType.includes('text/event-stream')) {
         const data = await res.json();
-        if (thinking.parentNode) thinking.remove();
+        work.rest();
         if (data.error) addMessage('agent', `**Error:** ${data.error}`);
         else if (data.conversation) renderConversation(data.conversation);
         else addMessage('agent', data.response || '');
@@ -3389,8 +3519,8 @@
             const waiting = messagesEl.querySelector('.message.user.steer-pending');
             if (waiting) waiting.classList.remove('steer-pending');
             else addMessage('user', evt.text, null, { steered: true });
-            if (!thinking.parentNode) thinking = addThinking();
-            else messagesEl.appendChild(thinking);
+            work.rest();
+            work = workingLine();
 
           } else if (evt.type === 'steer_dropped') {
             addSystemNote('Not answered (the turn stopped first): ' + (evt.texts || []).join(' · '));
@@ -3400,17 +3530,18 @@
             finishReasoning();
             if (evt.hide && liveWrap) liveWrap.style.display = 'none';   // the advisor replaced it (src/advisor_hide.py)
             liveWrap = null; liveBubble = null; liveText = '';
+            work.rest();
             if (evt.type === 'advisor') addOpenNote(ADVISOR_NOTE, evt.advice);
             else addSystemNote(FOLLOW_NOTE);
-            if (!thinking.parentNode) thinking = addThinking();
+            work = workingLine();
 
           } else if (evt.type === 'advisor') {
             addOpenNote(ADVISOR_STEP_NOTE, evt.advice);
-            if (!thinking.parentNode) thinking = addThinking();
+            work.think();
 
           } else if (evt.type === 'reconnecting') {
             addSystemNote(`Connection to the model dropped — retrying in ${evt.seconds}s…`);
-            if (!thinking.parentNode) thinking = addThinking();
+            work.think();
 
           } else if (evt.type === 'route') {
             // A Jev-routed turn: what it was sent, for the tag's panel.
@@ -3447,19 +3578,17 @@
             // else can be up: the server only retries when no text and no tool
             // call made it out.)
             if (activeReasoning) { activeReasoning.wrap.remove(); activeReasoning = null; }
-            if (!thinking.parentNode) thinking = addThinking();
+            work.think();
 
           } else if (evt.type === 'reasoning') {
-            // Arrives ahead of any text, so it stands in for the thinking
-            // dots — the same "working on it" signal, with the work shown.
-            if (thinking.parentNode) thinking.remove();
-            if (!activeReasoning) activeReasoning = addReasoningBlock('', true);
+            // Kept with the turn's steps, for whoever opens them.
+            if (!activeReasoning) { work.think(); activeReasoning = addReasoningBlock('', true, work.body); }
             activeReasoning.append(evt.text);
 
           } else if (evt.type === 'token') {
             finishReasoning();
-            if (thinking.parentNode) thinking.remove();
             if (!liveWrap) {
+              work.rest();
               liveWrap = document.createElement('div');
               liveWrap.className = 'message agent';
               const label = document.createElement('div');
@@ -3485,9 +3614,9 @@
               liveWrap.classList.add('update');
               liveWrap = null; liveBubble = null; liveText = '';
             } else dropLiveBubble();
-            if (thinking.parentNode) thinking.remove();
             turnTools.push(evt.name);
-            activeToolIndicator = addToolLive(evt.name);
+            work.tool(evt.name, evt.arguments, evt.mcp);
+            activeToolIndicator = addToolLive(evt.name, work.body, workingOn(evt.name, evt.arguments, evt.mcp));
             agentBrowser.call(evt.name, evt.arguments);
             if (activeMcp) appUsage.stop(activeMcp);
             activeMcp = evt.mcp || null;
@@ -3517,25 +3646,24 @@
               if (target) {
                 const win = window.open(target, '_blank', 'noopener,noreferrer');
                 if (!win) {
-                  const label = activeToolIndicator && activeToolIndicator.querySelector('.tool-live-label');
-                  if (label) {
-                    label.textContent = '';
-                    const link = document.createElement('a');
-                    link.href = target;
-                    link.target = '_blank';
-                    link.rel = 'noopener noreferrer';
-                    link.textContent = `open ${target}`;
-                    label.appendChild(link);
-                  }
+                  const row = document.createElement('div');
+                  row.className = 'tool-group';
+                  const link = document.createElement('a');
+                  link.className = 'tool-toggle';
+                  link.href = target;
+                  link.target = '_blank';
+                  link.rel = 'noopener noreferrer';
+                  link.textContent = `open ${target}`;
+                  row.appendChild(link);
+                  messagesEl.appendChild(row);
                 }
               }
             }
 
           } else if (evt.type === 'approval_request') {
             // The turn is now blocked server-side until we post an answer.
-            // Drop the thinking dots — nothing is happening until the user
-            // decides — and show the command with its buttons.
-            if (thinking.parentNode) thinking.remove();
+            // The working line says so, above the command with its buttons.
+            work.wait();
             activeApproval = addApprovalPrompt(evt);
 
           } else if (evt.type === 'approval_resolved') {
@@ -3549,7 +3677,7 @@
               }
               activeApproval = null;
             }
-            if (!thinking.parentNode) thinking = addThinking();
+            work.think();
 
           } else if (evt.type === 'usage') {
             // Exact counts straight from the provider. Fires once per LLM
@@ -3573,12 +3701,11 @@
               markToolLiveDone(activeToolIndicator, evt.name);
               activeToolIndicator = null;
             }
-            // The model still has to turn the tool result into a reply —
-            // show the thinking dots again while that happens.
-            if (!thinking.parentNode) thinking = addThinking();
+            // The model still has to turn the tool result into a reply.
+            work.think();
 
           } else if (evt.type === 'error') {
-            if (thinking.parentNode) thinking.remove();
+            work.rest();
             // Stop the pulse but leave the block: partial thinking is real
             // output the user watched arrive, and nothing re-renders after
             // an error to bring it back.
@@ -3600,7 +3727,7 @@
             // here — just retire anything still animating, so the gap between
             // the two doesn't show a spinner for work that has already ended.
             finishReasoning();
-            if (thinking.parentNode) thinking.remove();
+            work.rest();
             if (activeToolIndicator) { activeToolIndicator.remove(); activeToolIndicator = null; }
             if (activeApproval) {
               if (!activeApproval.wrap.classList.contains('settled')) activeApproval.settle('stopped');
@@ -3612,7 +3739,6 @@
             // The message that started a turn this page is following, under
             // a note saying where it came from. Everything after it is the
             // same events this page's own turn would get.
-            if (thinking.parentNode) thinking.remove();
             const liveKind = LIVE_KIND[evt.source];
             if (liveKind) {
               // FreeClaw's own message, as it'll show once saved.
@@ -3622,12 +3748,12 @@
               addSystemNote(LIVE_FROM[evt.source] || 'From a connected app');
               addMessage('user', evt.message || '');
             }
-            thinking = addThinking();
+            work.think();
 
           } else if (evt.type === 'live_end') {
             // The turn is over and saved: show it as saved, like 'done' does
             // for this page's own turn.
-            if (thinking.parentNode) thinking.remove();
+            work.rest();
             activeReasoning = null;
             activeApproval = null;
             if (activeToolIndicator) { activeToolIndicator.remove(); activeToolIndicator = null; }
@@ -3642,12 +3768,13 @@
             } catch (_) { /* the next poll brings it */ }
 
           } else if (evt.type === 'done') {
-            if (thinking.parentNode) thinking.remove();
+            work.rest();
             // renderConversation() below rebuilds the thread from the saved
             // messages, reasoning blocks included — just drop the handle.
             activeReasoning = null;
             dropLiveBubble();
-            if (activeToolIndicator) { activeToolIndicator.remove(); activeToolIndicator = null; }
+            activeToolIndicator = null;
+            const stepsOpen = work.isOpen();      // they were reading them: leave them open
             // renderConversation() below clears the whole thread, so the
             // approval card goes with it — just drop our handle on it.
             activeApproval = null;
@@ -3659,15 +3786,17 @@
             // turn, including its tool-call requests. Rebuilding them from the
             // saved messages would drop back to the last request alone.
             renderConversation(evt.conversation, { keepLiveUsage: true });
+            const folders = messagesEl.querySelectorAll('.steps-toggle');
+            if (stepsOpen && folders.length) folders[folders.length - 1].click();
             if (!live) offerYes();
             offerUndo();
           }
         }
       }
 
-      if (thinking.parentNode) thinking.remove();
+      work.rest();
     } catch {
-      if (thinking.parentNode) thinking.remove();
+      work.rest();
       finishReasoning();
       dropLiveBubble();
       if (activeToolIndicator) { activeToolIndicator.remove(); activeToolIndicator = null; }
