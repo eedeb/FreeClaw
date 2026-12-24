@@ -74,6 +74,8 @@ TOOL_LINE_CLIP = 110    # each of the agent's tools in the digest: its name and 
 TOOLS_SHOWN = 80
 
 NOTE_PREFIX = "[Advisor check, not typed by the user]"
+REDO_NOTE = ("(They haven't been given the reply above. Write the whole answer again, complete on its own, "
+             "without mentioning this check.)")
 CHECKUP_PREFIX = "[Advisor memory check-up, not typed by the user]"
 CHECKUP_KIND = "advisor_checkup"
 MID_TURN_PREFIX = "[Advisor, a second model checking this turn — not the user]"
@@ -216,6 +218,27 @@ def can_call(sess, user):
     except Exception:
         logger.exception("advisor.allowed failed")
         return False
+
+
+def spoken(sess):
+    """Whether this turn's replies are said aloud as they're written: a voice
+    session, or a message said on a call (src/video_calls.py marks those)."""
+    if getattr(sess, "tts", False):
+        return True
+    last = next((m for m in reversed(sess.messages)
+                 if m.get("role") == "user" and not m.get("auto")), None)
+    return str((last or {}).get("content") or "").startswith("📞")
+
+
+def holds_reply(sess, user, reply_check):
+    """Whether a reply about to be written waits for its check before anyone
+    sees it, so a reply the advisor sends back is never on screen above the one
+    that replaces it. Only where a look is likely enough to be worth not
+    seeing it written: after tool use, with a look left this turn. `reply_check`
+    is whether Jev reads replies here; without it only trouble brings one."""
+    if not can_call(sess, user) or not _turn(sess)["steps"] or spoken(sess):
+        return False
+    return bool(reply_check or had_trouble(sess))
 
 
 def note_tool(sess, name, result, held_back=None):

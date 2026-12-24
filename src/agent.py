@@ -6110,6 +6110,7 @@ def agent_stream(user_input=None, system_input=None, tool_input=None, tool_id=No
       {"type": "reasoning", "text": "..."}        - a chunk of the model's thinking
       {"type": "tool_call", "name": "...", "arguments": {...}} - tool invocation started
       {"type": "tool_result", "name": "...", "result": "..."}  - tool finished
+      {"type": "checking"}                        - the reply is written and being checked
     The full, final conversation is available afterwards via get_messages().
 
     `resume=True` carries the turn in flight on after a follow-through nudge
@@ -6436,6 +6437,10 @@ def agent_stream(user_input=None, system_input=None, tool_input=None, tool_id=No
         # incremental argument-string fragments when streamed).
         buffer = ""
         offer_hold = _OfferHold()
+        # A reply that may be checked waits here until it has been
+        # (advisor.holds_reply); text said beside a tool call goes out with it.
+        check_first = advisor.holds_reply(sess, _tools_user(), jev.enabled())
+        unsent = ""
         reasoning_buffer = ""
         reasoning_items = []
         tool_calls_acc = {}
@@ -6479,7 +6484,9 @@ def agent_stream(user_input=None, system_input=None, tool_input=None, tool_id=No
                 if getattr(delta, "content", None):
                     buffer += delta.content
                     shown = offer_hold.feed(delta.content)
-                    if shown:
+                    if shown and check_first:
+                        unsent += shown
+                    elif shown:
                         yield {"type": "token", "text": shown}
                 # Reasoning models stream their thinking on a field of its own,
                 # never inside `content` — `reasoning` on Groq's and Cerebras'
@@ -6715,8 +6722,16 @@ def agent_stream(user_input=None, system_input=None, tool_input=None, tool_id=No
         closing_offer = offer_hold.closing_offer()
     if not closing_offer and offer_hold.text == buffer:
         held = offer_hold.release()
-        if held:
+        if held and check_first:
+            unsent += held
+        elif held:
             yield {"type": "token", "text": held}
+    # An update beside a tool call, a stopped reply, or one they've already
+    # answered (steering, below): nothing to wait for.
+    if unsent and (tool_calls_list or cancellation.is_stopped()
+                   or (sess.turn_prefix and steering.pending(sess))):
+        yield {"type": "token", "text": unsent}
+        unsent = ""
 
     if tool_calls_list:
         # A provider that streams a tool call without an id would leave
@@ -7012,6 +7027,8 @@ def agent_stream(user_input=None, system_input=None, tool_input=None, tool_id=No
     # One look at whether the reply finished the job (_follow_through), read
     # without its closing offer. The verdict is kept on the reply either way,
     # for the chat's route panel.
+    if unsent:
+        yield {"type": "checking"}
     judged = buffer[:len(buffer) - len(closing_offer)].rstrip() if closing_offer else buffer
     follow = _follow_through(judged)
     if follow:
@@ -7022,6 +7039,8 @@ def agent_stream(user_input=None, system_input=None, tool_input=None, tool_id=No
         if follow and follow["nudge"]:
             # Carrying on: the offer was for work it's about to do anyway.
             final_msg["content"] = judged
+        elif unsent:
+            unsent += offer_hold.release()
         else:
             yield {"type": "token", "text": offer_hold.release()}
     if follow and follow["nudge"]:
@@ -7029,6 +7048,8 @@ def agent_stream(user_input=None, system_input=None, tool_input=None, tool_id=No
         agent_messages.append({"role": "user", "content": FOLLOW_THROUGH_NUDGE, "auto": True,
                                "ts": datetime.now().strftime(PING_TIME_FORMAT)})
         logger.info("Follow-through: reply looked unfinished (%s); nudging once", follow)
+        if unsent:
+            yield {"type": "token", "text": unsent}
         yield {"type": "follow_through", "follow": follow}
         yield from agent_stream(resume=True)
         return
@@ -7041,13 +7062,36 @@ def agent_stream(user_input=None, system_input=None, tool_input=None, tool_id=No
         final_msg["advisor"] = advisor.results(sess)
         if sess.turn_route is not None:
             sess.turn_route["advisor"] = advisor.results(sess)
-    if verdict and verdict["verdict"] == "fix":
-        agent_messages.append({"role": "user", "content": f"{advisor.NOTE_PREFIX} {verdict['advice']}",
+    if verdict and verdict["verdict"] == "fix" and not cancellation.is_stopped():
+        # The agent answers again, and the person gets that one answer: the
+        # draft is marked hidden, for the page to keep with the turn's steps.
+        # Said aloud on a call it can't be taken back, so there it stays.
+        replaced = not advisor.spoken(sess)
+        note = f"{advisor.NOTE_PREFIX} {verdict['advice']}"
+        if replaced:
+            final_msg["follow"] = {**(final_msg.get("follow") or {}), "hidden": True}
+            note += "\n\n" + advisor.REDO_NOTE
+        agent_messages.append({"role": "user", "content": note,
                                "auto": True, "auto_kind": "advisor", "ts": datetime.now().strftime(PING_TIME_FORMAT)})
         logger.info("Advisor: the reply needs work; carrying on")
-        yield {"type": "advisor", "kind": verdict["kind"], "advice": verdict["advice"], "resume": True}
-        yield from agent_stream(resume=True)
+        yield {"type": "advisor", "kind": verdict["kind"], "advice": verdict["advice"], "resume": True,
+               **({"hide": True, "draft": final_msg["content"]} if replaced else {})}
+        after = len(agent_messages)
+        answered = False
+        try:
+            yield from agent_stream(resume=True)
+            answered = any(m.get("role") == "assistant" and not m.get("tool_calls")
+                           and str(m.get("content") or "").strip() for m in agent_messages[after:])
+        finally:
+            # No second answer (an empty one, an error, a stop): the draft is
+            # what there is, so it comes back rather than leave them nothing.
+            if replaced and not answered:
+                final_msg["follow"].pop("hidden", None)
+        if replaced and not answered:
+            yield {"type": "token", "text": final_msg["content"]}
         return
+    if unsent:
+        yield {"type": "token", "text": unsent}
     # Once a day at most, on a day memory changed: the advisor's memory
     # check-up, delivered after this turn as a turn of its own.
     if not sess.depth and advisor.checkup_due(_tools_user(), sess.static_dir):
