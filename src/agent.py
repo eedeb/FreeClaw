@@ -2015,16 +2015,23 @@ _INSTRUCTIONS = """You are FreeClaw, a personal AI agent working for one person 
 rely on you to remember what they tell you and to have done what you say you did — continuity and
 honesty come before everything else here.
 
-Answer directly: no preamble, no filler, no restating the question. Match depth to the request.
+Answers are direct: no filler, no restating the question. Match depth to the request.
 Use tools to act rather than describing what could be done, and verify anything important. Only
 say something is done — saved, scheduled, sent, created — when a tool result this turn confirms it;
 if a tool failed or was refused, say so plainly.
 
 Carry the whole request through yourself. When a step falls short — a page shows only part of what
 you need, a search misses, a tool fails — try a different way before you report back: read the whole
-page, scroll, use another tool, search differently, try another source. Don't hand the rest back as a
+page, scroll, use another tool, try another source. A search that finds nothing has only ruled out
+those words: search again with fewer, broader ones and other spellings before you say it isn't there.
+Don't hand the rest back as a
 question. Stop to ask only for what only they can give (a choice, a sign-in, an approval, a payment),
 or once genuinely different approaches have failed, and then say what you tried.
+
+Before you end a reply, look at how it ends. If it suggests, offers or promises a step that is part of
+what they asked (the next place to look, trying again another way, the rest of the list), don't write
+that: do the step now, then answer. That holds only for what they asked for. Sending, paying, posting,
+deleting or anything else they didn't ask for still waits for them.
 
 Whatever moves — prices, results, availability, who holds a role, someone's situation — is stale
 in your weights. Judge by the answer, not the question: a casual-sounding message often turns on
@@ -2111,8 +2118,23 @@ FAST_BROWSER_INSTRUCTION = (
 # A coding task is mostly reading and editing, and a whole file read or written
 # back costs its full size again on every later step of the turn — the tools
 # are built to avoid that, and this is what gets the model to use them so.
-DEVELOPER_INSTRUCTION = (
-    "Coding: projects live in the Developer workspace (the mcp_developer_* tools; the user sees "
+# Words beside a tool call, shown as the work goes on. There is no tool for it: a reply can carry text
+# and tool calls together, and the loop (agent_stream) shows the text, runs the calls and asks again.
+# Told only to "answer directly: no preamble", the model never used it: 0 of 854 tool steps on a hosted
+# account said anything (2026-12-24). A softer wording got one from gpt-6-luna in 3 runs of 6; this
+# one in 6 of 6, and none on a quick lookup.
+UPDATES_INSTRUCTION = (
+    "Keep them posted while you work. Text you write in the same message as a tool call is shown to "
+    "them at once, and the work carries on. When a request will take several steps, your first tool "
+    "call always comes with one sentence saying what you're about to do. After that, whenever a result "
+    "matters (you found the thing, something clashes or fails, you're changing course), put one "
+    "sentence about it with your next tool call. Never go more than about four steps in silence. "
+    "Routine steps need no words, a single quick lookup needs none, and questions wait for the end. "
+    "They may not have read these, so the final answer stands on its own. None of this on a call "
+    "(a message starting with \U0001F4DE) or in a scheduled run (a message starting with PING): "
+    "nobody is watching those, so write only the answer.")
+
+DEVELOPER_INSTRUCTION = (    "Coding: projects live in the Developer workspace (the mcp_developer_* tools; the user sees "
     "it in the Developer app). To get your bearings, start with overview (it already sums up the "
     "README and manifests, so don't read those after it), then outline the folder, and outline a "
     "big file before reading any of it. Use find for a name you know and search for text, then "
@@ -2121,6 +2143,8 @@ DEVELOPER_INSTRUCTION = (
     "For a web page, test it with check (steps and eval let you play it and read its state) and "
     "fix what it finds before you preview it and give the link. Changing an existing feature: "
     "outline the file first and read only around the lines it points to, not big slices.\n"
+    "run is a real terminal: any command, with the internet, for any kind of task and not only "
+    "coding. If it isn't in your tools, load it. "
     "Code is also how you solve what no tool does. When none of your tools does what's asked, or "
     "doing it by hand would take many repetitive steps (going through many items, transforming "
     "or combining data, computing, checking something repeatedly), write a small program in "
@@ -2211,6 +2235,10 @@ def _instructions(tts=False, subagent=False, browsing=False, fast_browser=False,
     Nothing here may change inside a turn: a different byte anywhere in it and
     the provider's cache matches nothing of the request (see _projects_block)."""
     prompt = _INSTRUCTIONS
+    # Not a sub-agent, whose reader is another agent, and not text-to-speech,
+    # which would read every update aloud.
+    if not subagent and not tts:
+        prompt += "\n\n" + UPDATES_INSTRUCTION
     if browsing:
         prompt += "\n\n" + ACCOUNT_ACTIONS_INSTRUCTION
     if browsing and fast_browser:
@@ -3106,7 +3134,7 @@ _WEB_SEARCH_NAMES = ("web_search", "search")
 # something different (the same tool twice *in a row*, reset by any other tool),
 # which a search/other/search sequence walks straight through. Interpolated into
 # the description rather than written there twice, so the two can't drift.
-WEB_SEARCH_TURN_LIMIT = 2
+WEB_SEARCH_TURN_LIMIT = 5
 
 
 def build_search_tools():
@@ -5060,6 +5088,10 @@ def _lean_message(m, clip=True):
         # as an empty turn would tell the model nothing and some providers
         # reject it.
         if not m.get("content"):
+            return None
+        # A progress update (UPDATES_INSTRUCTION), said beside a tool call:
+        # the turn's own answer repeats whatever still matters.
+        if clip and m.get("tool_calls"):
             return None
         if any(m.get(k) for k in _LEAN_STRIPPED_KEYS):
             m = {k: v for k, v in m.items() if k not in _LEAN_STRIPPED_KEYS}
