@@ -6219,8 +6219,9 @@ def agent_stream(user_input=None, system_input=None, tool_input=None, tool_id=No
         if routed:
             route, groups, sections = routed
             # Everything from the message just appended is this turn's own and
-            # goes verbatim; before it, exactly what Jev picked.
-            full_start = len(agent_messages) - 1
+            # goes verbatim, with any emoji reactions made since the last
+            # reply; before it, exactly what Jev picked.
+            full_start = steering.turn_start(agent_messages)
             picked = _jev_picked(agent_messages, full_start, route)
             # …or the last turn's context again, when that's cheaper.
             full_start, picked, reuse = _append_or_trim(sess, agent_messages, full_start, picked)
@@ -6251,7 +6252,8 @@ def agent_stream(user_input=None, system_input=None, tool_input=None, tool_id=No
             # Normalised to an index either way (1 is "everything after the system
             # message"), so there's a single number to pin for the continuations.
             if len(agent_messages) > recent + 2:
-                window_start = _window_start(agent_messages, recent)
+                window_start = min(_window_start(agent_messages, recent),
+                                   steering.turn_start(agent_messages))
             else:
                 window_start = 1
             # Behind the verbatim window, the same conversation reaches `lean`

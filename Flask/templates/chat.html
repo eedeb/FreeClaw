@@ -699,6 +699,8 @@
     details.sys-note-open[open] > summary.sys-note::after { content: ' ▾'; }
     details.sys-note-open > summary.sys-note:hover { color: var(--text); }
     details.sys-note-open > summary.sys-note:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    .routine-body.sys-note-body { white-space: normal; font-size: 14px; max-width: none; border: 0; }
+    .routine-body > :first-child { margin-top: 0; }
     .sys-note-body {
       margin-top: 6px; padding: 10px 12px; border-radius: 12px;
       background: var(--surface-2); color: var(--text);
@@ -2753,6 +2755,28 @@
     };
   }
 
+  // A scheduled routine whose reply is for reading (src/routine_runs.py DELIVERED): the
+  // whole run is one note that opens to it, not its prompt as if they'd typed it.
+  const ROUTINE_RUN = /^PING \[(?:due )?(\d{4})-(\d\d)-(\d\d)[^\]]*\]: ?Routine: (Morning briefing|Midday check|Evening check)\./;
+  function routineTitle(text) {
+    const m = String(text || '').match(ROUTINE_RUN);
+    if (!m) return '';
+    const day = new Date(+m[1], +m[2] - 1, +m[3]).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+    return (m[4] === 'Morning briefing' ? '☀️ Morning brief' : m[4]) + ' · ' + day;
+  }
+  function addRoutineCard(title, text, steps) {
+    const card = addOpenNote(title, text);
+    if (!text.trim()) return card;
+    const body = card.querySelector('.sys-note-body');
+    body.classList.add('bubble', 'routine-body');
+    body.innerHTML = marked.parse(text);
+    if (steps) body.appendChild(steps);
+    return card;
+  }
+
+  // An emoji reaction, as _reactions.html sends it (src/steering.py is_reaction).
+  const REACTION = /^Reacted \S{1,8} to (?:\u201c[\s\S]*\u201d|a message)\s*$/;
+
   // ── Render full conversation returned by the agent ───────
   // opts.keepLiveUsage: don't recompute the token totals from the saved
   // messages. Set when re-rendering right after a turn we streamed, because
@@ -2793,12 +2817,13 @@
 
     // A sign-in card is still live only if the user hasn't spoken since.
     let lastUserIdx = -1;
-    conversation.forEach((m, i) => { if (m.role === 'user' && !m.auto) lastUserIdx = i; });
+    conversation.forEach((m, i) => { if (m.role === 'user' && !m.auto && !(m.steered && REACTION.test(m.content))) lastUserIdx = i; });
 
     // The run of steps being folded, opened on its first step (stepsFolder).
     let steps = null;
     const stepsHere = () => (steps = steps || stepsFolder()).body;
     const endSteps = () => { if (steps) steps.close(); steps = null; };
+    let routine = '';                   // the title of the routine run being drawn
 
     for (const [i, msg] of conversation.entries()) {
       // Skip system messages and tool result messages (rendered inline)
@@ -2808,6 +2833,11 @@
       if (msg.role === 'user' && !(sentBack && msg.auto_kind === 'advisor')) endSteps();
       const ownText = msg.role === 'user' && typeof msg.content === 'string' ? msg.content : '';
       const kind = msg.role === 'user' ? autoKindOf(msg, ownText) : null;
+      if (msg.role === 'user' && !kind) {
+        if (routine) addSystemNote(routine);         // it ended without a reply
+        routine = routineTitle(ownText);
+        if (routine) continue;
+      }
       if (kind) {
         // Sent by FreeClaw on its own — a sub-agent's report, the advisor,
         // a follow-through nudge — not the user's words. Opens to the text.
@@ -2877,7 +2907,13 @@
           continue;
         }
         if (text && text.trim() && !(msg.follow && msg.follow.hidden)) {   // hidden: src/advisor_hide.py
+          const ran = steps && steps.group;
           endSteps();
+          if (routine) {
+            addRoutineCard(routine, text, ran && ran.isConnected ? ran : null);
+            routine = '';
+            continue;
+          }
           addMessage('agent', text, null,
                      { countTokens: false, provider: msg.provider, usage: msg.usage,
                        intent: msg.intent, sourced: msg.sourced, route: msg.route });
@@ -2886,6 +2922,7 @@
     }
 
     endSteps();
+    if (routine) addSystemNote(routine);
     messagesEl.scrollTop = messagesEl.scrollHeight;
   }
 
@@ -3427,7 +3464,10 @@
     messagesEl.querySelectorAll('.offer-yes').forEach(el => el.remove());
     const bubbles = messagesEl.querySelectorAll('.message.agent:not(.thinking)');
     const last = bubbles[bubbles.length - 1];
-    if (!last || last !== messagesEl.lastElementChild) return;
+    let end = messagesEl.lastElementChild;
+    // An emoji reaction made while it worked is saved after the reply, and isn't an answer to it.
+    while (end && end.matches('.message.user') && REACTION.test((end.querySelector('.bubble') || end).textContent.trim())) end = end.previousElementSibling;
+    if (!last || last !== end) return;
     const lines = (last.innerText || '').trim().split('\n').filter(l => l.trim());
     if (!lines.length || !OFFER.test(lines[lines.length - 1])) return;
     const box = document.createElement('div');
@@ -3778,8 +3818,9 @@
               const [title, body] = autoNote(liveKind, evt.message || '');
               addOpenNote(title, body);
             } else {
-              addSystemNote(LIVE_FROM[evt.source] || 'From a connected app');
-              addMessage('user', evt.message || '');
+              const routine = routineTitle(evt.message);
+              addSystemNote(routine || LIVE_FROM[evt.source] || 'From a connected app');
+              if (!routine) addMessage('user', evt.message || '');
             }
             work.think();
 
@@ -3933,6 +3974,11 @@
   // any request from this tab, so there's nothing that can push it to us —
   // poll a tiny endpoint instead and only pull the full conversation (and
   // re-render) once its updated_at actually moves.
+  // A reaction made here is on screen already: its save isn't news.
+  window.addEventListener('freeclaw-reacted', e => {
+    const r = e.detail || {};
+    if (r.updated_at != null && r.before === lastUpdatedAt) lastUpdatedAt = r.updated_at;
+  });
   async function checkForUpdates() {
     if (pageBusy()) return; // a live turn is streaming — don't clobber it
     try {
