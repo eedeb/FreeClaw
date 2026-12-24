@@ -989,6 +989,18 @@
     .steps-body .step-failed .step-name::before { background: var(--err); opacity: 1; }
     .steps-body .step-thought .tool-toggle { color: var(--muted); }
     .steps-body .step-thought .step-name::before { opacity: 0.25; }
+    .steps-body details.sys-note-open { width: 100%; max-width: 100%; margin: 0; }
+    .steps-body details.sys-note-open > summary.sys-note {
+      display: flex; align-items: center; padding: 6px 10px; border: 0; border-radius: 9px; background: none;
+      font-size: 13px; font-weight: 450; text-align: left; color: var(--text-2); }
+    .steps-body details.sys-note-open > summary.sys-note:hover { background: var(--surface-2); }
+    .steps-body details.sys-note-open > summary.sys-note::before {
+      content: ''; flex: none; width: 5px; height: 5px; border-radius: 50%; background: var(--muted); opacity: 0.6; margin-right: 10px; }
+    .steps-body details.sys-note-open > summary.sys-note::after {
+      content: ''; flex: none; margin: 0 2px 0 auto; width: 5px; height: 5px; border: solid currentColor;
+      border-width: 0 1.5px 1.5px 0; transform: rotate(-45deg); opacity: 0.55; }
+    .steps-body details.sys-note-open[open] > summary.sys-note::after { content: ''; transform: rotate(45deg); }
+    .steps-body .sys-note-body { margin: 2px 6px 8px 24px; }
     .steps-body .tool-details { margin: 2px 6px 8px 24px; }
 
     /* The turn being worked on: one line, always the last thing in the chat, with a dot and
@@ -2239,6 +2251,8 @@
   const UNDO_NOTE = '↶ File changes undone';
   // The advisor (src/advisor.py): a second model that checked the turn.
   const ADVISOR_NOTE = '✓ Advisor: checked this turn and suggested a fix — the agent is carrying on';
+  const DRAFT_NOTE = 'First draft, replaced after a check';
+  const REDO_NOTE = "\n\n(They haven't been given the reply above.";   // src/advisor.py: for the agent only
   const ADVISOR_CHECKUP_NOTE = '✓ Advisor: checked the agent\'s memory and suggested changes';
   const ADVISOR_STEP_NOTE = '✓ Advisor: checked this step and gave the agent a suggestion';
   const ADVISOR_MID_TURN = '[Advisor, a second model checking this turn — not the user]';
@@ -2277,7 +2291,7 @@
   // The note for one of those messages: [title, the text it opens to].
   function autoNote(kind, text) {
     const after = (prefix) => text.startsWith(prefix) ? text.slice(prefix.length).trim() : text;
-    if (kind === 'advisor') return [ADVISOR_NOTE, after('[Advisor check, not typed by the user]')];
+    if (kind === 'advisor') return [ADVISOR_NOTE, after('[Advisor check, not typed by the user]').split(REDO_NOTE)[0]];
     if (kind === 'advisor_checkup') {
       const cut = text.indexOf('\n\n');
       return [ADVISOR_CHECKUP_NOTE, cut > 0 ? text.slice(cut + 2) : text];
@@ -2610,21 +2624,28 @@
     group.appendChild(toggle);
     group.appendChild(body);
     messagesEl.appendChild(group);
-    let tools = 0;
+    let tools = 0, checked = false;
     return {
       group, body, flip,
       tool() { tools++; },
       count: () => tools,
+      // A reply the advisor sent back, and what it said: kept here, off the chat.
+      replaced(draft, advice) {
+        checked = true;
+        if (draft) addOpenNote(DRAFT_NOTE, draft, body);
+        if (advice) addOpenNote('Advisor suggested a fix', advice, body);
+      },
+      label: () => tools ? `Used ${tools} tool${tools === 1 ? '' : 's'}` : checked ? 'Checked the answer' : '',
       isOpen: () => body.classList.contains('open'),
       close() {
-        if (!tools) {
+        if (!tools && !checked) {
           // Nothing but reasoning: put it back where it was, unfolded.
           body.querySelectorAll('.step-name').forEach(el => el.remove());
           while (body.firstChild) group.before(body.firstChild);
           group.remove();
           return;
         }
-        group.querySelector('.steps-label').textContent = `Used ${tools} tool${tools === 1 ? '' : 's'}`;
+        group.querySelector('.steps-label').textContent = this.label();
       },
     };
   }
@@ -2716,6 +2737,8 @@
       body: folder.body, isOpen: folder.isOpen,
       think() { wake(true); say(''); },
       tool(name, args, mcp) { folder.tool(); wake(false); say(workingOn(name, args, mcp)); },
+      check() { wake(true); say('Checking the answer'); },
+      redo(draft, advice) { folder.replaced(draft, advice); wake(true); say('Improving the answer'); },
       // Nothing runs until they answer the card below it.
       wait() { mark(false); el.classList.add('waiting'); say('Waiting for you'); },
       // The reply is being written, or the turn is over: a quiet line above it, or nothing.
@@ -2725,8 +2748,7 @@
         el.classList.remove('working', 'waiting');
         now.textContent = ''; since = 0;
         if (!folder.body.childElementCount) { el.remove(); return; }
-        const n = folder.count();
-        label.textContent = n ? `Used ${n} tool${n === 1 ? '' : 's'}` : 'see reasoning';
+        label.textContent = folder.label() || 'see reasoning';
       },
     };
   }
@@ -2782,14 +2804,16 @@
       // Skip system messages and tool result messages (rendered inline)
       if (msg.role === 'system' || msg.role === 'tool') continue;
 
-      if (msg.role === 'user') endSteps();
+      const sentBack = i > 0 && !!(conversation[i - 1].follow && conversation[i - 1].follow.hidden);
+      if (msg.role === 'user' && !(sentBack && msg.auto_kind === 'advisor')) endSteps();
       const ownText = msg.role === 'user' && typeof msg.content === 'string' ? msg.content : '';
       const kind = msg.role === 'user' ? autoKindOf(msg, ownText) : null;
       if (kind) {
         // Sent by FreeClaw on its own — a sub-agent's report, the advisor,
         // a follow-through nudge — not the user's words. Opens to the text.
         const [title, body] = autoNote(kind, ownText);
-        addOpenNote(title, body);
+        if (sentBack && kind === 'advisor') { stepsHere(); steps.replaced('', body); }
+        else addOpenNote(title, body);
       } else if (msg.role === 'user') {
         // user content can be string or array
         const rawText = typeof msg.content === 'string'
@@ -2846,6 +2870,10 @@
           endSteps();
           const nl = text.indexOf('\n');
           addOpenNote(nl > 0 ? text.slice(0, nl) : text, nl > 0 ? text.slice(nl + 1) : '');
+          continue;
+        }
+        if (text.trim() && msg.follow && msg.follow.hidden) {   // the advisor sent it back
+          stepsHere(); steps.replaced(text, '');
           continue;
         }
         if (text && text.trim() && !(msg.follow && msg.follow.hidden)) {   // hidden: src/advisor_hide.py
@@ -3519,10 +3547,21 @@
           } else if (evt.type === 'steer_dropped') {
             addSystemNote('Not answered (the turn stopped first): ' + (evt.texts || []).join(' · '));
 
+          } else if (evt.type === 'checking') {
+            // The reply is written and waits for its check (advisor.holds_reply).
+            finishReasoning();
+            work.check();
+
+          } else if (evt.type === 'advisor' && evt.resume && evt.hide) {
+            // The advisor sent the reply back: the next one replaces it.
+            finishReasoning();
+            const draft = evt.draft || liveText;
+            dropLiveBubble();
+            work.redo(draft, evt.advice);
+
           } else if (evt.type === 'follow_through' || (evt.type === 'advisor' && evt.resume)) {
             // The reply so far stays; the agent carries on below it.
             finishReasoning();
-            if (evt.hide && liveWrap) liveWrap.style.display = 'none';   // the advisor replaced it (src/advisor_hide.py)
             liveWrap = null; liveBubble = null; liveText = '';
             work.rest();
             if (evt.type === 'advisor') addOpenNote(ADVISOR_NOTE, evt.advice);
