@@ -627,10 +627,9 @@
     .message.user .bubble  { background: var(--user-bg); color: var(--user-text); border-bottom-right-radius: 6px; white-space: pre-wrap; }
     .message.agent .bubble { background: var(--agent-bg); color: var(--text); border-bottom-left-radius: 6px; }
 
-    /* An update said while working, beside a tool call: the words, without the reply's
-       name line or bubble. */
+    /* An update said while working, beside a tool call: a reply's bubble without its name
+       line. It keeps the background: a theme may draw a picture behind the chat. */
     .message.agent.update .msg-label { display: none; }
-    .message.agent.update .bubble { background: none; padding: 2px 4px; }
 
     /* Markdown */
     .bubble p { margin-bottom: 0.65em; }
