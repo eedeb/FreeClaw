@@ -991,29 +991,23 @@
     .steps-body .step-thought .step-name::before { opacity: 0.25; }
     .steps-body .tool-details { margin: 2px 6px 8px 24px; }
 
-    /* The turn being worked on: one line, always the last thing in the chat, with an orb and
+    /* The turn being worked on: one line, always the last thing in the chat, with a dot and
        what it's doing now. Its steps go in the body, seen only when it's opened. */
     .tool-group.steps-group.working { align-self: flex-start; align-items: stretch; animation: none; opacity: 1; }
-    .work-orb { display: none; }
+    .work-dot { display: none; }
     .working .steps-toggle { font-size: 13.5px; padding: 7px 13px 7px 11px; gap: 9px; background: var(--agent-bg); }
     .working .steps-label { color: var(--text); font-weight: 600; }
-    .working .work-orb {
-      display: block; position: relative; flex: none; width: 11px; height: 11px; border-radius: 50%;
-      background: radial-gradient(circle at 35% 30%, #fff 0%, var(--accent) 45%, var(--accent) 100%);
-      animation: orbBreathe 1.8s ease-in-out infinite;
+    .working .work-dot {
+      display: block; flex: none; width: 8px; height: 8px; border-radius: 50%;
+      background: var(--accent);
+      animation: workPulse 1.8s ease-in-out infinite;
     }
-    .working .work-orb::after {
-      content: ''; position: absolute; inset: -7px; border-radius: 50%;
-      background: radial-gradient(circle, var(--accent) 0%, transparent 68%);
-      animation: orbGlow 1.8s ease-in-out infinite;
-    }
-    @keyframes orbBreathe { 0%, 100% { transform: scale(0.86); } 50% { transform: scale(1.08); } }
-    @keyframes orbGlow { 0%, 100% { opacity: 0.18; transform: scale(0.8); } 50% { opacity: 0.6; transform: scale(1.15); } }
+    @keyframes workPulse { 0%, 100% { opacity: 0.45; transform: scale(0.85); } 50% { opacity: 1; transform: none; } }
     .work-now { color: var(--muted); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .work-now:empty { display: none; }
     .work-now.changed { animation: workNow 0.28s ease-out; }
     @keyframes workNow { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
-    .working.waiting .work-orb, .working.waiting .work-orb::after { animation: none; }
+    .working.waiting .work-dot { animation: none; }
     .tool-code {
       font-family: var(--mono);
       font-size: 11.5px;
@@ -1561,7 +1555,7 @@
     }
     @media (prefers-reduced-motion: reduce) {
       .app-icon.using::after, .message, .tool-group { animation: none; opacity: 1; }
-      .working .work-orb, .working .work-orb::after, .work-now.changed { animation: none; }
+      .working .work-dot, .work-now.changed { animation: none; }
     }
 
     /* Leaving for the user picker. */
@@ -2600,7 +2594,7 @@
     toggle.setAttribute('role', 'button');
     toggle.setAttribute('aria-expanded', 'false');
     toggle.tabIndex = 0;
-    toggle.innerHTML = '<span class="work-orb"></span><span class="steps-label"></span>'
+    toggle.innerHTML = '<span class="work-dot"></span><span class="steps-label"></span>'
       + '<span class="work-now"></span><i class="tool-toggle-arrow">▶</i>';
     const body = document.createElement('div');
     body.className = 'steps-body';
@@ -2686,7 +2680,7 @@
     return 'Using ' + short(mcp || server || stepName(n), 44);
   }
 
-  // The line shown while a turn runs: a stepsFolder with the orb. It stays at the bottom,
+  // The line shown while a turn runs: a stepsFolder with the dot. It stays at the bottom,
   // under whatever was said last, and folds to "Used 3 tools" when the reply starts.
   // While nothing but the model is running it also carries the old thinking dots' classes,
   // and the steps inside keep theirs: the mascot reads both.
