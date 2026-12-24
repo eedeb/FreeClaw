@@ -1048,6 +1048,15 @@ def chat():
         return jsonify({'error': f"This is a sub-agent working for {helping['parent']}, and it "
                                  f"takes no messages. Talk to {helping['parent']} instead."}), 409
 
+    # An emoji reaction (the iPhone app sends them here) is kept for the next
+    # message, not answered: the stream is just its end.
+    if steering.is_reaction(user_input):
+        _keep_reaction(name, user_input)
+        data = load_conversation(name)
+        done = {'type': 'done', 'conversation': data.get('messages', []), 'updated_at': data.get('updated_at')}
+        return Response(f"data: {json.dumps(done)}\n\n", mimetype='text/event-stream',
+                        headers={'Cache-Control': 'no-cache', 'X-Accel-Buffering': 'no'})
+
     # Slash-commands stay as quick, plain JSON responses — no need to stream these.
     if user_input.lower() == '/reset':
         _reset_conversation(name)
@@ -1141,6 +1150,7 @@ def chat():
                     # actually run: before that, agent.get_messages()
                     # could still be a *different* user's leftover state.
                     try:
+                        steering.keep_reactions(sessions.for_user(name))
                         save_conversation(name, agent.get_messages())
                     except Exception:
                         logger.exception("Also failed to save partial conversation for user=%s", name)
@@ -1195,6 +1205,57 @@ def chat():
         mimetype='text/event-stream',
         headers={'Cache-Control': 'no-cache', 'X-Accel-Buffering': 'no'}
     )
+
+
+def _keep_reaction(name, text):
+    """Put an emoji reaction in `name`'s conversation, for the agent to read
+    with the next message (src/steering.py). Returns the conversation's
+    updated_at (before, after), or None when a running turn has it: that turn
+    saves it as it ends."""
+    if steering.add(sessions.existing(name), text, 'chat'):
+        return None
+
+    def save():
+        data = load_conversation(name)
+        messages = data.get('messages') or []
+        messages.append(steering.as_message({'text': text, 'ts': time.strftime('%Y-%m-%d %H:%M')}))
+        return data.get('updated_at'), save_conversation(name, messages)
+
+    lock = _session_lock(name)
+    if lock.acquire(timeout=1.5):
+        try:
+            return save()
+        finally:
+            lock.release()
+
+    # A turn that takes no messages (a scheduled task's): once it's done.
+    def wait():
+        with lock:
+            try:
+                save()
+            except Exception:
+                logger.exception("Couldn't keep a reaction for user=%s", name)
+    threading.Thread(target=wait, name=f"reaction:{name}", daemon=True).start()
+    return None
+
+
+@app.route('/api/react', methods=['POST'])
+def api_react():
+    """An emoji reaction to a message (Flask/templates/_reactions.html). Any
+    time, also while the agent works; it's never answered on its own."""
+    if not logged_in():
+        return jsonify({'error': 'Unauthorized'}), 401
+    name = current_user()
+    if not name or not user_exists(name):
+        return jsonify({'error': 'No active conversation'}), 400
+    if subagents.info(name):
+        return jsonify({'error': "This is a sub-agent, and it takes no messages."}), 409
+    data = request.get_json(silent=True)
+    text = str((data.get('message') if isinstance(data, dict) else None) or '').strip()
+    if len(text) > 400 or not steering.is_reaction(text):
+        return jsonify({'error': 'Not a reaction'}), 400
+    stamps = _keep_reaction(name, text)
+    return jsonify({'ok': True, **({'before': stamps[0], 'updated_at': stamps[1]} if stamps else {})})
 
 
 @app.route('/api/steer', methods=['POST'])

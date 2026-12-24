@@ -18,7 +18,6 @@
   #fc-react-bar button:hover { background: rgba(127,127,127,.18); transform: scale(1.12); }
   #fc-react-bar button.fc-copy { font: 600 12px/1 inherit; width: auto; padding: 0 12px; color: var(--muted, #9a9aa2); }
   #fc-react-bar button:disabled { opacity: .35; cursor: default; transform: none; }
-  #fc-react-bar .fc-wait { font-size: 12px; color: var(--muted, #9a9aa2); padding: 0 10px 0 6px; }
   #messages .message.fc-holding .bubble { transform: scale(.98); transition: transform .3s; }
   @media (pointer: coarse) {
     #messages .message .bubble { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
@@ -56,6 +55,13 @@
     if (!b) { b = document.createElement('span'); b.className = 'fc-react-badge'; bubble.appendChild(b); }
     if (b.textContent.indexOf(emoji) < 0) b.textContent += emoji;
     target.classList.add('fc-reacted');
+    target.dataset.fcEmoji = b.textContent;
+  }
+  // A reply still being written is redrawn with every word: its emoji goes back on.
+  function keep() {
+    Array.prototype.forEach.call(messages.querySelectorAll('.fc-reacted'), function (w) {
+      if (!w.querySelector('.fc-react-badge')) Array.from(w.dataset.fcEmoji.match(/\p{Extended_Pictographic}\uFE0F?/gu) || [], function (e) { badge(w, e); });
+    });
   }
   function apply(w) {
     if (!w.classList || !w.classList.contains('user') || w.dataset.fcReact) return;
@@ -79,28 +85,31 @@
   function scan() { Array.prototype.forEach.call(messages.querySelectorAll('.message.user'), apply); }
   new MutationObserver(function (list) {
     for (var i = 0; i < list.length; i++) {
-      if (list[i].addedNodes.length) { scan(); return; }
+      if (list[i].addedNodes.length) { scan(); keep(); return; }
     }
   }).observe(messages, { childList: true, subtree: true });
   scan();
 
-  // Sending one: through the chat's own message box and send button, whatever was typed kept.
   function busy() { return document.body.classList.contains('busy'); }
-  function send(text) {
-    var input = document.getElementById('user-input'), btn = document.getElementById('send-btn');
-    var file = document.getElementById('file-preview');
-    if (!input || !btn || busy() || (file && file.classList.contains('visible'))) return false;
-    var draft = input.value;
-    input.value = text;
-    input.dispatchEvent(new Event('input', { bubbles: true }));
-    btn.click();
-    setTimeout(function () {
-      if (input.value === text || !input.value) {
-        input.value = draft;
-        input.dispatchEvent(new Event('input', { bubbles: true }));
-      }
-    }, 0);
-    return true;
+  function unbadge(wrap, emoji) {
+    var b = wrap.querySelector('.fc-react-badge');
+    if (!b) return;
+    b.textContent = b.textContent.replace(emoji, '');
+    wrap.dataset.fcEmoji = b.textContent;
+    if (!b.textContent) { b.remove(); wrap.classList.remove('fc-reacted'); }
+  }
+  // Sending one: it goes in the conversation with no reply of its own, and the agent
+  // reads it just ahead of your next message (/api/react, src/steering.py). Works any
+  // time, while it's working too.
+  function react(wrap, emoji, text) {
+    var before = wrap.dataset.fcEmoji || '';
+    if (before.indexOf(emoji) >= 0) return;
+    if (wrap.isConnected) badge(wrap, emoji);
+    fetch('/api/react', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                          body: JSON.stringify({ message: text }) })
+      .then(function (res) { if (!res.ok) throw 0; return res.json(); })
+      .then(function (r) { window.dispatchEvent(new CustomEvent('freeclaw-reacted', { detail: r })); })
+      .catch(function () { unbadge(wrap, emoji); });
   }
 
   // The row of emoji, above the held message.
@@ -113,20 +122,15 @@
     bar = document.createElement('div');
     bar.id = 'fc-react-bar';
     bar.setAttribute('role', 'menu');
-    var waiting = busy();
     EMOJI.forEach(function (e) {
       var b = document.createElement('button');
-      b.type = 'button'; b.textContent = e; b.title = 'React ' + e; b.disabled = waiting;
+      b.type = 'button'; b.textContent = e; b.title = 'React ' + e;
       b.addEventListener('click', function () {
-        if (send('Reacted ' + e + ' to \u201c' + snippet(text) + '\u201d')) close();
+        react(wrap, e, 'Reacted ' + e + ' to \u201c' + snippet(text) + '\u201d');
+        close();
       });
       bar.appendChild(b);
     });
-    if (waiting) {
-      var note = document.createElement('span');
-      note.className = 'fc-wait'; note.textContent = 'After Talon finishes';
-      bar.appendChild(note);
-    }
     var copy = document.createElement('button');
     copy.type = 'button'; copy.className = 'fc-copy'; copy.textContent = 'Copy';
     copy.addEventListener('click', function () {
@@ -136,6 +140,12 @@
     });
     bar.appendChild(copy);
     document.body.appendChild(bar);
+    place(wrap);
+  }
+  function place(wrap) {
+    if (!bar) return;
+    bar.fcFor = wrap;
+    if (!wrap.isConnected) return;    // redrawn since: it stays where it was
     var r = (wrap.querySelector('.bubble') || wrap).getBoundingClientRect();
     var w = bar.offsetWidth, h = bar.offsetHeight;
     var left = wrap.classList.contains('user') ? r.right - w : r.left;
@@ -171,7 +181,14 @@
     if (timer && at && Math.hypot(e.clientX - at[0], e.clientY - at[1]) > 10) cancel();
   });
   ['pointerup', 'pointercancel', 'pointerleave'].forEach(function (t) { messages.addEventListener(t, cancel); });
-  messages.addEventListener('scroll', function () { cancel(); close(); }, { passive: true });
+  // Scrolling puts it all away, except the chat's own scrolling as Talon works.
+  messages.addEventListener('scroll', function () {
+    if (busy()) { if (bar) place(bar.fcFor); return; }
+    cancel(); close();
+  }, { passive: true });
+  ['wheel', 'touchmove'].forEach(function (t) {
+    messages.addEventListener(t, function () { if (!opened) cancel(); if (t === 'wheel' || !opened) close(); }, { passive: true });
+  });
   // the hold's own release, and a phone's long-press menu, do nothing else
   messages.addEventListener('click', function (e) { if (opened) { opened = false; e.preventDefault(); e.stopPropagation(); } }, true);
   messages.addEventListener('contextmenu', function (e) { if (e.target.closest('.message') && window.matchMedia('(pointer: coarse)').matches) e.preventDefault(); });
