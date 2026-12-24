@@ -124,7 +124,7 @@ class TestAdvisorHide(unittest.TestCase):
 
     def test_page(self):
         chat = open(os.path.join(ROOT, "Flask", "templates", "chat.html"), encoding="utf-8").read()
-        self.assertIn("if (evt.hide && liveWrap) liveWrap.style.display = 'none';", chat)
+        self.assertIn("evt.type === 'advisor' && evt.resume && evt.hide", chat)
         self.assertIn("!(msg.follow && msg.follow.hidden)", chat)
         self.assertIn("refreshMcpApps();\n              window.postMessage({type: 'freeclaw-mcp-changed'}", chat,
                       "the switches follow the chat's tool list (src/tool_universe.py)")

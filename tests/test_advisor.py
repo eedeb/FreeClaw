@@ -249,6 +249,113 @@ class TestTriggers(Base):
         self.assertEqual(asked, [])
 
 
+class TestCheckedFirst(Base):
+    """A reply after tool use waits for its check, so a person sees one answer."""
+
+    FIX = {"verdict": "fix", "advice": "Look at January too."}
+    FLAG = {"nudge": False, "advisor": True}
+
+    def turn(self, streams, say="do it", jev_on=True, **kw):
+        with mock.patch.object(self.agent.jev, "enabled", lambda: jev_on), \
+                mock.patch.object(self.agent, "_jev_note_server_usage", lambda *a, **k: None):
+            return self.run_turn(streams, **kw) if say == "do it" else self.run_said(say, streams, **kw)
+
+    def run_said(self, say, streams, **kw):
+        stream = self.agent.agent_stream
+        with mock.patch.object(self.agent, "agent_stream",
+                               lambda *a, **k: stream(*a, **({**k, "user_input": say} if k.get("user_input") else k))):
+            return self.run_turn(streams, **kw)
+
+    @staticmethod
+    def shown(events):
+        return "".join(e["text"] for e in events if e.get("type") == "token")
+
+    @staticmethod
+    def kinds(events, *want):
+        return [e["type"] for e in events if e.get("type") in want]
+
+    def test_only_the_second_answer_is_shown(self):
+        events, sent, _, msgs = self.turn([tool_step(1), answer("Draft."), answer("Final.")],
+                                          follow=[dict(self.FLAG), None], verdicts=[self.FIX])
+        self.assertEqual(self.shown(events), "Final.")
+        self.assertEqual(self.kinds(events, "checking", "advisor", "token"), ["checking", "advisor", "token"])
+        event = next(e for e in events if e["type"] == "advisor")
+        self.assertTrue(event["hide"])
+        self.assertEqual(event["draft"], "Draft.")
+        draft = next(m for m in msgs if m.get("content") == "Draft.")
+        self.assertTrue(draft["follow"]["hidden"])
+        self.assertIn(self.advisor.REDO_NOTE, next(m for m in msgs if m.get("auto_kind") == "advisor")["content"])
+
+    def test_a_fine_reply_is_shown_whole_after_its_check(self):
+        for follow in (dict(self.FLAG), {"nudge": False}, None):
+            events, sent, _, msgs = self.turn(
+                [tool_step(1), [chunk(content="All "), chunk(content="good. Want me to do more?", finish="stop")]],
+                follow=follow)
+            self.assertEqual(self.shown(events), "All good. Want me to do more?")
+            self.assertEqual(self.kinds(events, "checking", "token"), ["checking", "token"])
+            self.assertFalse((msgs[-1].get("follow") or {}).get("hidden"))
+
+    def test_an_update_beside_a_tool_call_does_not_wait_for_a_check(self):
+        update = [chunk(content="Now the calendar."),
+                  chunk(calls=[call(0, "c2", "list_files", "{}")], finish="tool_calls")]
+        events, *_ = self.turn([tool_step(1), update, answer("Done.")])
+        order = self.kinds(events, "token", "tool_call", "checking")
+        self.assertEqual(order, ["tool_call", "token", "tool_call", "checking", "token"])
+
+    def test_no_tools_streams_as_written_and_is_replaced(self):
+        words = [chunk(content="One "), chunk(content="two three four five six seven.", finish="stop")]
+        events, *_ = self.turn([words, answer("Better.")], follow=[dict(self.FLAG), None], verdicts=[self.FIX])
+        self.assertEqual(self.kinds(events, "checking"), [])
+        at = [e["type"] for e in events].index("advisor")
+        self.assertIn("seven", self.shown(events[:at]))
+        self.assertTrue(events[at]["hide"])
+        self.assertEqual(self.shown(events[at:]), "Better.")
+
+    def test_no_second_answer_brings_the_draft_back(self):
+        events, _, _, msgs = self.turn([tool_step(1), answer("Draft."), answer("")],
+                                       follow=[dict(self.FLAG), None], verdicts=[self.FIX])
+        self.assertEqual(self.shown(events), "Draft.")
+        self.assertFalse(next(m for m in msgs if m.get("content") == "Draft.")["follow"].get("hidden"))
+
+    def test_an_error_on_the_second_answer_keeps_the_draft_in_the_chat(self):
+        def broken():
+            raise RuntimeError("down")
+            yield
+        messages = []
+        real = self.sessions.Session
+
+        def session(*a, **k):
+            s = real(*a, **k)
+            messages.append(s.messages)
+            return s
+        with mock.patch.object(self.sessions, "Session", session):
+            try:
+                self.turn([tool_step(1), answer("Draft."), broken(), broken(), broken(), broken()],
+                          follow=[dict(self.FLAG), None], verdicts=[self.FIX])
+            except Exception:                                # noqa: BLE001 - how it fails isn't the point
+                pass
+        self.assertFalse(next(m for m in messages[0] if m.get("content") == "Draft.")["follow"].get("hidden"))
+
+    def test_an_unfinished_reply_is_shown_before_it_carries_on(self):
+        events, *_ = self.turn([tool_step(1), answer("Half."), answer("Rest.")],
+                               follow=[{"nudge": True}, None])
+        self.assertEqual([e.get("text") or e["type"] for e in events if e["type"] in ("token", "follow_through")],
+                         ["Half.", "follow_through", "Rest."])
+
+    def test_a_call_is_spoken_as_written(self):
+        events, _, _, msgs = self.turn([tool_step(1), answer("Draft."), answer("Final.")], say="📞 do it",
+                                       follow=[dict(self.FLAG), None], verdicts=[self.FIX])
+        self.assertEqual(self.kinds(events, "checking"), [])
+        self.assertEqual(self.shown(events), "Draft.Final.")
+        self.assertFalse(any((m.get("follow") or {}).get("hidden") for m in msgs))
+
+    def test_nothing_waits_when_no_look_can_come(self):
+        for kw in ({"allowed": False}, {"jev_on": False}):
+            events, *_ = self.turn([tool_step(1), answer("Done.")], **kw)
+            self.assertEqual(self.kinds(events, "checking"), [])
+            self.assertEqual(self.shown(events), "Done.")
+
+
 class TestPieces(Base):
 
     def test_parse(self):
