@@ -2345,12 +2345,20 @@ def v1_chat_completions():
 
     if stream:
         def generate():
+            said = broke = False
             try:
                 for event in run_turn():
                     # Tools run transparently — only assistant text goes out,
-                    # so a caller sees the same reply the chat UI renders.
+                    # so a caller sees the same reply the chat UI renders. An
+                    # update said before a tool call ends its paragraph there.
+                    if event.get("type") == "tool_call":
+                        broke = said
                     if event.get("type") != "token":
                         continue
+                    if broke:
+                        event = {**event, "text": "\n\n" + event.get("text", "")}
+                        broke = False
+                    said = True
                     yield "data: " + json.dumps({
                         "id": completion_id, "object": "chat.completion.chunk",
                         "created": created, "model": name,
@@ -2383,6 +2391,8 @@ def v1_chat_completions():
         for event in run_turn():
             if event.get("type") == "token":
                 parts.append(event.get("text", ""))
+            elif event.get("type") == "tool_call":
+                parts.clear()           # an update on the way, not the reply
     except agent.AllProvidersFailedError as e:
         # Each provider's full traceback is already logged inside
         # _create_completion; this just ties them to the /v1 request.
