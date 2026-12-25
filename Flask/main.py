@@ -27,6 +27,7 @@ import src.video_calls as video_calls
 import src.call_camera as call_camera
 import src.themes as themes
 import src.routines as routines
+import src.thumbs_up as thumbs_up
 import src.watches as watches
 import src.session as sessions
 import src.side_questions as side_questions
@@ -1048,6 +1049,9 @@ def chat():
     if helping:
         return jsonify({'error': f"This is a sub-agent working for {helping['parent']}, and it "
                                  f"takes no messages. Talk to {helping['parent']} instead."}), 409
+
+    # A 👍 on something ready to send approves sending it (src/thumbs_up.py).
+    thumbs_up.heard(name, user_input, data.get('answer'))
 
     # An emoji reaction is kept for the next message, not answered: the stream
     # is just its end. Unless it's the `answer` to a reply that ended with an

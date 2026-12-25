@@ -400,6 +400,7 @@ def install(agent, approvals, held=None, user_dir_of=None, log=None):
         return
     agent._fc_app_permissions = True
     import src.sensitive_data as sensitive_data
+    import src.thumbs_up as thumbs_up
     log = log or (lambda m: None)
     stream = agent.agent_stream
     run_tool = agent._run_tool
@@ -529,6 +530,12 @@ def install(agent, approvals, held=None, user_dir_of=None, log=None):
             return
         if level == NEVER:
             args[REFUSED] = refusal(NEVER, actions)
+            return
+        # Their 👍 on the reply that showed this very thing (src/thumbs_up.py). Before the
+        # wait for someone to ask: they may have tapped it and put the phone away.
+        if (not sensitive and all(a["kind"] != "any" for a in actions)
+                and thumbs_up.approves(who, agent.get_messages(), entry["tool"], args)):
+            log(f"allowed (their thumbs up on it): {_labels(actions)}")
             return
         if not approvals.is_interactive():
             if hold("action", _labels(actions), "\n".join(a["detail"] for a in actions if a["detail"])):
