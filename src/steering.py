@@ -15,7 +15,9 @@ An emoji reaction (Flask/templates/_reactions.html) is a message too, but not
 something to act on: it never starts a turn, interrupts one, or gets a reply
 of its own. It's put in the conversation (when the turn ends, if one is
 running), and the agent reads it just ahead of the person's next message
-(turn_start).
+(turn_start). The exception never comes here: a reaction to a reply that ends
+by offering something is the answer to it, and the chat sends it to /chat as a
+message (`answer`).
 
 Only while a turn is open to it: start() when one starts, close() when it
 ends. add() refuses at any other time, so the caller sends the message as a
@@ -34,7 +36,7 @@ MAX_WAITING = 10
 MAX_CHARS = 8000
 
 # What the page sends for a reaction (its RE).
-_REACTION = re.compile(r"Reacted \S{1,8} to (?:\u201c[\s\S]*\u201d|a message)\s*")
+_REACTION = re.compile(r"Reacted \S{1,8}(?: \((?:yes|no)\))? to (?:\u201c[\s\S]*\u201d|a message)\s*")
 
 
 def is_reaction(text):

@@ -1,5 +1,5 @@
 """Tests for Activity (src/activity.py, /activity and /api/activity in
-Flask/main.py), the "Yes, do it" offer in chat.html, and
+Flask/main.py), the offer a reaction answers in chat.html, and
 scheduled tasks routed by Jev (src/agent.py).
 
 Run from the repo root:  python -m unittest discover -s tests
@@ -274,9 +274,9 @@ class TestPingRouting(unittest.TestCase):
         self.assertEqual(len(tools), len(self.agent.tools_for(None)))
 
 
-class TestOfferYes(unittest.TestCase):
-    """chat.html's "Yes, do it": shown when a reply's last line offers a next
-    step (run with node). The old "Do this every morning?" banner is gone."""
+class TestOffer(unittest.TestCase):
+    """chat.html's OFFER: a reply whose last line offers a next step, so a
+    reaction to it is the answer (run with node). No button or banner."""
 
     def setUp(self):
         if not shutil.which("node"):
@@ -303,6 +303,7 @@ class TestOfferYes(unittest.TestCase):
     def test_banner_is_gone(self):
         self.assertNotIn("Do this every morning?", self.text)
         self.assertNotIn("offerRepeat", self.text)
+        self.assertNotIn("Yes, do it", self.text)
 
 
 if __name__ == "__main__":

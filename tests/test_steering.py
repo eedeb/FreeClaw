@@ -150,9 +150,10 @@ class TestTurn(unittest.TestCase):
         self.assertTrue(said[-1].startswith("write the report"))
 
     def test_what_counts_as_a_reaction(self):
-        for text in ("Reacted \u2764\ufe0f to \u201cHi\u201d", "Reacted \U0001f44d to a message"):
+        for text in ("Reacted \u2764\ufe0f to \u201cHi\u201d", "Reacted \U0001f44d to a message",
+                     "Reacted \U0001f44d (yes) to \u201cWant me to?\u201d", "Reacted \U0001f44e (no) to \u201cWant me to?\u201d"):
             self.assertTrue(steering.is_reaction(text))
-        for text in ("also cc Sam", "Reacted badly to the news", "Reacted \U0001f44d to \u201cHi\u201d and stop please"):
+        for text in ("also cc Sam", "Reacted \U0001f44d (maybe) to \u201cHi\u201d", "Reacted badly to the news", "Reacted \U0001f44d to \u201cHi\u201d and stop please"):
             self.assertFalse(steering.is_reaction(text))
 
     def test_nothing_waiting_changes_nothing(self):

@@ -28,11 +28,14 @@
   var messages = document.getElementById('messages');
   if (!messages) return;
   var EMOJI = ['❤️', '👍', '👎', '😂', '😮', '😢'];
-  var RE = /^Reacted (\S{1,8}) to (?:\u201c([\s\S]*)\u201d|a message)\s*$/;
+  var RE = /^Reacted (\S{1,8})(?: \((?:yes|no)\))? to (?:\u201c([\s\S]*)\u201d|a message)\s*$/;
 
   function plain(wrap) {
     var b = wrap && wrap.querySelector('.bubble');
-    return b ? (b.innerText || b.textContent || '') : '';
+    if (!b) return '';
+    var t = b.innerText || b.textContent || '', on = b.querySelector('.fc-react-badge');
+    var e = on ? on.textContent : '', at = e ? t.lastIndexOf(e) : -1;
+    return at >= 0 && !t.slice(at + e.length).trim() ? t.slice(0, at) : t;
   }
   // (the same as Talon's iPhone app's MessageReaction.normalized, so reactions made there match)
   function norm(s) {
@@ -100,10 +103,13 @@
   }
   // Sending one: it goes in the conversation with no reply of its own, and the agent
   // reads it just ahead of your next message (/api/react, src/steering.py). Works any
-  // time, while it's working too.
-  function react(wrap, emoji, text) {
+  // time, while it's working too. On a reply that ends by offering to do something, it's
+  // the answer: the chat page takes it (freeclaw-react) and sends it like a message.
+  function react(wrap, emoji, text, words) {
     var before = wrap.dataset.fcEmoji || '';
     if (before.indexOf(emoji) >= 0) return;
+    if (!window.dispatchEvent(new CustomEvent('freeclaw-react',
+        { cancelable: true, detail: { wrap: wrap, text: words, emoji: emoji } }))) return;
     if (wrap.isConnected) badge(wrap, emoji);
     fetch('/api/react', { method: 'POST', headers: { 'Content-Type': 'application/json' },
                           body: JSON.stringify({ message: text }) })
@@ -126,7 +132,7 @@
       var b = document.createElement('button');
       b.type = 'button'; b.textContent = e; b.title = 'React ' + e;
       b.addEventListener('click', function () {
-        react(wrap, e, 'Reacted ' + e + ' to \u201c' + snippet(text) + '\u201d');
+        react(wrap, e, 'Reacted ' + e + ' to \u201c' + snippet(text) + '\u201d', text);
         close();
       });
       bar.appendChild(b);
