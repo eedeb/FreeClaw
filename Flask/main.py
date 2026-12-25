@@ -1048,9 +1048,10 @@ def chat():
         return jsonify({'error': f"This is a sub-agent working for {helping['parent']}, and it "
                                  f"takes no messages. Talk to {helping['parent']} instead."}), 409
 
-    # An emoji reaction (the iPhone app sends them here) is kept for the next
-    # message, not answered: the stream is just its end.
-    if steering.is_reaction(user_input):
+    # An emoji reaction is kept for the next message, not answered: the stream
+    # is just its end. Unless it's the `answer` to a reply that ended with an
+    # offer ("Want me to…?"): then it's a message like any other.
+    if steering.is_reaction(user_input) and data.get('answer') is not True:
         _keep_reaction(name, user_input)
         data = load_conversation(name)
         done = {'type': 'done', 'conversation': data.get('messages', []), 'updated_at': data.get('updated_at')}
