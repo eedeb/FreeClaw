@@ -159,17 +159,17 @@ class TestTurn(unittest.TestCase):
         def got(*texts):
             turn = [{"role": "user", "content": t} for t in texts]
             return steering.answered(old + turn, len(old))
-        self.assertEqual(got("Reacted \U0001f44d (yes) to \u201cHere's the email: To: dana@homes.test Could I see it? Should\u2026\u201d"), {2})
-        self.assertEqual(got("Reacted \U0001f44d (yes) to \u201cSunny. Need a coat?\u201d"), {6})
-        self.assertEqual(got("Reacted \U0001f44d to a message"), {6})
+        self.assertEqual(got("Reacted \U0001f44d (yes) to \u201cHere's the email: To: dana@homes.test Could I see it? Should\u2026\u201d"), {1, 2})
+        self.assertEqual(got("Reacted \U0001f44d (yes) to \u201cSunny. Need a coat?\u201d"), {3, 6})
+        self.assertEqual(got("Reacted \U0001f44d to a message"), {3, 6})
         for yes in ("Yes", "yes please!", "ok, send it", "No thanks"):
-            self.assertEqual(got(yes), {6}, yes)
-        self.assertEqual(got("Reacted \u2764\ufe0f to \u201cHere's the email:\u201d", "yes"), {2, 6})
+            self.assertEqual(got(yes), {3, 6}, yes)
+        self.assertEqual(got("Reacted \u2764\ufe0f to \u201cHere's the email:\u201d", "yes"), {1, 2, 3, 6})
         for other in ("Find me a plumber", "yes and what about Thursday", ""):
             self.assertEqual(got(other), set(), other)
         route = types.SimpleNamespace(messages=[])
         react = {"role": "user", "content": "Reacted \U0001f44d (yes) to \u201cHere's the email:\u201d"}
-        self.assertEqual(agent._jev_picked(old + [react], len(old), route), [(2, "text")])
+        self.assertEqual(agent._jev_picked(old + [react], len(old), route), [(1, "text"), (2, "text")])
 
     def test_what_counts_as_a_reaction(self):
         for text in ("Reacted \u2764\ufe0f to \u201cHi\u201d", "Reacted \U0001f44d to a message",

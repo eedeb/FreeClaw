@@ -56,7 +56,8 @@ def _plain(text):
 def answered(messages, start):
     """The messages (by index, before `start`) that the turn starting at `start` answers:
     the one each reaction is on, and the last reply when the turn is a reaction or a bare
-    "yes". Without them the agent goes looking for the draft it was told to send."""
+    "yes", each with the message it was a reply to. Without them the agent goes looking for
+    the draft it was told to send, or for the email that draft answers."""
     turn = [str(m.get("content") or "") for m in messages[start:] if m.get("role") == "user"]
     replies = [i for i in range(start - 1, 0, -1) if messages[i].get("role") == "assistant"
                and isinstance(messages[i].get("content"), str) and messages[i]["content"].strip()]
@@ -69,6 +70,10 @@ def answered(messages, start):
             found.update([hit] if hit is not None else replies[:1])
         elif _BARE_ANSWER.fullmatch(text.strip()):
             found.update(replies[:1])
+    for i in list(found):
+        asked = next((j for j in range(i - 1, 0, -1) if messages[j].get("role") == "user"), None)
+        if asked is not None:
+            found.add(asked)
     return found
 
 
