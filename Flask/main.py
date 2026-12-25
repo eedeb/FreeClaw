@@ -27,6 +27,7 @@ import src.video_calls as video_calls
 import src.call_camera as call_camera
 import src.themes as themes
 import src.routines as routines
+import src.watches as watches
 import src.session as sessions
 import src.side_questions as side_questions
 import src.steering as steering
@@ -3988,6 +3989,9 @@ def _fire_due_pings(wait=False):
             finally:
                 sess.lock.release()
             due = [entry for entry in due if entry[2]]
+            # And what this user's watches found (src/watches.py), each a run
+            # like a ping's.
+            due += [(now.strftime(agent.PING_TIME_FORMAT), None, text) for text in watches.take_wakes(name)]
             if not due:
                 continue
             with _ping_delivering_lock:
@@ -4170,7 +4174,28 @@ def schedule_page():
     # The Tasks window: Activity, Scheduled and Routines in one.
     tab = request.args.get('tab', '')
     return render_template('schedule.html', user=asked or _name, routines=routines.catalog(),
-                           tab=tab if tab in ('activity', 'scheduled', 'routines') else '')
+                           tab=tab if tab in ('activity', 'scheduled', 'watching', 'routines') else '')
+
+
+@app.route('/api/watches', methods=['GET', 'POST', 'DELETE'])
+def api_watches():
+    """The pages this agent is watching (src/watches.py): GET lists them, POST
+    adds one or, given an id, looks at it now, DELETE stops one."""
+    args = request.args if request.method in ('GET', 'DELETE') else (request.get_json(silent=True) or {})
+    name, err = _files_user(args.get('user') or '')
+    if err:
+        return err
+    if request.method == 'POST' and args.get('id'):
+        watches.due_now(name, str(args['id']))
+    elif request.method == 'POST':
+        with sessions.use(sessions.for_user(name)):
+            made, why = watches.add(name, args.get('url'), args.get('looking_for'), args.get('name'))
+        if made is None:
+            return jsonify({'error': why[:1].upper() + why[1:] + '.'}), 400
+    elif request.method == 'DELETE':
+        watches.remove(name, str(args.get('id') or ''))
+    return jsonify({'watches': [watches.public(w) for w in watches.read(name)],
+                    'max': watches.limits(name)['max'], 'every': watches.limits(name)['every']})
 
 
 @app.route('/api/schedule', methods=['GET', 'POST', 'PUT', 'DELETE'])
@@ -4222,6 +4247,17 @@ def _ping_scheduler_loop():
         time.sleep(PING_POLL_SECONDS)
 
 
+def _watch_loop():
+    """Looks at watched pages (src/watches.py), on a thread of its own: a slow
+    site mustn't hold up anyone's reminders."""
+    while True:
+        try:
+            watches.run_due(list_users(), lambda name: sessions.use(sessions.for_user(name)))
+        except Exception:
+            logger.exception("Watch pass crashed")
+        time.sleep(PING_POLL_SECONDS)
+
+
 def start_ping_scheduler():
     """Start the background ping thread exactly once per process."""
     global _ping_scheduler_started
@@ -4230,6 +4266,7 @@ def start_ping_scheduler():
             return
         _ping_scheduler_started = True
     threading.Thread(target=_ping_scheduler_loop, daemon=True, name="ping-scheduler").start()
+    threading.Thread(target=_watch_loop, daemon=True, name="watch-checker").start()
     logger.info("Ping scheduler started (polling every %ss)", PING_POLL_SECONDS)
     # Here because this is what every way of running the app calls once at
     # startup: sub-agents the last run left behind are reported and cleared.

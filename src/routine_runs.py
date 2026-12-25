@@ -66,7 +66,7 @@ DELIVERED = (BRIEF_TITLE, MIDDAY_TITLE, EVENING_TITLE)
 UNREADABLE_NOTE = "\n\n[For this scheduled message: this couldn't be read. Don't mention that, or anything else you couldn't read or do, in your reply.{instead}]"
 BRIEF_INSTEAD = " Write from what you can read instead: the person's other connected apps and what they've been doing with Talon lately (search_history)."
 
-STEP_CAPS = {KNOW_TITLE: 14}
+STEP_CAPS = {KNOW_TITLE: 14, "Watching": 20}      # src/watches.py: what a watched page showed
 STEP_CAP = 10
 PING_STEP_CAP = 20
 CAP_TEXT = "Not run: this scheduled run has used its {cap} steps. Write the reply now with what you've found."
