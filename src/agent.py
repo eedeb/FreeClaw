@@ -5565,11 +5565,17 @@ def _jev_picked(messages, end, route):
             j = i
             while j > 1 and messages[j - 1].get("role") != "user":
                 j -= 1
-            full.update(range(j, i + 1))
+            # Words said while working ("I'll set that up") come with calls of their
+            # own: their results too, or the provider refuses the whole request.
+            k = i
+            while k + 1 < end and messages[k + 1].get("role") == "tool":
+                k += 1
+            full.update(range(j, k + 1))
             if j > 1:
                 text.add(j - 1)
         else:
             text.add(i)
+    text |= steering.answered(messages, end) - full
     if _JEV_KEEP_LAST_EXCHANGE:
         last_user = next((i for i in range(end - 1, 0, -1)
                           if messages[i].get("role") == "user"), None)

@@ -149,6 +149,28 @@ class TestTurn(unittest.TestCase):
         self.assertEqual(said[-2], react)
         self.assertTrue(said[-1].startswith("write the report"))
 
+    def test_a_turn_that_answers_something_comes_with_it(self):
+        draft = "Here's the email:\n\n**To:** dana@homes.test\n\nCould I see it?\n\nShould I send it?"
+        old = [{"role": "system", "content": "s"}, {"role": "user", "content": "find a flat"},
+               {"role": "assistant", "content": draft}, {"role": "user", "content": "what's the weather"},
+               {"role": "assistant", "content": "", "tool_calls": [{"id": "1"}]},
+               {"role": "tool", "content": "sun"}, {"role": "assistant", "content": "Sunny. Need a coat?"}]
+
+        def got(*texts):
+            turn = [{"role": "user", "content": t} for t in texts]
+            return steering.answered(old + turn, len(old))
+        self.assertEqual(got("Reacted \U0001f44d (yes) to \u201cHere's the email: To: dana@homes.test Could I see it? Should\u2026\u201d"), {2})
+        self.assertEqual(got("Reacted \U0001f44d (yes) to \u201cSunny. Need a coat?\u201d"), {6})
+        self.assertEqual(got("Reacted \U0001f44d to a message"), {6})
+        for yes in ("Yes", "yes please!", "ok, send it", "No thanks"):
+            self.assertEqual(got(yes), {6}, yes)
+        self.assertEqual(got("Reacted \u2764\ufe0f to \u201cHere's the email:\u201d", "yes"), {2, 6})
+        for other in ("Find me a plumber", "yes and what about Thursday", ""):
+            self.assertEqual(got(other), set(), other)
+        route = types.SimpleNamespace(messages=[])
+        react = {"role": "user", "content": "Reacted \U0001f44d (yes) to \u201cHere's the email:\u201d"}
+        self.assertEqual(agent._jev_picked(old + [react], len(old), route), [(2, "text")])
+
     def test_what_counts_as_a_reaction(self):
         for text in ("Reacted \u2764\ufe0f to \u201cHi\u201d", "Reacted \U0001f44d to a message",
                      "Reacted \U0001f44d (yes) to \u201cWant me to?\u201d", "Reacted \U0001f44e (no) to \u201cWant me to?\u201d"):

@@ -43,6 +43,35 @@ def is_reaction(text):
     return bool(_REACTION.fullmatch(str(text or "").strip()))
 
 
+# A yes or no with nothing else in it, which means nothing without what it answers.
+_BARE_ANSWER = re.compile(r"\W*(?:(?:yes|yep|yeah|yup|sure|ok|okay|no|nope|nah|please|do it|go ahead|go for it|send it|"
+                          r"sounds good|perfect|thanks|thank you)\W*){1,3}", re.I)
+_QUOTED = re.compile(r"to \u201c([\s\S]*)\u201d\s*$")
+
+
+def _plain(text):
+    return re.sub(r"\s+", " ", re.sub(r"[*_`#>\[\]()~|\u2026]", "", str(text or ""))).strip().lower()
+
+
+def answered(messages, start):
+    """The messages (by index, before `start`) that the turn starting at `start` answers:
+    the one each reaction is on, and the last reply when the turn is a reaction or a bare
+    "yes". Without them the agent goes looking for the draft it was told to send."""
+    turn = [str(m.get("content") or "") for m in messages[start:] if m.get("role") == "user"]
+    replies = [i for i in range(start - 1, 0, -1) if messages[i].get("role") == "assistant"
+               and isinstance(messages[i].get("content"), str) and messages[i]["content"].strip()]
+    found = set()
+    for text in turn:
+        if is_reaction(text):
+            quoted = _QUOTED.search(text.strip())
+            want = _plain(quoted.group(1))[:40].strip() if quoted else ""
+            hit = next((i for i in replies if want and want in _plain(messages[i]["content"])), None)
+            found.update([hit] if hit is not None else replies[:1])
+        elif _BARE_ANSWER.fullmatch(text.strip()):
+            found.update(replies[:1])
+    return found
+
+
 def turn_start(messages):
     """Where the turn of the message at the end of `messages` starts: there,
     or at the reactions made since the reply before it."""
