@@ -99,6 +99,28 @@ class TestSchedulerPass(unittest.TestCase):
         self.assertNotIn("[check:", ran[0])
         self.assertIn("$79", ran[0])
 
+    def test_a_one_off_says_to_look_again_and_nothing_else_does(self):
+        user = self.make_user()
+        when = (datetime.now() - timedelta(minutes=1)).strftime(self.agent.PING_TIME_FORMAT)
+        for line, expect in ((f"{when} - Tell them to leave by 5:40", True), (f"{when} [daily] - Water the plants", False),
+                             (f"{when} - Routine: Watching. Something new", False),
+                             (f"{when} - (retry) Routine: Watching. Something new", False)):
+            ran = []
+
+            def fake_stream(user_input=None, ping=False, **kw):
+                ran.append(user_input)
+                self.agent.get_messages().append({"role": "assistant", "content": "ok"})
+                yield {"type": "token", "text": "ok"}
+            with open(self.main.user_ping_path(user), "w") as f:
+                f.write(line + "\n")
+            with mock.patch.object(self.main, "list_users", return_value=[user]), \
+                    mock.patch.object(self.agent, "agent_stream", fake_stream):
+                self.main._fire_due_pings(wait=True)
+            self.assertEqual(len(ran), 1, line)
+            head, _, task = ran[0].partition("]: ")
+            self.assertEqual("look again" in head, expect, ran[0])
+            self.assertNotIn("look again", task)
+
 
 if __name__ == "__main__":
     unittest.main()
