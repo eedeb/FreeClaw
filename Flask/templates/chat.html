@@ -2274,8 +2274,14 @@
   // What kind of message FreeClaw wrote itself `msg` is, or null for the
   // person's own: auto_kind when it says, else (chats saved before it did)
   // the sub-agent result's and the check-up's openings.
+  // What wakes the agent by itself also comes in as a user message: something due or a
+  // watched page (PING), and mail to its own address (the host's control/mail.py).
+  const WAKE_PING = /^PING \[[^\]]*\]: ?/;
+  const WAKE_EMAIL = /^\[(A reply to your email|An email to)\b[^\n]*? from ([^<\n]*)<([^>\n]+)>[^\n]*\]\nSubject: ([^\n]*)\n/;
   function autoKindOf(msg, text) {
     if (msg.auto_kind) return msg.auto_kind;
+    if (WAKE_PING.test(text) && !routineTitle(text)) return 'ping';
+    if (WAKE_EMAIL.test(text)) return 'email';
     if (msg.auto) return 'follow';
     if (text.startsWith('SUB-AGENT RESULT')) return 'subagent';
     if (text.startsWith('[Advisor memory check-up')) return 'advisor_checkup';
@@ -2295,6 +2301,18 @@
       return [m ? `↩ Sub-agent “${m[1]}” ${m[2]}` : '↩ A sub-agent reported back', text];
     }
     if (kind === 'undo') return [UNDO_NOTE, text];
+    if (kind === 'ping') {
+      const said = after((text.match(WAKE_PING) || [''])[0]);
+      const page = said.match(/^Routine: Watching\. [^:]*: ([\s\S]*?), https?:\/\//);
+      if (page) return ['👀 Something new: ' + page[1], said];
+      const line = said.replace(/^Routine: /, '').split('\n')[0];
+      return ['⏰ ' + (line.length > 70 ? line.slice(0, 70).trim() + '…' : line), said];
+    }
+    if (kind === 'email') {
+      const m = text.match(WAKE_EMAIL);
+      return ['✉️ ' + (m[2].trim() || m[3]) + (m[1].startsWith('A reply') ? ' wrote back' : ' wrote') + ': ' + m[4],
+              text.slice(m[0].length).replace(/\n\[(?:Take it as far|Nothing is sent|This is the person)[\s\S]*$/, '')];
+    }
     return [FOLLOW_NOTE, text];
   }
 
@@ -3453,9 +3471,16 @@
   // mean, yes and no: bare, 4 of 14 thumbs up got "I can't do that from a
   // thumbs up alone". The rest is the agent's to read. Any other reaction waits for the next message (_reactions.html).
   const OFFER = /\b(want me to|should i (?:also|go ahead)|shall i|would you like me to|do you want me to|i can also|i could also)\b[^\n]*\?\s*$/i;
+  // 👍 and 👎 also answer any other question a yes or no answers ("Should I send it?"
+  // got no answer at all). Not one that asks what, when or which.
+  const OPEN_QUESTION = /(?:^|[,;:\u2014-]\s*|\b(?:and|but|or|so|then)\s+)(?:what|which|who|whom|whose|when|where|why|how)\b/i;
+  function yesOrNo(line) {
+    const asked = line.split(/(?<=[.!?:])\s+/).pop();
+    return /\w.*\?$/.test(asked) && !OPEN_QUESTION.test(asked);
+  }
   // `text` is the message as it reads on screen, without its emoji.
   // Returns the offer, or '' when it isn't the newest thing said, or offers nothing.
-  function offerIn(wrap, text) {
+  function offerIn(wrap, text, thumb) {
     if (pageBusy() || helping) return '';
     let end = messagesEl.lastElementChild;
     // Reactions made since are messages too, hidden; Undo and notes can sit below a reply.
@@ -3465,13 +3490,13 @@
     if (end !== wrap && (wrap.isConnected || !(end.innerText || '').includes(text.split('\n')[0]))) return '';
     const lines = text.trim().split('\n').filter(l => l.trim());
     const last = lines.length ? lines[lines.length - 1].replace(/\s+/g, ' ').trim() : '';
-    return !OFFER.test(last) ? '' : last.length > 200 ? '\u2026' + last.slice(-200).trim() : last;
+    return !(OFFER.test(last) || (thumb && yesOrNo(last))) ? '' : last.length > 200 ? '\u2026' + last.slice(-200).trim() : last;
   }
   window.addEventListener('freeclaw-react', e => {
     const { wrap, text, emoji } = e.detail;
-    const offer = offerIn(wrap, text);
-    if (!offer) return;
     const says = { '\u{1F44D}': ' (yes)', '\u{1F44E}': ' (no)' }[emoji] || '';
+    const offer = offerIn(wrap, text, !!says);
+    if (!offer) return;
     const message = `Reacted ${emoji}${says} to \u201c${offer}\u201d`;
     e.preventDefault();                 // ours: not kept for later as well
     setBusy(true);
@@ -3811,7 +3836,7 @@
             // The message that started a turn this page is following, under
             // a note saying where it came from. Everything after it is the
             // same events this page's own turn would get.
-            const liveKind = LIVE_KIND[evt.source];
+            const liveKind = LIVE_KIND[evt.source] || autoKindOf({}, evt.message || '');
             if (liveKind) {
               // FreeClaw's own message, as it'll show once saved.
               const [title, body] = autoNote(liveKind, evt.message || '');
