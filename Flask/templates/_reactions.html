@@ -93,7 +93,6 @@
   }).observe(messages, { childList: true, subtree: true });
   scan();
 
-  function busy() { return document.body.classList.contains('busy'); }
   function unbadge(wrap, emoji) {
     var b = wrap.querySelector('.fc-react-badge');
     if (!b) return;
@@ -187,11 +186,9 @@
     if (timer && at && Math.hypot(e.clientX - at[0], e.clientY - at[1]) > 10) cancel();
   });
   ['pointerup', 'pointercancel', 'pointerleave'].forEach(function (t) { messages.addEventListener(t, cancel); });
-  // Scrolling puts it all away, except the chat's own scrolling as Talon works.
-  messages.addEventListener('scroll', function () {
-    if (busy()) { if (bar) place(bar.fcFor); return; }
-    cancel(); close();
-  }, { passive: true });
+  // The person's scrolling puts it all away (wheel and touchmove, below). The chat scrolls by
+  // itself too, whenever it's redrawn: then the row stays with its message.
+  messages.addEventListener('scroll', function () { if (bar) place(bar.fcFor); }, { passive: true });
   ['wheel', 'touchmove'].forEach(function (t) {
     messages.addEventListener(t, function () { if (!opened) cancel(); if (t === 'wheel' || !opened) close(); }, { passive: true });
   });

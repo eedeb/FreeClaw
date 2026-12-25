@@ -141,6 +141,25 @@ class TestWhatsNew(Base):
             SITE["rows"].insert(0, MATCH)
             self.assertEqual(watches.check(self.user, wid), "quiet")
 
+    def test_a_told_listing_still_there_is_never_told_again(self):
+        wid, real = self.add(), time.time
+        with jev(0.9):
+            SITE["rows"].insert(0, MATCH)
+            self.assertEqual(watches.check(self.user, wid), "woke")
+            for hours in (20, 40, 100):                    # looks far apart, one failing between
+                with mock.patch.object(watches.time, "time", lambda h=hours: real() + h * 3600):
+                    self.assertEqual(watches.check(self.user, wid), "quiet", f"{hours} hours on")
+                SITE["status"] = 500
+                with mock.patch.object(watches.time, "time", lambda h=hours: real() + h * 3600 + 900):
+                    self.assertEqual(watches.check(self.user, wid), "failed")
+                SITE["status"] = 200
+            SITE["rows"].pop(0)
+            with mock.patch.object(watches.time, "time", lambda: real() + 101 * 3600):
+                self.assertEqual(watches.check(self.user, wid), "quiet")
+            SITE["rows"].insert(0, MATCH)
+            with mock.patch.object(watches.time, "time", lambda: real() + 130 * 3600):
+                self.assertEqual(watches.check(self.user, wid), "woke", "gone more than a day: news again")
+
     def test_back_after_a_while_is_new(self):
         SITE["rows"].insert(0, MATCH)
         wid = self.add()
