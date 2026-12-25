@@ -108,7 +108,7 @@ _APP_NAMES = {"GMAIL": "Gmail", "GOOGLECALENDAR": "Google Calendar", "OUTLOOK": 
               "TRELLO": "Trello", "ASANA": "Asana", "HUBSPOT": "HubSpot", "DISCORD": "Discord",
               "YOUTUBE": "YouTube", "TODOIST": "Todoist", "DROPBOX": "Dropbox", "CALENDLY": "Calendly"}
 _BUILTIN_APPS = {"web_search": "Web", "open_url": "Web", "browser_do": "Browser",
-                 "add_ping": "Scheduled tasks", "cancel_ping": "Scheduled tasks",
+                 "add_ping": "Scheduled tasks", "watch_page": "Watching", "stop_watching": "Watching", "cancel_ping": "Scheduled tasks",
                  "create_file": "Files", "write_file": "Files", "edit_file": "Files"}
 
 

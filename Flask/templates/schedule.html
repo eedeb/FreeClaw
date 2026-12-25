@@ -215,6 +215,9 @@
     .item .links { margin-top: 8px; display: flex; gap: 14px; font-size: 12.5px; }
     .item .links a, .linkish { color: var(--accent-text); text-decoration: none; background: none; border: 0; padding: 0; cursor: pointer; font-size: 12.5px; }
 
+    .item .meta a { color: var(--accent-text); text-decoration: none; overflow-wrap: anywhere; }
+    .watch-acts { justify-content: flex-end; margin-top: 6px; }
+
     /* ── Routines: one-tap cards ── */
     .cats { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 14px; }
     .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 290px), 1fr)); gap: 10px; }
@@ -251,6 +254,7 @@
 
   <svg width="0" height="0" style="position:absolute" aria-hidden="true">
     <symbol id="i-clock" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+    <symbol id="i-eye" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/></symbol>
     <symbol id="i-pulse" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l2.5-6 5 12 2.5-6H21"/></symbol>
   </svg>
 
@@ -258,7 +262,7 @@
     <div class="top">
       <div class="grow">
         <h1>Tasks</h1>
-        <p class="sub">What your agent does on its own: what it did, what's coming up, and ready-made routines to add.</p>
+        <p class="sub">What your agent does on its own: what it did, what's coming up, the pages it's watching, and ready-made routines to add.</p>
       </div>
       <button class="btn primary" id="new-btn">+ New task</button>
     </div>
@@ -266,6 +270,7 @@
     <div class="tabs" role="tablist">
       <button class="tab" role="tab" data-tab="activity" id="tab-activity">Activity <span class="count" id="count-activity" hidden></span></button>
       <button class="tab" role="tab" data-tab="scheduled" id="tab-scheduled">Scheduled <span class="count" id="count-scheduled" hidden></span></button>
+      <button class="tab" role="tab" data-tab="watching" id="tab-watching">Watching <span class="count" id="count-watching" hidden></span></button>
       <button class="tab" role="tab" data-tab="routines" id="tab-routines">Routines</button>
     </div>
 
@@ -303,6 +308,30 @@
       </form>
       <div id="list" aria-live="polite"></div>
       <p class="foot" id="foot"></p>
+    </section>
+
+    <!-- ── Watching ── -->
+    <section class="panel" id="panel-watching" role="tabpanel" hidden>
+      <form class="card" id="w-form" hidden autocomplete="off">
+        <h2>Watch a page</h2>
+        <label class="lbl" for="w-url">The page's address</label>
+        <input class="field" id="w-url" maxlength="2000" required inputmode="url" autocapitalize="off" spellcheck="false"
+          placeholder="Paste a link, e.g. a search with your filters on">
+        <div class="row">
+          <div style="flex-basis:100%"><label class="lbl" for="w-for">What are you waiting for?</label>
+            <input class="field" id="w-for" maxlength="400" required
+              placeholder="e.g. a one-bedroom under $1,400 that takes dogs"></div>
+          <div style="flex-basis:100%"><label class="lbl" for="w-name">Name (optional)</label>
+            <input class="field" id="w-name" maxlength="80" placeholder="e.g. Apartments"></div>
+        </div>
+        <div class="form-foot">
+          <span class="msg" id="w-msg" role="alert"></span>
+          <button type="button" class="btn" id="w-cancel">Cancel</button>
+          <button type="submit" class="btn primary" id="w-save">Watch it</button>
+        </div>
+      </form>
+      <div id="watches" aria-live="polite"></div>
+      <p class="foot" id="w-foot"></p>
     </section>
 
     <!-- ── Routines ── -->
@@ -395,12 +424,13 @@
   // ── tabs ──
   function show(name) {
     tab = name;
-    for (const t of ['activity', 'scheduled', 'routines']) {
+    for (const t of ['activity', 'scheduled', 'watching', 'routines']) {
       $('tab-' + t).setAttribute('aria-selected', String(t === name));
       $('panel-' + t).hidden = t !== name;
     }
     try { localStorage.setItem('fc-tasks-tab', name); } catch (_) {}
     if (name === 'activity') seen();
+    $('new-btn').textContent = name === 'watching' ? '+ Watch a page' : '+ New task';
   }
   document.querySelectorAll('.tab').forEach(b => b.addEventListener('click', () => show(b.dataset.tab)));
   function counts() {
@@ -412,6 +442,11 @@
     const s = $('count-scheduled');
     s.textContent = String(tasks.length);
     s.hidden = !tasks.length;
+    const stuck = watches.filter(w => w.status === 'needs_you').length;
+    const w = $('count-watching');
+    w.textContent = stuck ? `${stuck} need${stuck === 1 ? 's' : ''} you` : String(watches.length);
+    w.classList.toggle('hot', stuck > 0);
+    w.hidden = !watches.length;
   }
 
   // ── Activity ──
@@ -634,7 +669,7 @@
     render();
   }
 
-  $('new-btn').addEventListener('click', () => openForm(null));
+  $('new-btn').addEventListener('click', () => tab === 'watching' ? openWatch() : openForm(null));
   $('cancel-btn').addEventListener('click', closeForm);
   $('form').addEventListener('submit', async e => {
     e.preventDefault();
@@ -670,6 +705,114 @@
       toast(err.message);
     }
   }
+
+  // ── Watching ──
+  // Pages looked at around the clock (src/watches.py). The times are moments,
+  // not wall times, so they're shown on this device's clock.
+  let watches = [], stopping = null, watchMax = 0, watchEvery = 900, looking = new Set();
+  async function watchApi(method, body) {
+    const query = method === 'POST' ? '' : '?' + q(body || {});
+    const res = await fetch('/api/watches' + query, method === 'POST'
+      ? { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ user: USER, ...body }) }
+      : { method });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || `Something went wrong (HTTP ${res.status}).`);
+    watches = data.watches || []; watchMax = data.max || 0; watchEvery = data.every || 900;
+    for (const w of watches) if (looking.has(w.id) && w.next > Date.now() / 1000) looking.delete(w.id);
+    renderWatches();
+    counts();
+  }
+  function ago(ts) {
+    const m = Math.round((Date.now() / 1000 - ts) / 60);
+    if (m < 1) return 'just now';
+    if (m < 60) return `${m} min ago`;
+    const h = Math.round(m / 60);
+    return h < 24 ? `${h} h ago` : `${Math.round(h / 24)} day${Math.round(h / 24) === 1 ? '' : 's'} ago`;
+  }
+  const often = s => s < 3600 ? `every ${Math.round(s / 60)} minutes` : s < 5400 ? 'every hour' : `every ${Math.round(s / 3600)} hours`;
+  function renderWatches() {
+    const box = $('watches');
+    box.textContent = '';
+    if (!watches.length) {
+      const e = el('div', 'empty');
+      e.innerHTML = '<svg><use href="#i-eye"/></svg>';
+      e.appendChild(el('b', '', 'Not watching anything yet'));
+      e.appendChild(el('p', '', 'Your agent can keep an eye on a web page day and night, and message you when what you\'re waiting for shows up. Just ask: "tell me if a one-bedroom under $1,400 that takes dogs comes up."'));
+      if ($('w-form').hidden) {
+        const go = button('Watch a page', 'primary', () => openWatch());
+        go.style.marginTop = '14px';
+        e.appendChild(go);
+      }
+      box.appendChild(e);
+      $('w-foot').textContent = '';
+      return;
+    }
+    const list = box.appendChild(el('div', 'list'));
+    for (const w of watches) list.appendChild(watchRow(w));
+    $('w-foot').textContent = `${watches.length} of ${watchMax} · each page is checked ${often(watchEvery)}, day and night. It only uses AI when something changes.`;
+  }
+  const WATCH_STATUS = { watching: ['Watching', 'done'], needs_you: ['Needs you', 'needs_you'], failing: ["Can't open it", 'failed'] };
+  function watchRow(w) {
+    const r = el('div', 'item');
+    const head = r.appendChild(el('div', 'head'));
+    head.appendChild(el('span', 'title-line', w.name));
+    const [label, cls] = WATCH_STATUS[w.status] || WATCH_STATUS.watching;
+    head.appendChild(el('span', 'status ' + cls, label));
+    r.appendChild(el('div', 'ask', 'Waiting for: ' + w.looking_for));
+    const site = r.appendChild(el('div', 'meta'));
+    const a = site.appendChild(el('a', '', w.url.replace(/^https?:\/\/(www\.)?/, '').slice(0, 70)));
+    a.href = w.url; a.target = '_blank'; a.rel = 'noopener noreferrer';
+    const bits = [looking.has(w.id) ? 'checking…' : 'checked ' + ago(w.checked)];
+    if (w.found) bits.push('found something ' + ago(w.found));
+    site.appendChild(document.createTextNode(' · ' + bits.join(' · ')));
+    if (w.status === 'needs_you') r.appendChild(el('div', 'wait', `It can't see the page: ${w.why}. Open the page in the Browser app, take control and get past it. Then press Check now.`));
+    else if (w.why) r.appendChild(el('div', 'ask', w.why[0].toUpperCase() + w.why.slice(1) + '.'));
+    const acts = r.appendChild(el('div', 'acts watch-acts'));
+    if (stopping === w.id) {
+      acts.appendChild(el('span', 'ask', 'Stop watching?'));
+      acts.appendChild(button('Stop', 'danger solid', async () => {
+        stopping = null;
+        try { await watchApi('DELETE', { id: w.id }); toast('Stopped.'); } catch (err) { toast(err.message); }
+      }));
+      acts.appendChild(button('Keep', 'ghost', () => { stopping = null; renderWatches(); }));
+    } else {
+      const check = button('Check now', 'ghost', async () => {
+        looking.add(w.id);
+        renderWatches();
+        try { await watchApi('POST', { id: w.id }); } catch (err) { looking.delete(w.id); toast(err.message); }
+      });
+      check.disabled = looking.has(w.id);
+      acts.appendChild(check);
+      acts.appendChild(button('Stop', 'ghost danger', () => { stopping = w.id; renderWatches(); }));
+    }
+    return r;
+  }
+  function openWatch() {
+    show('watching');
+    for (const id of ['w-url', 'w-for', 'w-name']) $(id).value = '';
+    $('w-msg').textContent = '';
+    $('w-form').hidden = false;
+    renderWatches();
+    $('w-url').focus();
+  }
+  function closeWatch() { $('w-form').hidden = true; renderWatches(); }
+  $('w-cancel').addEventListener('click', closeWatch);
+  $('w-form').addEventListener('submit', async e => {
+    e.preventDefault();
+    $('w-msg').textContent = '';
+    $('w-save').disabled = true;
+    $('w-save').textContent = 'Opening the page…';
+    try {
+      await watchApi('POST', { url: $('w-url').value.trim(), looking_for: $('w-for').value.trim(), name: $('w-name').value.trim() });
+      closeWatch();
+      toast('Watching it.');
+    } catch (err) {
+      $('w-msg').textContent = err.message;
+    } finally {
+      $('w-save').disabled = false;
+      $('w-save').textContent = 'Watch it';
+    }
+  });
 
   // ── Routines ──
   // Each card adds a scheduled task (src/routines.py): its first run is the
@@ -797,6 +940,7 @@
   async function refresh() {
     if (document.hidden) return;
     try { await api('GET'); } catch (err) { if (!tasks.length) $('foot').textContent = err.message; }
+    if (!stopping) watchApi('GET').catch(() => {});
     loadActivity();
   }
   document.addEventListener('visibilitychange', refresh);
