@@ -1581,14 +1581,6 @@
       line-height: 18px; text-align: center; flex-shrink: 0;
     }
 
-    /* "Yes, do it" under a reply that ends by offering a next step. */
-    .offer-yes {
-      display: flex; gap: 8px; margin: 2px 0 14px;
-    }
-    .offer-yes button {
-      border: 1px solid transparent; background: var(--accent); color: var(--accent-ink);
-      border-radius: 999px; padding: 5px 12px; font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer;
-    }
   </style>
   {% include "_scrollbars.html" %}
   {% if not host_provides('premium') %}{% include "_premium.html" %}{% endif %}
@@ -2775,7 +2767,7 @@
   }
 
   // An emoji reaction, as _reactions.html sends it (src/steering.py is_reaction).
-  const REACTION = /^Reacted \S{1,8} to (?:\u201c[\s\S]*\u201d|a message)\s*$/;
+  const REACTION = /^Reacted \S{1,8}(?: \((?:yes|no)\))? to (?:\u201c[\s\S]*\u201d|a message)\s*$/;
 
   // ── Render full conversation returned by the agent ───────
   // opts.keepLiveUsage: don't recompute the token totals from the saved
@@ -3410,7 +3402,6 @@
     clearFile();
 
     lastAsk = text;
-    messagesEl.querySelectorAll('.offer-yes').forEach(el => el.remove());
     // Show the user's message immediately so it doesn't feel like it
     // vanished into the void while the agent is working. This is rendered
     // optimistically; renderConversation() will replace it (and recompute
@@ -3454,36 +3445,44 @@
   activityBadge.check();
   setInterval(activityBadge.check, 60000);
 
-  // ── "Yes, do it" ──
+  // ── Answering an offer with a reaction ──
   // The agent ends a finished reply by offering one next step it can do
-  // itself ("Want me to check it again Friday?"): one tap says yes. Read off
-  // the reply's last line, so it costs the model nothing; never while a turn
-  // is running, and gone as soon as anything else is sent.
+  // itself ("Want me to check it again Friday?"). A reaction to that message
+  // answers it: it's sent like any message, quoting the offer (quoting the
+  // message's start read as liking that part), and 👍 and 👎 say what they
+  // mean, yes and no: bare, 4 of 14 thumbs up got "I can't do that from a
+  // thumbs up alone". The rest is the agent's to read. Any other reaction waits for the next message (_reactions.html).
   const OFFER = /\b(want me to|should i (?:also|go ahead)|shall i|would you like me to|do you want me to|i can also|i could also)\b[^\n]*\?\s*$/i;
-  function offerYes() {
-    messagesEl.querySelectorAll('.offer-yes').forEach(el => el.remove());
-    const bubbles = messagesEl.querySelectorAll('.message.agent:not(.thinking)');
-    const last = bubbles[bubbles.length - 1];
+  // `text` is the message as it reads on screen, without its emoji.
+  // Returns the offer, or '' when it isn't the newest thing said, or offers nothing.
+  function offerIn(wrap, text) {
+    if (pageBusy() || helping) return '';
     let end = messagesEl.lastElementChild;
-    // An emoji reaction made while it worked is saved after the reply, and isn't an answer to it.
-    while (end && end.matches('.message.user') && REACTION.test((end.querySelector('.bubble') || end).textContent.trim())) end = end.previousElementSibling;
-    if (!last || last !== end) return;
-    const lines = (last.innerText || '').trim().split('\n').filter(l => l.trim());
-    if (!lines.length || !OFFER.test(lines[lines.length - 1])) return;
-    const box = document.createElement('div');
-    box.className = 'offer-yes';
-    const yes = document.createElement('button');
-    yes.textContent = 'Yes, do it';
-    yes.addEventListener('click', () => {
-      if (turnRunning) return;
-      box.remove();
-      inputEl.value = 'Yes, do it.';
-      sendMessage();
-    });
-    box.appendChild(yes);
-    messagesEl.appendChild(box);
-    messagesEl.scrollTop = messagesEl.scrollHeight;
+    // Reactions made since are messages too, hidden; Undo and notes can sit below a reply.
+    while (end && (!end.matches('.message') || (end.matches('.user') && REACTION.test((end.querySelector('.bubble') || end).textContent.trim())))) end = end.previousElementSibling;
+    if (!end || !end.matches('.message.agent:not(.thinking)')) return '';
+    // (Redrawn while the row of emoji was open: the same words are the same message.)
+    if (end !== wrap && (wrap.isConnected || !(end.innerText || '').includes(text.split('\n')[0]))) return '';
+    const lines = text.trim().split('\n').filter(l => l.trim());
+    const last = lines.length ? lines[lines.length - 1].replace(/\s+/g, ' ').trim() : '';
+    return !OFFER.test(last) ? '' : last.length > 200 ? '\u2026' + last.slice(-200).trim() : last;
   }
+  window.addEventListener('freeclaw-react', e => {
+    const { wrap, text, emoji } = e.detail;
+    const offer = offerIn(wrap, text);
+    if (!offer) return;
+    const says = { '\u{1F44D}': ' (yes)', '\u{1F44E}': ' (no)' }[emoji] || '';
+    const message = `Reacted ${emoji}${says} to \u201c${offer}\u201d`;
+    e.preventDefault();                 // ours: not kept for later as well
+    setBusy(true);
+    lastAsk = message;
+    addMessage('user', message);        // drawn as the emoji on the reply
+    streamTurn(fetch('/chat', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message, answer: true })
+    }));
+  });
   let lastAsk = '';
 
   // Where a turn this page didn't start came from, for the note above it.
@@ -3862,7 +3861,6 @@
             renderConversation(evt.conversation, { keepLiveUsage: true });
             const folders = messagesEl.querySelectorAll('.steps-toggle');
             if (stepsOpen && folders.length) folders[folders.length - 1].click();
-            if (!live) offerYes();
             offerUndo();
           }
         }
