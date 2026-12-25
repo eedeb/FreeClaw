@@ -4044,8 +4044,11 @@ def _deliver_pings(name, due):
                         # Written hours or days ago, and acted on as written: "leave by
                         # 5:40", from an appointment that ends at 5:45. In the header,
                         # which the chat and Activity leave out.
-                        when += ("; you wrote this earlier, so first look again at whatever it depends on, "
-                                 "such as their calendar around that time")
+                        # "everything": told only to look again, it searched the calendar for
+                        # the one event it already knew about.
+                        when += ("; you wrote this earlier, so first look again at whatever it depends on, and "
+                                 "at everything on their calendar around now, not only what this is about: "
+                                 "what they're in the middle of and when it ends")
                     # A check first (agent.run_ping_check): nothing to report
                     # means no turn, and no AI spent.
                     check, task = agent.split_ping_check(action)
