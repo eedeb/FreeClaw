@@ -45,6 +45,7 @@ import src.session as sessions
 import src.shell as shell
 import src.skills as skills
 import src.steering as steering
+import src.watches as watches
 from src.logging_setup import get_logger
 
 load_dotenv()
@@ -2348,6 +2349,14 @@ def _stable_prefix(content):
 PING_PREVIEW_LIMIT = 8
 
 
+def _watches_block():
+    """The pages being watched (src/watches.py), for the live tail."""
+    try:
+        return watches.prompt_block(os.path.basename(os.path.dirname(_sess().static_dir.rstrip(os.sep))))
+    except Exception:                                    # noqa: BLE001 — a line short, not a turn short
+        return ""
+
+
 def _pings_block():
     """What's scheduled, for the live tail.
 
@@ -2519,7 +2528,7 @@ def _volatile_tail():
     """Everything below _VOLATILE_HEADER, rebuilt on every request: the clock,
     the schedule, what was saved this conversation, the projects, the toolbox,
     this turn's notes, and the reminder to offer a next step."""
-    return (_now_line() + _pings_block() + _new_sections_line()
+    return (_now_line() + _pings_block() + _watches_block() + _new_sections_line()
             + _live_context_block() + _skills_block() + _projects_block() + _toolbox_block()
             + _plan_block() + _sess().turn_notes + _offer_line() + "\n")
 
@@ -3054,7 +3063,7 @@ def build_file_tools():
                         # "remind them about the thing" is then unanswerable.
                         "action": { "type": "string", "description": "A self-contained instruction to your future self, with the names and details needed to act on it cold, e.g. 'Remind them to call Dr. Patel's office to move Friday's 3pm appointment.'" },
                         "repeat": { "type": "string", "enum": ["hourly", "daily", "weekly"], "description": "Omit unless they asked for something recurring — most pings are one-off." },
-                        "check": { "type": "string", "description": "For watching something: a command (as for run) run first when it fires. You're woken, with its output, only if it prints something." },
+                        "check": { "type": "string", "description": "For watching something that isn't a web page (watch_page does those): a command (as for run) run first when it fires. You're woken, with its output, only if it prints something." },
                     },
                     "required": ["date_time", "action"]
                 }
@@ -3101,7 +3110,7 @@ def build_file_tools():
                 }
             }
         }
-    ]
+    ] + watches.TOOLS
 
 
 def build_time_tools():
@@ -4718,6 +4727,10 @@ def _run_tool(command_name, args_dict, bash_approved=False):
 
     if command_name == 'cancel_ping':
         return _remove_ping(static_dir, args_dict.get('match'))
+    if command_name in watches.TOOL_NAMES:
+        # The profile whose files these are: a sub-agent's watch is its main
+        # agent's, and wakes that one.
+        return watches.run_tool(os.path.basename(os.path.dirname(static_dir.rstrip(os.sep))), command_name, args_dict)
     if command_name == 'create_page':
         filename, error = _filename_arg(args_dict, root=static_dir)
         if error:

@@ -369,6 +369,9 @@ MAX_TABS = 3
 # caches and collect garbage in every page. Measured ~15MB on average and
 # ~50MB at the peak; done between steps, because in a step it costs ~2s.
 PURGE_AFTER_IDLE = 10.0
+# Browser.look: the longest one page is given, and the most of its text kept.
+LOOK_SECONDS = 25.0
+LOOK_TEXT = 300_000
 # Sites renew their login cookies as the agent browses. Once it has done
 # nothing for this long, the ones that changed are saved; before, they went
 # with the browser, and the next one started from the old ones, which many
@@ -576,6 +579,9 @@ TOOLS = [
     # browser, so Chromium is up by the time the model's first step arrives.
     {"name": "warm", "description": "Internal: start the browser.",
      "inputSchema": {"type": "object", "properties": {}}},
+    # Internal: src/watches.py reading a page it watches, in a tab of its own.
+    {"name": "look", "description": "Internal: read a page in a spare tab.",
+     "inputSchema": {"type": "object", "properties": {"url": {"type": "string"}}, "required": ["url"]}},
     {"name": "request_captcha_help",
      "description": "Hand the current page to the user to solve a CAPTCHA or human check. "
                     "End your turn after.\nreason: shown to them.",
@@ -931,6 +937,8 @@ class Browser:
         self.page = None
         self.mouse = (VIEWPORT["width"] / 2, VIEWPORT["height"] / 2)
         self.new_tab = False             # a tab opened since the last report
+        self._looking = False            # look() is reading a page in a tab of its own
+        self._look_pages = []
         self._launch_lock = asyncio.Lock()
         # The page's own data requests still out (page -> {request: started}),
         # for screen_ready: an app page (ESPN Fantasy, Gmail) draws its shell
@@ -1077,6 +1085,12 @@ class Browser:
     def _on_page(self, page):
         """Follow a tab the page opened: target=_blank links and sign-in
         popups land there, and it's nearly always where the agent needs to be."""
+        if self._looking:
+            # look()'s own tab, or something it opened: the agent stays where it is.
+            self._look_pages.append(page)
+            self._track_requests(page)
+            page.on("download", self._on_download)
+            return
         self.page = page
         self.new_tab = True
         self._track_requests(page)
@@ -1205,6 +1219,71 @@ class Browser:
             pass
         await fresh.goto(url, wait_until="commit", timeout=30000)
         return site, len(stale)
+
+    async def look(self, url, seconds=LOOK_SECONDS):
+        """Read `url` in a tab of its own, leaving the agent's where they are:
+        {"text", "status", "check"}, or {"error"}. The caller holds the browser."""
+        deadline = time.monotonic() + seconds
+        await self.ensure()
+        status = [None]
+        self._looking, self._look_pages = True, []
+        try:
+            page = await self.context.new_page()
+
+            def answered(response):
+                try:
+                    if response.request.is_navigation_request() and response.frame == page.main_frame:
+                        status[0] = response.status
+                except Exception:                            # noqa: BLE001
+                    pass
+            page.on("response", answered)
+            try:
+                await page.goto(url, wait_until="domcontentloaded",
+                                timeout=max(1000, (deadline - time.monotonic()) * 700))
+            except Exception as e:                           # noqa: BLE001
+                if status[0] is None:
+                    return {"error": "the site didn't answer" if "imeout" in str(e) else "the page wouldn't load"}
+            # Read until the text stops growing. Once down the page and back,
+            # for what's only drawn when it's reached.
+            started, text, same, scrolled = time.monotonic(), "", 0, False
+            while time.monotonic() < deadline:
+                await asyncio.sleep(0.7)
+                try:
+                    now = await page.evaluate("() => document.body ? document.body.innerText : ''")
+                except Exception:                            # noqa: BLE001 — mid-navigation
+                    same = 0
+                    continue
+                same = same + 1 if now == text else 0
+                text = now
+                waited = time.monotonic() - started
+                refused = (status[0] or 200) >= 400
+                if same < 2 or waited < (8 if refused or len(text) < 200 else 2):
+                    continue
+                if scrolled or refused:
+                    break
+                scrolled, same = True, 0
+                try:
+                    await page.evaluate("async () => { window.scrollTo(0, document.body.scrollHeight);"
+                                        " await new Promise(r => setTimeout(r, 400)); window.scrollTo(0, 0); }")
+                except Exception:                            # noqa: BLE001
+                    pass
+            # A check's words or frame alone aren't one: many ordinary pages
+            # carry an unseen reCAPTCHA. On a refused or nearly empty page they are.
+            check = False
+            if (status[0] or 200) >= 400 or len(text) < 1500:
+                try:
+                    check = bool(await page.evaluate(_CHECK_JS))
+                except Exception:                            # noqa: BLE001
+                    pass
+            return {"text": text[:LOOK_TEXT], "status": status[0], "check": check}
+        finally:
+            opened, self._look_pages = self._look_pages, []
+            for p in opened:
+                try:
+                    await asyncio.wait_for(p.close(), 5)
+                except Exception:                            # noqa: BLE001 — already gone
+                    pass
+            self._looking = False
 
     async def _trim_tabs(self, keep):
         """Close the oldest tabs past MAX_TABS — never `keep`, the one just
@@ -2003,6 +2082,23 @@ class Tools:
         return await self._reply()
 
     # ── pointing ──
+
+    async def t_look(self, url=""):
+        """For src/watches.py. A browser nobody was using is closed again after."""
+        url = _web_url(url)
+        was_open = self.b.alive()
+        got = await self.b.look(url)
+        try:
+            import src.browser_handoff as browser_handoff
+            changed = await self.b.login_changes()
+            if changed:
+                self._emit("logins", {"renewed": True, "state_file":
+                                      browser_handoff.write_state_file({"cookies": changed})})
+        except Exception as e:                               # noqa: BLE001 — the next look saves them
+            _log(f"couldn't save the renewed logins: {type(e).__name__}")
+        if not was_open:
+            await self.b.close()
+        return [{"type": "text", "text": json.dumps(got)}]
 
     async def t_warm(self):
         await self.b.ensure()

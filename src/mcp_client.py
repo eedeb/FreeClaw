@@ -110,7 +110,7 @@ BUILTIN_SERVERS = [
         "needs_browser": True,
         "builtin": True,
         # Internal to FreeClaw's fast loop (agent.browser_do), never offered.
-        "exclude_tools": ["fast_step", "warm"],
+        "exclude_tools": ["fast_step", "warm", "look"],
     },
     {
         "name": "developer",
