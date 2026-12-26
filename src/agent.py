@@ -7290,6 +7290,11 @@ if not _hp.provided("composio"):
     _composio_helpers.install(_sys.modules[__name__], mcp_client,
                               log=lambda m: logger.info("composio: %s", m))
 
+# A calendar read says what's on now, until when, and how long until what's next
+# (src/calendar_now.py).
+import src.calendar_now as _calendar_now  # noqa: E402
+_calendar_now.install(mcp_client, log=lambda m: logger.info("calendar: %s", m))
+
 # watch_video: a link or a file, its details, what's said and frames you can see
 # (src/watch_video.py); decoding in bubblewrap's walls where there is bwrap.
 import src.watch_video as _watch_video  # noqa: E402
