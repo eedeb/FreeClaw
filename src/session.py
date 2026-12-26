@@ -137,6 +137,9 @@ class Session:
         self.recent_requests = []
 
         # ── per-turn state ──
+        # Where in `messages` the turn the person started begins (their
+        # message), 0 for a turn they didn't (src/remember.py).
+        self.turn_start = 0
         self.turn_usage = new_turn_usage()
         self.turn_prefix = {}
         # Winning classifier tag for the turn in flight. Set once when the user
