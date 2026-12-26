@@ -1,6 +1,7 @@
 import base64
 import hashlib
 import json
+import math
 import os
 import re
 import socket
@@ -28,6 +29,7 @@ import src.jev as jev
 import src.mcp_catalog as mcp_catalog
 import src.mcp_client as mcp_client
 import src.pdfs as pdfs
+import src.remember as remember
 import src.responses_api as responses_api
 import src.anthropic_api as anthropic_api
 import src.thinking as thinking
@@ -4161,6 +4163,102 @@ def _search_history(query):
             + (f"\n({more} more matches — narrow the search to see them)" if more > 0 else ""))
 
 
+# search_context's look at what was said, when memory has nothing. How many
+# messages it quotes, and how much of the best match's weight one needs.
+SAID_LIMIT = 4
+SAID_SHARE = 0.5
+
+
+def _stem(word):
+    """`word` without its ending, so "schedule", "schedules" and "scheduling"
+    are one word."""
+    word = re.sub(r"'s?$", "", word)
+    for end in ("ing", "ed", "es", "s", "e"):
+        if word.endswith(end) and len(word) - len(end) >= 4 and not word.endswith("ss"):
+            return word[:-len(end)]
+    return word
+
+
+def _conversations(sess):
+    """(label, messages) of this conversation up to the turn in flight, then
+    the archived ones, newest first."""
+    messages = sess.messages
+    last_user = next((i for i in range(len(messages) - 1, 0, -1)
+                      if messages[i].get("role") == "user"
+                      and not messages[i].get("auto")), len(messages))
+    yield "", messages[1:last_user]
+    directory = _history_dir(sess)
+    if not directory or not os.path.isdir(directory):
+        return
+    for fname in sorted((f for f in os.listdir(directory) if f.endswith(".json")),
+                        reverse=True)[:HISTORY_ARCHIVE_LIMIT]:
+        try:
+            with open(os.path.join(directory, fname), "r", encoding="utf-8") as f:
+                data = json.load(f)
+        except (OSError, ValueError):
+            continue
+        yield (f"conversation before the reset of {data.get('archived_at') or fname[:10]}",
+               data.get("messages") or [])
+
+
+def _said_about(query):
+    """What the two of them said that bears on `query`, best first: lines like
+    search_history's, for a search of memory that came up empty.
+
+    Looser than search_history, which wants half the words and wants them
+    spelled the same: the words here were chosen for a file, not for what
+    someone typed. So endings don't count, one word can be enough, and a word
+    counts for more the fewer messages have it. Only what was said, not what
+    tools returned; scheduled runs' own instructions aren't anyone speaking."""
+    terms = {_stem(t) for t in _search_terms(query)}
+    if not terms:
+        return []
+    said = []
+    for label, messages in _conversations(_sess()):
+        for m in reversed(messages):
+            if m.get("role") not in ("user", "assistant") or m.get("auto"):
+                continue
+            content = m.get("content")
+            if isinstance(content, list):
+                content = " ".join(b.get("text", "") for b in content if isinstance(b, dict))
+            text = str(content or "").strip()
+            if text and not text.startswith(PING_PREFIX):
+                said.append((label, m, text, {_stem(w) for w in re.findall(r"[\w'-]+", text.lower())}))
+    weight = {t: math.log(1 + len(said) / n) for t in terms
+              if (n := sum(1 for *_, words in said if t in words))}
+    hits = []
+    for order, (label, m, text, words) in enumerate(said):
+        score = sum(weight[t] for t in weight if t in words)
+        if score:
+            # Their own words over the agent's: a fact about them is theirs.
+            hits.append((score * (1.0 if m["role"] == "user" else 0.8), -order, label, m, text))
+    hits.sort(key=lambda h: (-h[0], -h[1]))
+    out, seen = [], set()
+    for score, _, label, m, text in hits:
+        if score < hits[0][0] * SAID_SHARE or len(out) == SAID_LIMIT:
+            break
+        if text in seen:
+            continue
+        seen.add(text)
+        where = f" · {label}" if label else ""
+        out.append(f"[{m.get('ts') or 'time not recorded'}{where} · {_history_speaker(m)}] "
+                   f"{_snippet(text, [t for t in weight if t in text.lower()])}")
+    return out
+
+
+def _entries_and_said(query, entries):
+    """The rest of search_context's answer when what it was asked for is
+    empty: matching entries in other sections, else what was said."""
+    if entries:
+        return f"\n\nEntries matching '{query}' in other sections:\n" + "\n".join(f"- {e}" for e in entries)
+    said = _said_about(query)
+    if not said:
+        return "\n\nNothing in past conversations matches either."
+    return ("\n\nNot in memory, but said in conversation (closest matches; "
+            "they may be about something else):\n" + "\n".join(said)
+            + "\nadd_context what's worth keeping. search_history finds more.")
+
+
 def _remove_ping(static_dir, match):
     """cancel_ping: drop the one ping.md line containing `match`. Refuses —
     and lists the candidates — when it's ambiguous, because cancelling the
@@ -4459,7 +4557,12 @@ def _run_tool(command_name, args_dict, bash_approved=False):
         if idx != -1:
             name, body = sections[idx]
             text = _section_text(body)
-            return f"## {name}\n{text}" if text else f"## {name}\n(this section is empty)"
+            if text:
+                return f"## {name}\n{text}"
+            # Nothing under that name: the answer may be filed elsewhere, or
+            # have been said and never saved, so both are looked at here.
+            return (f"## {name}\n(this section is empty)"
+                    + _entries_and_said(query, _search_context_entries(query)))
         found = _search_context_entries(query)
         if found:
             return f"Entries matching '{query}':\n" + "\n".join(f"- {e}" for e in found)
@@ -4467,8 +4570,7 @@ def _run_tool(command_name, args_dict, bash_approved=False):
         # place it could be: something the user said but that was never saved.
         names = ", ".join(name for name, _ in sections)
         return (f"Nothing in context.md matches '{query}'. "
-                + (f"Sections: {names}. " if names else "")
-                + "If they told you in conversation, search_history may have it.")
+                + (f"Sections: {names}. " if names else "") + _entries_and_said(query, []).lstrip())
 
     if command_name == 'search_history':
         return _search_history(args_dict.get('query'))
@@ -6227,6 +6329,7 @@ def agent_stream(user_input=None, system_input=None, tool_input=None, tool_id=No
         sess.turn_tag = tag
         yield {"type": "intent", "tag": tag}
 
+        sess.turn_start = 0 if ping or auto_kind else len(agent_messages)
         agent_messages.append({"role": "user", "content": user_input,
                                "ts": datetime.now().strftime(PING_TIME_FORMAT)})
         if auto_kind:
@@ -7130,6 +7233,10 @@ def agent_stream(user_input=None, system_input=None, tool_input=None, tool_id=No
     # The model answered instead of calling another tool, so the turn is over
     # and its pinned prefix goes with it.
     _clear_turn_prefix()
+    # A lasting fact they mentioned and the agent didn't save goes in now, on
+    # a thread of its own (src/remember.py).
+    if not cancellation.is_stopped():
+        remember.after_turn(sess)
 
     # Reached with the flag set when the stop landed mid-stream: the turn ends
     # here on its own, but the page still needs telling that this was a stop
