@@ -136,8 +136,15 @@ def _app_and_action(slug):
     return toks[0].title(), " ".join(toks[1:]).lower()
 
 
+# What a step says to somebody. Shown whole: a card that cut a message off at 160
+# characters asked for a yes to words nobody had been shown (2026-12-25).
+_SAID = ("text", "body", "message", "content", "markdown_text")
+WORDS_SHOWN = 4000
+
+
 def _summary(args, limit=6, width=160):
-    """A few of the arguments, readable: who it goes to and what it says."""
+    """A few of the arguments, readable: who it goes to and what it says. One line
+    each, but for the words themselves, whose further lines are indented."""
     if not isinstance(args, dict) or not args:
         return ""
     first = ("to", "recipient", "recipient_email", "recipients", "email", "channel",
@@ -145,8 +152,15 @@ def _summary(args, limit=6, width=160):
              "text", "body", "message", "content", "markdown_text")
     keys = [k for k in first if k in args] + [k for k in args if k not in first]
     lines = []
-    for k in keys[:limit]:
+    for k in keys[:limit] + [k for k in keys[limit:] if k in _SAID]:
         v = args[k]
+        if k in _SAID and isinstance(v, str):
+            v = v.strip()
+            if len(v) > WORDS_SHOWN:
+                v = v[:WORDS_SHOWN] + "…"
+            lines.append(f"{k}: " + "\n".join(x.rstrip() if n == 0 else ("  " + x).rstrip()
+                                              for n, x in enumerate(v.splitlines())))
+            continue
         if not isinstance(v, str):
             v = json.dumps(v, ensure_ascii=False)
         v = " ".join(v.split())

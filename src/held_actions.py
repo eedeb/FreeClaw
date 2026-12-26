@@ -23,6 +23,7 @@ import uuid
 
 KEEP_DAYS = 7
 MAX_ITEMS = 20
+MAX_DETAIL = 5000            # a whole message with who it's to (permissions' WORDS_SHOWN)
 REVISE_SECONDS = 15 * 60     # a newer version of a step within this replaces it (_revises)
 FILE = "held_actions.json"
 _lock = threading.Lock()
@@ -33,7 +34,8 @@ HELD = ("This was NOT done yet ({what}): it needs the user's approval, and nobod
         "right now (a scheduled run, or they left the chat), so it has been saved for them. When they next open the chat they'll see "
         "it waiting, and if they say go ahead you'll do it then, with their approval. Carry on now "
         "with everything that doesn't depend on it, and end your report by saying exactly what is "
-        "waiting for their approval.{notify} Don't try another way to do it.")
+        "waiting for their approval. If it's something written to somebody, that means who it's to and "
+        "every word of it: the words are what they're deciding on.{notify} Don't try another way to do it.")
 GO_AHEAD = "Go ahead with what's waiting for my approval:"
 
 
@@ -58,6 +60,18 @@ def _save(user_dir, items):
     os.replace(tmp, _path(user_dir))
 
 
+def _fields(detail):
+    """The lines of a step's details, one to a field: a message's further lines are
+    indented (_summary), and belong to the line they follow."""
+    out = []
+    for line in str(detail or "").splitlines():
+        if out and (not line.strip() or line.startswith("  ")):
+            out[-1] += "\n" + line
+        else:
+            out.append(line)
+    return out
+
+
 def _revises(old, kind, title, detail, now):
     """Whether a step held now is a newer version of `old`: the same kind of
     step, kept within REVISE_SECONDS (the same job), whose details agree on
@@ -70,8 +84,7 @@ def _revises(old, kind, title, detail, now):
         return False
     if now - int(old.get("at") or 0) > REVISE_SECONDS:
         return False
-    a = (old.get("detail") or "").splitlines()
-    b = detail.splitlines()
+    a, b = _fields(old.get("detail")), _fields(detail)
     if len(a) != len(b) or len(a) < 2:
         return False
     return sum(x != y for x, y in zip(a, b)) <= 1
@@ -81,7 +94,7 @@ def add(user_dir, kind, title, detail=""):
     """Keep one held step. The same step twice (title and detail) is kept
     once, and a newer version of it (_revises) replaces the older."""
     title = " ".join(str(title or "").split())[:200]
-    detail = str(detail or "").strip()[:1200]
+    detail = str(detail or "").strip()[:MAX_DETAIL]
     now = int(time.time())
     with _lock:
         items = _load(user_dir)
@@ -116,7 +129,7 @@ def go_ahead_message(held):
         line = f"{n}. {item.get('title')}"
         detail = (item.get("detail") or "").strip()
         if detail:
-            line += f": {detail[:300]}{'…' if len(detail) > 300 else ''}"
+            line += f": {detail}"       # whole: these are the words they said yes to
         lines.append(line)
     return "\n".join(lines)
 
@@ -160,7 +173,7 @@ CARD_JS = r"""<script>
       : `${items.length} things waiting for your approval`;
     const list = document.createElement('div');
     list.className = 'tool-code';
-    list.textContent = items.map((it, n) => `${n + 1}. ${it.title}${it.detail ? '\n   ' + it.detail.slice(0, 240) : ''}`).join('\n');
+    list.textContent = items.map((it, n) => `${n + 1}. ${it.title}${it.detail ? '\n   ' + it.detail.replace(/\n/g, '\n   ') : ''}`).join('\n');
     const note = document.createElement('div');
     note.className = 'approval-note';
     note.textContent = 'From a scheduled job, which couldn\'t ask you. Go ahead and your agent does them now, asking you about each one as usual.';
