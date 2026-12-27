@@ -235,6 +235,10 @@ def publish(user, proc, kind, params):
                 _file_logins(user, params)
             finally:
                 _lock.acquire()
+        elif kind == "control" and "stuck" in params:
+            # A site's human check has kept the person out a while ("" once
+            # it's gone): for the window's offer to clear it, not the state.
+            _add(feed, "control", {"held": True, "stuck": str(params.get("stuck") or "")[:100]})
         elif kind == "control":
             feed.control = {"held": True, "error": str(params.get("error") or "")}
             # Said once, to whoever is watching: not part of the state.

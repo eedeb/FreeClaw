@@ -405,6 +405,12 @@ INPUT_KINDS = frozenset(("click", "down", "move", "up", "text", "key", "scroll",
 # stamps each input with when it happened (`t`, ms); the inputs are played
 # with the same gaps, up to this long each, so a batch that arrived together
 # isn't a burst no hand could type.
+# Someone driving who has faced the same site's human check this long is told
+# they can clear it and try again; looked at every STUCK_EVERY seconds. A check
+# that goes for less than STUCK_GAP (a failed try reloading) is the same one.
+STUCK_AFTER = float(os.environ.get("FC_STUCK_CHECK_SECONDS", "30"))
+STUCK_EVERY = 3.0
+STUCK_GAP = 10.0
 INPUT_GAP_MAX = 1.0
 
 # Cookies a site's bot protection leaves to say "this browser passed": AWS WAF,
@@ -2550,6 +2556,24 @@ _CHECK_JS = r"""
 }
 """
 
+# Whether a human check is keeping the person out of the page: one that covers
+# it or is all there is. Not a "not a robot" box or a puzzle on a sign-in form,
+# which clearing (the page reopens) would only empty, nor an invisible badge.
+_IN_THE_WAY_JS = r"""
+() => {
+    const shown = (e) => { const b = e.getBoundingClientRect(), s = getComputedStyle(e);
+        return b.width > 40 && b.height > 20 && s.visibility !== 'hidden' && s.display !== 'none' && +s.opacity > 0.05; };
+    const any = (q) => [...document.querySelectorAll(q)].some(shown);
+    if (any('#px-captcha, #challenge-form, #challenge-stage, #cf-challenge-running, iframe[src*="captcha-delivery.com"], '
+        + 'form[action*="validateCaptcha" i], #captcha-form')) return true;
+    const text = ((document.body && document.body.innerText) || '').trim();
+    if (text.length > 1500) return false;
+    if (document.querySelector('input[type="password"]')) return false;
+    return /are you (a )?(robot|human)|robot or human|not a robot|press (&|and) hold|(verify|confirm)( that)? you('re| are) (a |not a )?(human|robot)|verify(ing)? you are human|unusual traffic|just a moment|checking your browser|human verification|max challenge attempts exceeded/i
+        .test(document.title + ' ' + text);
+}
+"""
+
 # Told to the agent when it asks for help with a page that shows no check.
 NO_CHECK = (
     "No CAPTCHA or human check was found on this page ({url}), so the browser was not handed "
@@ -2604,6 +2628,7 @@ class Server:
         self._inputs = asyncio.Queue()
         self._last_input = None           # the last one queued (`_input`)
         self._held_keys = set()           # keys the person has down (keydown/keyup)
+        self._pressed = False             # the person has a mouse button down
         self._input_task = None
         self._control_task = None
         self._used = 0                       # bumped by every tool call
@@ -2765,8 +2790,10 @@ class Server:
             self.event("live", {"action": "", "busy": False})
             if self._input_task is None or self._input_task.done():
                 self._input_task = asyncio.ensure_future(self._input_loop())
+            stuck = asyncio.ensure_future(self._mind_checks())
             while self.browser.controlled():
                 await asyncio.sleep(0.25)
+            stuck.cancel()
             # Whatever they did last — the click that submits the login —
             # lands before the logins are taken.
             try:
@@ -2775,6 +2802,39 @@ class Server:
                 pass
             await self._let_go_of_keys()
             self.event("control", await self._handed_back())
+
+    async def _mind_checks(self):
+        """While the person drives: say when a site's human check has kept them
+        out for STUCK_AFTER, so their window can offer to clear it, and when
+        it's gone. Said again every so often, for a window that reconnected."""
+        site, since, seen, told = "", 0.0, 0.0, 0.0
+        self._pressed = False
+        while True:
+            await asyncio.sleep(STUCK_EVERY)
+            if self._pressed:
+                continue                         # mid-hold: leave the page alone
+            page, now = self.browser.current(), time.monotonic()
+            here = ""
+            try:
+                if page is not None and page.url.lower().startswith(_SCHEMES) \
+                        and await asyncio.wait_for(page.evaluate(_IN_THE_WAY_JS), 3):
+                    here = _site(page.url)
+            except Exception:                                # noqa: BLE001 — mid-navigation, or a page that hangs
+                if site:
+                    continue
+            if here and here == site:
+                seen = now
+            elif here:
+                if told:
+                    self.event("control", {"held": True, "stuck": ""})
+                site, since, seen, told = here, now, now, 0.0
+            elif site and (now - seen > STUCK_GAP or (page is not None and _site(page.url) != site)):
+                if told:
+                    self.event("control", {"held": True, "stuck": ""})
+                site, told = "", 0.0
+            if here and now - since >= STUCK_AFTER and now - told >= 10:
+                told = now
+                self.event("control", {"held": True, "stuck": site})
 
     async def _let_go_of_keys(self):
         """Keys the person still held when control ended (their tab closed
@@ -2867,6 +2927,8 @@ class Server:
             await page.mouse.move(float(x or 0), float(y or 0))
             self.browser.mouse = (float(x or 0), float(y or 0))
             clicks = int(command.get("clicks") or 1)
+            if kind != "move":
+                self._pressed = kind == "down"
             if kind == "down":
                 await page.mouse.down(button=_button(command.get("button")), click_count=clicks)
             elif kind == "up":
