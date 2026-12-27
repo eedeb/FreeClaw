@@ -168,8 +168,14 @@
     if (held) held.classList.remove('fc-holding');
     held = null;
   }
+  // On the scroll bar of a wide table or a code block: that's scrolling, not holding the message.
+  function onScrollBar(e) {
+    var t = e.target, r = t.getBoundingClientRect();
+    return (t.scrollWidth > t.clientWidth && e.clientY >= r.top + t.clientTop + t.clientHeight)
+        || (t.scrollHeight > t.clientHeight && e.clientX >= r.left + t.clientLeft + t.clientWidth);
+  }
   messages.addEventListener('pointerdown', function (e) {
-    if (e.button > 0) return;
+    if (e.button > 0 || onScrollBar(e)) return;
     var w = e.target.closest('.message');
     if (!isMessage(w) || e.target.closest('a, button, input, textarea, select, summary, .tool-group')) return;
     cancel();
