@@ -617,6 +617,7 @@
     .rp-foot { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--border); color: var(--muted); }
 
     .bubble {
+      max-width: 100%;                       /* a wide table or code line scrolls inside it, never widens it */
       padding: 10px 15px;
       border-radius: 20px;
       line-height: 1.6;
@@ -653,8 +654,29 @@
     .bubble strong { font-weight: 650; }
     .bubble blockquote { border-left: 3px solid var(--accent-line); padding-left: 12px; color: var(--text-2); margin: 6px 0; }
     .bubble a { color: var(--accent-text); text-decoration: underline; text-underline-offset: 2px; }
-    .bubble table { border-collapse: collapse; margin: 8px 0; font-size: 0.93em; display: block; overflow-x: auto; }
-    .bubble th, .bubble td { border: 1px solid var(--border-strong); padding: 5px 9px; text-align: left; }
+    /* Tables (.table-scroll is put around each by the marked renderer below). Columns get the
+       room their words need, up to a comfortable line; when that's more than the bubble has,
+       the table slides under its own bar instead of squeezing its words into pieces. */
+    .table-scroll {
+      width: fit-content; max-width: 100%; margin: 10px 0; overflow-x: auto; -webkit-overflow-scrolling: touch;
+      border: 1px solid var(--border-strong); border-radius: 12px;
+    }
+    .table-scroll table { border-collapse: collapse; width: max-content; font-size: 0.93em; line-height: 1.5; }
+    .table-scroll th, .table-scroll td {
+      max-width: 25em; padding: 8px 13px; text-align: left; vertical-align: top;
+      word-break: normal; overflow-wrap: break-word;
+      border-bottom: 1px solid var(--border); border-right: 1px solid var(--border);
+    }
+    .table-scroll th { background: color-mix(in srgb, var(--muted) 12%, transparent); font-weight: 650; border-bottom-color: var(--border-strong); }
+    .table-scroll th:last-child, .table-scroll td:last-child { border-right: none; }
+    .table-scroll tbody tr:last-child td { border-bottom: none; }
+    .table-scroll [align="right"] { text-align: right; } .table-scroll [align="center"] { text-align: center; }
+    @media (max-width: 719px) { .table-scroll th, .table-scroll td { max-width: 62vw; padding: 7px 11px; } }
+    /* Its bar: a slim pill, inset from the rounded corners, in the accent while held. */
+    .table-scroll::-webkit-scrollbar { height: 14px; }
+    .table-scroll::-webkit-scrollbar-track { margin: 0 8px; }
+    .table-scroll::-webkit-scrollbar-thumb { border-width: 4px; min-width: 48px; }
+    .table-scroll::-webkit-scrollbar-thumb:active { background-color: var(--accent); }
     .bubble hr { border: none; border-top: 1px solid var(--border-strong); margin: 10px 0; }
 
     /* Uploaded image attachments */
@@ -1404,8 +1426,6 @@
     #ctx-md li { margin-bottom: 3px; }
     #ctx-md blockquote { border-left: 3px solid var(--accent-line); padding-left: 12px; color: var(--text-2); margin: .8em 0; }
     #ctx-md a { color: var(--accent-text); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
-    #ctx-md table { border-collapse: collapse; margin: .8em 0; font-size: .93em; display: block; overflow-x: auto; }
-    #ctx-md th, #ctx-md td { border: 1px solid var(--border-strong); padding: 5px 9px; text-align: left; }
     #ctx-md hr { border: none; border-top: 1px solid var(--border-strong); margin: 1.2em 0; }
     #ctx-md img { max-width: 100%; height: auto; border-radius: 8px; }
     #ctx-mode { background: none; border: 1px solid var(--border); border-radius: 8px; color: var(--text-2);
@@ -1998,6 +2018,9 @@
   const estimate = str => Math.ceil((str || '').length / 4);
   const fmt = n => (n || 0).toLocaleString();
   marked.setOptions({ breaks: true, gfm: true });
+  // Each table in a box of its own that can scroll sideways (.table-scroll).
+  const plainTable = marked.Renderer.prototype.table;
+  marked.use({ renderer: { table(...args) { return '<div class="table-scroll">' + plainTable.apply(this, args) + '</div>'; } } });
 
   function updateCount() {
     if (realUsage) {
