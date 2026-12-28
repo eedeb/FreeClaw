@@ -179,6 +179,26 @@ class TestGate(unittest.TestCase):
         self.assertIn("rm -rf build", self.approvals.denial_message("not_interactive"))
         self.assertEqual(self.approvals.denial_message("not_interactive"), "FreeClaw's own refusal", "once")
 
+    def test_unanswered_card_waits(self):
+        def ask(answer, here_after=True):
+            def wait(req):
+                self.approvals.interactive = here_after      # leaving makes the turn a background one
+                return answer
+            self.approvals.interactive, self.approvals.wait = True, wait
+            cards, out = self.run_calls(("mcp_mailer_send_email", {"to": "sam@x.com", "body": "hi"}))
+            self.assertEqual(len(cards), 1)
+            waiting = self.held.items(self.users.user_dir("ann"))
+            for h in waiting:
+                self.held.dismiss(self.users.user_dir("ann"), h["id"]) if hasattr(self.held, "dismiss") else os.remove(
+                    self.held._path(self.users.user_dir("ann")))
+            return out[0], len(waiting)
+        self.assertEqual(ask("abandoned", here_after=False)[1], 1, "they left the page")
+        self.assertEqual(ask("timeout")[1], 1, "nobody answered in time")
+        self.assertEqual(ask("abandoned")[1], 0, "Stop")
+        out, waiting = ask("deny")
+        self.assertEqual(waiting, 0)
+        self.assertNotIn("saved for them", out)
+
     def test_empty_and_browser(self):
         _, out = self.run_calls(("mcp_mailer_send_email", {}))
         self.assertIn("none of its arguments (to, body)", out[0])
