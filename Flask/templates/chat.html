@@ -2009,6 +2009,15 @@
   const plainTable = marked.Renderer.prototype.table;
   marked.use({ renderer: { table(...args) { return '<div class="table-scroll">' + plainTable.apply(this, args) + '</div>'; } } });
 
+  // A file the agent names by its full path on a computer of its own, or with
+  // a model's "sandbox:" in front, is the one in its Files: linked as that.
+  function ownFileHref(href) {
+    const m = /^(?:sandbox:|file:\/\/)?\/(?:home\/[^\/]+\/agents\/[^\/]+\/files|mnt\/data)\/+(.+)$/i.exec(href || '')
+      || /^sandbox:\/*(projects\/.+)$/i.exec(href || '');
+    return m ? m[1] : href;
+  }
+  marked.use({ walkTokens(t) { if (t.type === 'link' || t.type === 'image') t.href = ownFileHref(t.href); } });
+
   function updateCount() {
     if (realUsage) {
       countEl.textContent = fmt(realUsage.context) + ' tokens';
