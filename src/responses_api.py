@@ -126,7 +126,7 @@ def _shell_named(fn):
     name = str(fn.get("name") or "")
     params = fn.get("parameters") or {}
     props = params.get("properties") or {}
-    if not (name.endswith(("_run", "_start_job")) and "command" in props):
+    if not ((name in ("run", "start_job") or name.endswith(("_run", "_start_job"))) and "command" in props):
         return params
     renamed = {_SHELL_RENAME.get(k, k): v for k, v in props.items()}
     if "cmd" in renamed:
