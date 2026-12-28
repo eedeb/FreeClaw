@@ -99,6 +99,23 @@ class TestSchedulerPass(unittest.TestCase):
         self.assertNotIn("[check:", ran[0])
         self.assertIn("$79", ran[0])
 
+    def test_what_just_happened_is_not_called_an_old_note(self):
+        user, got = self.make_user(), []
+        os.remove(self.main.user_ping_path(user))
+        just = self.main.watches.JustHappened("Your job c1 ended.")
+
+        def fake_stream(user_input=None, ping=False, **kw):
+            got.append(user_input)
+            yield {"type": "token", "text": "ok"}
+
+        with mock.patch.object(self.main, "list_users", return_value=[user]), \
+                mock.patch.object(self.main.watches, "take_wakes", return_value=[just]), \
+                mock.patch.object(self.agent, "agent_stream", fake_stream):
+            self.main._fire_due_pings(wait=True)
+        self.assertEqual(len(got), 1)
+        self.assertIn("Your job c1 ended.", got[0])
+        self.assertNotIn("calendar", got[0])
+
     def test_a_one_off_says_to_look_again_and_nothing_else_does(self):
         user = self.make_user()
         when = (datetime.now() - timedelta(minutes=1)).strftime(self.agent.PING_TIME_FORMAT)

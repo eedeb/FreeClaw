@@ -1894,8 +1894,12 @@ def _find_header(sections, header, fuzzy=True):
     if not fuzzy:
         return -1
     best, best_len = -1, 0
+    spaced = [f" {' '.join(re.findall(r'[a-z0-9]+', (text or '').lower()))} "
+              for text in (header, *(name for name, _ in sections))]
     for i, name in enumerate(normalised):
-        if name and (target in name or name in target) and len(name) > best_len:
+        # A section's name inside a longer text has to be words of it: "Work"
+        # is not what "home network setup" is about.
+        if name and (target in name or spaced[i + 1] in spaced[0]) and len(name) > best_len:
             best, best_len = i, len(name)
     return best
 
@@ -4475,13 +4479,15 @@ def _hand_over_page(result, reason):
             f"when they're done. Then call screenshot: your browser is on the page they left.")
 
 
-EDIT_MISS_LINE = 300
+EDIT_MISS_LINE = 2000
 
 
 def _edit_miss(filename, contents, old_str):
     """edit_file's answer when old_str isn't in the file: nothing changed, and
     what the file has now where old_str's start is (it may have been edited
-    already), or how to read its current text."""
+    already), or how to read its current text. The line is whole, to be copied
+    into the next try: cut short, that try missed as well. A longer one is
+    shown from a little before where the two stop being the same."""
     out = f"String not found in {filename}; nothing was changed."
     at = -1
     for n in (40, 20):                   # its start, then a shorter one
@@ -4494,7 +4500,10 @@ def _edit_miss(filename, contents, old_str):
         end = contents.find("\n", at)
         line = contents[start:end if end >= 0 else len(contents)]
         if len(line) > EDIT_MISS_LINE:
-            line = line[:EDIT_MISS_LINE] + "…"
+            same = len(os.path.commonprefix([line[at - start:], str(old_str).strip()]))
+            first = min(max(at - start + same - 200, 0), len(line) - EDIT_MISS_LINE)
+            line = (("…" if first else "") + line[first:first + EDIT_MISS_LINE]
+                    + ("…" if first + EDIT_MISS_LINE < len(line) else ""))
         return out + f" Its line starting the same way reads now: {line}"
     if filename.lower() == "context.md":
         return out + " To see the current text, open its section with search_context."
