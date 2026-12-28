@@ -7353,7 +7353,8 @@ def agent_stream(user_input=None, system_input=None, tool_input=None, tool_id=No
             trouble = advisor.note_tool(sess, command_name, result,
                                         held_back=held)
             if trouble:
-                advice = advisor.mid_turn(sess, _tools_user(), agent_messages, trouble)
+                advice = advisor.mid_turn(sess, _tools_user(), agent_messages, trouble,
+                                          latest=(tc["id"], result))
                 if advice:
                     result += f"\n\n{advisor.MID_TURN_PREFIX}\n{advice['advice']}"
                     yield {"type": "advisor", "kind": advice["kind"], "advice": advice["advice"]}
