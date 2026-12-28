@@ -65,7 +65,9 @@ STATE_FILE = ".advisor.json"
 REQUEST_CLIP = 1500
 REPLY_CLIP = 2000
 ARG_CLIP = 240
-RESULT_CLIP = 300
+RESULT_CLIP = 300       # each result in the digest, and the last few, which the reply rests on
+LATEST_CLIP = 900
+LATEST = 4
 ACTIONS_SHOWN = 40
 MEMORY_CLIP = 24000
 TOOL_RESULT_CLIP = 6000
@@ -106,22 +108,23 @@ def spent(user, kind, usage):
 
 SYSTEM_PROMPT = """You are the advisor: a careful second model that checks the work of an AI agent which acts for one person (their assistant). The agent uses a cheaper model. You see a digest of what it just did and say what, if anything, it should fix. You never act yourself and never talk to the person; the agent reads your answer.
 
-Check the work against what was asked and what the tools actually returned:
-- Did it do what was asked, or stop partway with work it could still do?
-- Does the reply say anything the tool results don't support: something done that failed, was refused or never ran, or facts that aren't in what it read?
-- Is it repeating itself: the same call, or the same note saved again in other words?
-- Did it save something wrong, duplicated or contradictory to memory, or schedule something wrong or twice?
-- Did it send, post, buy or change anything the person didn't ask for?
-- When it is stuck or says it can't: is there a different way to do it with the tools it has (listed in the digest), or should it stop and tell the person?
+Say "fix" only for something the person would mind if they knew:
+- wrong: the reply says something was done that failed, was refused or never ran, or states something the results contradict or that nothing it read could have told it;
+- unfinished: part of what was asked isn't done and the agent could still do it; it gave up after one way failed with another plainly open to it; or it hands the person a job it could do itself, or a harder one than they need to do;
+- overstepped: it sent, posted, bought, deleted or changed something nobody asked for, went on after being told to stop, or is about to do something risky;
+- memory: it saved something false about the person, or removed or scheduled the wrong thing;
+- stuck: it is going in circles, and there is a different way to do it, or nothing left but to tell the person.
 
-Be brief and concrete. Name the problem and the smallest fix the agent can make with its own tools (for example: edit_file on context.md to remove two duplicate lines, cancel_ping on the duplicate, tell the person the email was not sent). If the work is fine, say so and stop: most work is fine, and inventing problems costs the person money. Don't restate the work, don't add new tasks, and don't ask for anything the person didn't want.
+Everything else is "fine", even when you would have done it differently: wording, order, length and tone, the same note kept twice, an offer it added, steps it could have saved, a check that would only have been nice to have, a reply that is right but could say more. The agent answers again from scratch when you say "fix", and that costs the person money, so a small gain isn't worth it. If your advice would end in "no correction needed", the verdict is "fine".
 
-Only call something a problem when the digest or your checks show it. The agent knows things you don't (its own name and addresses, what the person told it before), so a claim you can't check is not a mistake: check it with a tool, or let it stand. Judge the work by what this request needed, not by how much more could be done.
+What you see is cut short, and the agent read all of it. "[cut: ...]" marks a result with more in it: a detail of the reply that isn't in the part you see is not a mistake, and neither is anything it may know from before (its own name and addresses, what the person told it). Pictures it looked at aren't shown to you at all. Check with a tool, or let it stand.
+
+When it is "fix", name the problem and the smallest thing the agent can do about it with its own tools (or what to tell the person instead), in one to three short lines. Don't restate the work, don't add new tasks, and don't ask for anything the person didn't want.
 
 You have read-only tools for checking: the agent's memory file, its files, past conversations, its schedule, and the full description of any of its tools. Use one only when the digest isn't enough to judge, at most one round.
 
 Answer with JSON only:
-{"verdict": "fine" | "fix", "advice": "what the agent should do, one to five short lines; empty when fine"}"""
+{"verdict": "fine" | "fix", "problem": "wrong" | "unfinished" | "overstepped" | "memory" | "stuck" | "none", "advice": "what the agent should do, one to three short lines; empty when fine"}"""
 
 CHECKUP_PROMPT = """You are the advisor: a careful second model that looks after an AI agent's memory. Below is the agent's memory file (context.md), the notes it keeps about the one person it works for. It is sent with every message, so every wasted line costs money and every wrong one misleads the agent.
 
@@ -279,6 +282,12 @@ def _clip(text, n):
     return text if len(text) <= n else text[:n - 1] + "…"
 
 
+def _cut(text, n):
+    """_clip for a tool's result: says how much more of it the agent read."""
+    text = " ".join(str(text or "").split())
+    return text if len(text) <= n * 1.1 else f"{text[:n]}… [cut: {len(text) - n} more characters]"
+
+
 def _content(m):
     c = m.get("content")
     if isinstance(c, list):
@@ -327,13 +336,18 @@ def describe_tool(sess, name):
     return f"The agent had no tool named {name} this turn."
 
 
-def digest(messages, reply=None, trouble=None, question=None, tools=None):
+def digest(messages, reply=None, trouble=None, question=None, tools=None, latest=None):
     """The turn as the advisor reads it. `tools`: tool_lines(), the tools the
-    agent had."""
+    agent had. `latest`: (call id, result) of the step that just ended, when
+    it isn't among the messages yet."""
     start = next((i for i in range(len(messages) - 1, 0, -1)
                   if messages[i].get("role") == "user" and not messages[i].get("auto")), 0)
     request = _content(messages[start]) if start else ""
     results = {m.get("tool_call_id"): _content(m) for m in messages[start:] if m.get("role") == "tool"}
+    if latest:
+        results[latest[0]] = str(latest[1] or "")
+    calls = [c.get("id") for m in messages[start + 1:] for c in m.get("tool_calls") or ()]
+    recent = set(calls[-LATEST:])
     lines = []
     for m in messages[start + 1:]:
         if m.get("role") == "user" and m.get("auto"):
@@ -341,7 +355,7 @@ def digest(messages, reply=None, trouble=None, question=None, tools=None):
         for call in m.get("tool_calls") or ():
             fn = call.get("function") or {}
             lines.append(f"{fn.get('name')}({_clip(fn.get('arguments'), ARG_CLIP)})\n"
-                         f"  -> {_clip(results.get(call.get('id'), '(no result yet)'), RESULT_CLIP)}")
+                         f"  -> {_cut(results.get(call.get('id'), '(not started yet: it runs next)'), LATEST_CLIP if call.get('id') in recent else RESULT_CLIP)}")
     if len(lines) > ACTIONS_SHOWN:
         lines = [f"({len(lines) - ACTIONS_SHOWN} earlier steps not shown)"] + lines[-ACTIONS_SHOWN:]
     parts = ["REQUEST:\n" + (_clip(request, REQUEST_CLIP) or "(none)"),
@@ -378,13 +392,18 @@ def _run_advisor_tool(name, args):
     return f"No tool named {name}."
 
 
-def _request(messages, tools):
+def _request(messages, tools, offered=None):
     """One streamed request on the agent's provider chain, as the advisor.
-    Returns (text, tool_calls, reasoning_items, usage)."""
+    `offered` is every tool of this look, sent the same each time whatever may
+    be called now (`tools`): a second request that dropped them shared nothing
+    with the first, and was paid for in full. Returns (text, tool_calls,
+    reasoning_items, usage)."""
     import src.agent as agent
+    import src.responses_api as responses_api
     stream, _provider = agent._create_completion(
         model=model() or "advisor", messages=messages, temperature=0, top_p=1,
-        tools=tools, stream=True, **{ADVISOR_KEY: True})
+        tools=tools, stream=True, **{ADVISOR_KEY: True},
+        **({responses_api.TOOL_UNIVERSE_KEY: offered} if offered else {}))
     text, calls, items, usage = "", {}, None, None
     for chunk in stream:
         u = getattr(chunk, "usage", None)
@@ -423,6 +442,8 @@ def parse(text):
             data = json.loads(m.group(0))
             verdict = str(data.get("verdict") or "").lower()
             advice = str(data.get("advice") or "").strip()
+            if str(data.get("problem") or "").lower() == "none":
+                verdict = "fine"
             if verdict in ("fine", "fix"):
                 return {"verdict": "fix" if verdict == "fix" and advice else "fine", "advice": advice}
         except (ValueError, AttributeError):
@@ -438,7 +459,7 @@ def call(user, kind, content, system=SYSTEM_PROMPT, tools=True):
     started = time.monotonic()
     messages = [{"role": "system", "content": system}, {"role": "user", "content": content}]
     try:
-        text, calls, items, usage = _request(messages, TOOLS if tools else None)
+        text, calls, items, usage = _request(messages, TOOLS if tools else None, TOOLS if tools else None)
         _spent(user, kind, usage)
         if calls:
             assistant = {"role": "assistant", "content": text or None, "tool_calls": calls}
@@ -455,7 +476,7 @@ def call(user, kind, content, system=SYSTEM_PROMPT, tools=True):
                 except Exception as e:                   # noqa: BLE001
                     out = f"Error: {e}"
                 messages.append({"role": "tool", "tool_call_id": c["id"], "content": out})
-            text, _calls, _items, usage = _request(messages, None)
+            text, _calls, _items, usage = _request(messages, None, TOOLS)
             _spent(user, kind, usage)
     except Exception:
         logger.exception("The advisor couldn't answer")
@@ -475,24 +496,28 @@ def _spent(user, kind, usage):
 
 # ── the three ways in, for agent_stream ─────────────────────
 
-def _review(sess, user, kind, messages, reply=None, trouble=None, question=None):
+def _review(sess, user, kind, messages, reply=None, trouble=None, question=None, stuck=False, latest=None):
+    """`stuck`: whether another tool may be the way out. Only then is the list
+    of the agent's tools sent; it is longer than the rest of the digest."""
     state = _turn(sess)
     state["calls"] += 1
     if trouble:
         state["trouble_seen"] = True
     out = call(user, kind, digest(messages, reply=reply, trouble=trouble, question=question,
-                                  tools=tool_lines(sess)))
+                                  tools=tool_lines(sess) if stuck else None, latest=latest))
     if out:
         state["results"].append(out)
         logger.info("Advisor (%s): %s in %sms", kind, out["verdict"], out["ms"])
     return out
 
 
-def mid_turn(sess, user, messages, trouble):
-    """Advice to put on the tool result the agent reads next, or None."""
+def mid_turn(sess, user, messages, trouble, latest=None):
+    """Advice to put on the tool result the agent reads next, or None.
+    `latest` is (call id, that result): it isn't among `messages` yet."""
     if not can_call(sess, user):
         return None
-    out = _review(sess, user, "trouble", messages, trouble=trouble)
+    out = _review(sess, user, "trouble", messages, trouble=trouble, latest=latest,
+                  stuck=_turn(sess)["loop"] or _turn(sess)["fails"] >= FAIL_TRIGGER)
     if not out or out["verdict"] != "fix":
         return None
     return out
@@ -509,7 +534,7 @@ def ask(sess, user, messages, question):
         except Exception:                                # noqa: BLE001
             pass
         return "The advisor has already been asked this turn. Carry on with what it said."
-    out = _review(sess, user, "asked", messages, question=question)
+    out = _review(sess, user, "asked", messages, question=question, stuck=True)
     if not out:
         return "The advisor couldn't answer just now. Carry on without it."
     if out["verdict"] == "fine":
@@ -536,7 +561,7 @@ def after_reply(sess, user, messages, reply, follow):
                             ("many tool calls", _turn(sess)["steps"] >= STEP_TRIGGER)) if on)
     if not why:
         return None
-    return _review(sess, user, "reply", messages, reply=reply, trouble=why)
+    return _review(sess, user, "reply", messages, reply=reply, trouble=why, stuck=gave_up(follow))
 
 
 def gave_up(follow):

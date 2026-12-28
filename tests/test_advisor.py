@@ -167,6 +167,45 @@ class TestTriggers(Base):
         self.assertNotIn("- ask_advisor:", asked[0][1])
         self.assertEqual(len(sent), 2)
 
+    def test_the_tools_are_left_out_unless_another_may_be_the_way_out(self):
+        _, _, asked, _ = self.run_turn([answer("Sent it!")], follow={"nudge": False, "advisor": True},
+                                       verdicts=[{"verdict": "fine", "advice": ""}])
+        self.assertNotIn("TOOLS IT HAD:", asked[0][1])
+
+    def test_the_digest_has_the_step_that_just_ended_and_says_what_it_cut(self):
+        call = lambda n: {"role": "assistant", "content": None, "tool_calls": [  # noqa: E731
+            {"id": f"c{n}", "type": "function", "function": {"name": "read_file", "arguments": "{}"}}]}
+        msgs = [{"role": "system", "content": ""}, {"role": "user", "content": "look"}]
+        for n in range(6):
+            msgs += [call(n), {"role": "tool", "tool_call_id": f"c{n}", "content": str(n) * 2000}]
+        msgs.append(call(6))
+        text = self.advisor.digest(msgs, latest=("c6", "Error: it is locked"))
+        self.assertIn("-> Error: it is locked", text)
+        self.assertNotIn("not started yet", text)
+        self.assertIn("0" * 300 + "… [cut: 1700 more characters]", text)
+        self.assertIn("5" * 900 + "… [cut: 1100 more characters]", text)
+
+    def test_a_fix_without_a_problem_is_fine(self):
+        got = self.advisor.parse('{"verdict": "fix", "problem": "none", "advice": "No correction needed."}')
+        self.assertEqual(got["verdict"], "fine")
+        got = self.advisor.parse('{"verdict": "fix", "problem": "wrong", "advice": "Say it failed."}')
+        self.assertEqual(got["verdict"], "fix")
+
+    def test_a_second_look_sends_the_same_tools(self):
+        import src.responses_api as ra
+        sent = []
+
+        def fake(messages, tools, offered=None):
+            sent.append(ra.build_request({"model": "m", "messages": messages, "tools": tools,
+                                          ra.TOOL_UNIVERSE_KEY: offered}))
+            calls = [{"id": "c", "type": "function", "function": {"name": "read_memory", "arguments": "{}"}}]
+            return ("", calls, None, None) if tools else ('{"verdict": "fine", "advice": ""}', [], None, None)
+        with mock.patch.object(self.advisor, "_request", fake), \
+                mock.patch.object(self.advisor, "_run_advisor_tool", lambda *a: "x"):
+            self.assertEqual(self.advisor.call("u", "reply", "digest")["verdict"], "fine")
+        self.assertEqual(sent[0]["tools"], sent[1]["tools"])
+        self.assertEqual(sent[1]["tool_choice"], "none")
+
     def test_an_unsure_give_up_or_a_question_back_does_not(self):
         for follow in ({"nudge": False, "status": "cant", "shares": {"cant": 0.5}},
                        {"nudge": False, "status": "needs_user", "shares": {"needs_user": 0.9}}):
