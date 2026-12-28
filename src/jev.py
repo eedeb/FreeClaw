@@ -450,6 +450,9 @@ PROMISE_THRESHOLD = 0.85
 # A promise only counts when the reply doesn't also read as done.
 PROMISE_DONE_CEILING = 0.5
 BLOCKED_CEILING = 0.2
+# How sure Jev must be that a reply gives up ("cant") for it to be asked, once,
+# whether there's a way it hasn't tried (the same bar as the advisor's).
+GAVE_UP_THRESHOLD = 0.7
 REPLY_CLIP = 1500
 ACTIONS_SHOWN = 25
 
@@ -513,6 +516,8 @@ def follow_through(request, actions, reply, review=False):
         and blocked < BLOCKED_CEILING
     out = {"status": status, "shares": {k: round(v, 2) for k, v in shares.items()},
            "promise": round(promise, 2), "nudge": bool(nudge), "ms": ms}
+    if status == "cant" and shares.get("cant", 0.0) >= GAVE_UP_THRESHOLD:
+        out["gave_up"] = True
     if review:
         p = _p(answers, "review") or 0.0
         out["review"] = round(p, 2)

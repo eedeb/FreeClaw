@@ -2733,8 +2733,10 @@
       try { if (a.url) host = new URL(/^https?:/i.test(a.url) ? a.url : 'https://' + a.url).host.replace(/^www\./, ''); } catch { /* not a link */ }
       return host ? 'Opening ' + short(host, 44) : /read|find|screenshot/.test(low) ? 'Reading the page' : 'Using the browser';
     }
-    if (/^mcp_developer_(run|start_job|check_job)$/.test(low)) return 'Running code';
-    if (low.startsWith('mcp_developer_')) return 'Working on code';
+    if (/^(mcp_developer_)?(run|start_job|check_job|stop_job)$/.test(low)) return 'Running code';
+    if (low.startsWith('mcp_developer_')
+        || /^(apply_patch|search_files|find_definition|project_overview|outline_code|preview_site|test_page)$/.test(low))
+      return 'Working on code';
     if (low === 'mcp_mail_send_email') return 'Sending an email';
     if (low.startsWith('mcp_mail_')) return 'Checking its inbox';
     if (low === 'search_context' || low === 'search_history') return 'Checking what it remembers';

@@ -58,7 +58,7 @@ class RepeatLooks(unittest.TestCase):
     def test_other_tools_are_held_as_before(self):
         self.assertEqual([self.step("mcp_mail_send", f"sent {i}", {"to": "a"}) for i in range(3)],
                          ["", "", agent.IDENTICAL_REPEAT])
-        self.assertEqual([self.step("web_search", f"r{i}", {"q": str(i)}) for i in range(3)],
+        self.assertEqual([self.step("search_history", f"r{i}", {"q": str(i)}) for i in range(3)],
                          ["", "", agent.SAME_TOOL_RUN])
 
 

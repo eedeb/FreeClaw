@@ -166,13 +166,16 @@ def disabled():
 
 # ── the workspace ────────────────────────────────────────────
 
+NO_WORKSPACE = "No workspace for this user."
+
+
 def workspace():
     """The workspace this process serves, created if it's missing. A
     ToolError when FreeClaw didn't pass one — the tools/list child FreeClaw
     starts without a user has none, and never needs one."""
     root = (os.environ.get("FC_DEV_WORKSPACE") or "").strip()
     if not root:
-        raise ToolError("No workspace for this user. Ask them to open the Developer app.")
+        raise ToolError(NO_WORKSPACE + " Ask them to open the Developer app.")
     os.makedirs(root, exist_ok=True)
     return os.path.realpath(root)
 
@@ -239,7 +242,7 @@ def resolve(root, rel, must_exist=False, shown=True):
     if full_cmp != root_cmp and not full_cmp.startswith(root_cmp.rstrip(os.sep) + os.sep):
         raise ToolError(f"{rel}: points outside the workspace.")
     if must_exist and not os.path.exists(full):
-        raise ToolError(f"{asked}: not found. Use ls or search to find it.")
+        raise ToolError(f"{asked}: not found. Use list_files or search_files to find it.")
     return full
 
 
@@ -1321,7 +1324,7 @@ class Tools:
         path = resolve(root, args.get("path"), must_exist=True)
         rel = rel_of(root, path)
         if os.path.isdir(path):
-            raise ToolError(f"{rel}: a folder. Use ls.")
+            raise ToolError(f"{rel}: a folder. Use list_files.")
         if os.path.splitext(path)[1].lower() in IMAGE_TYPES:
             data, mime, size = _view_image(path)
             return (f"{rel} · {size + ' · ' if size else ''}{os.path.getsize(path):,} bytes. "
@@ -1376,7 +1379,7 @@ class Tools:
         if not isinstance(old, str) or not isinstance(new, str):
             raise ToolError("old and new must be strings.")
         if not old:
-            raise ToolError("old is empty. To create a file, use write.")
+            raise ToolError("old is empty. To create a file, use create_file.")
         if os.path.isdir(path) or not _is_text(path):
             raise ToolError(f"{rel}: not a text file.")
         text = _read_text(path)
@@ -1429,7 +1432,7 @@ class Tools:
                 continue
             current = writes[path] if path in writes else (_read_text(path) if os.path.exists(path) else None)
             if current is None:
-                raise ToolError(f"{op['op'].title()} File {rel}: no such file. Use ls or search to find it.")
+                raise ToolError(f"{op['op'].title()} File {rel}: no such file. Use list_files or search_files to find it.")
             if os.path.exists(path) and path not in writes and not _is_text(path):
                 raise ToolError(f"{rel}: not a text file.")
             if op["op"] == "delete":

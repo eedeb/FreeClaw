@@ -145,8 +145,8 @@ BUILTIN_SERVERS = [
         # FreeClaw's own (src/dev_server.py): files, search and a run tool in
         # each user's projects folder, the same one the Developer app edits.
         "command": f'"{sys.executable}" -m src.dev_server',
-        "description": "Code in your projects folder: read, edit, search and run, always on. "
-                       "This switch is for GitHub repos: cloning, committing and pushing.",
+        "description": "GitHub repos: clone, commit, push and open pull requests. Writing and "
+                       "running code is built in and always on; this switch is for GitHub.",
         # for_user() hands each user their own workspace.
         "workspace": True,
         "builtin": True,

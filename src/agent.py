@@ -28,6 +28,7 @@ import src.fast_browser as fast_browser
 import src.jev as jev
 import src.mcp_catalog as mcp_catalog
 import src.mcp_client as mcp_client
+import src.native_tools as native_tools
 import src.pdfs as pdfs
 import src.remember as remember
 import src.responses_api as responses_api
@@ -979,14 +980,19 @@ def _clear_turn_prefix():
 # cap on the chain itself: nothing about a tenth different call is wrong, and a
 # chain that does go wrong is in front of the user, who has the Stop button.
 #
-# Everything else keeps the name-only count. `search` with a fresh query every
-# round is the runaway that put this here in the first place, so varied
-# arguments must not buy a builtin any extra rope.
+# The agent's own computer, its files and web search are counted the same way
+# (_counted_on_arguments): reading three files in a row is work, not a loop, and
+# searches have a limit of their own a turn. Every other builtin keeps the
+# name-only count.
 #
 # Kept on the Session and reset per turn, for the same reason the token tally
 # is: the recursion means a local wouldn't carry across tool hops.
 
 TOOL_CALL_RUN_LIMIT = 2
+
+# The file tools: counted on their arguments (_counted_on_arguments).
+_FILE_WORK_TOOLS = frozenset(("read_file", "list_files", "create_file", "edit_file",
+                              "delete_file", "get_image_description"))
 
 # The built-in browser's actions whose identical repeat is progress, not a
 # loop: scrolling on down a long page, a carousel's "next" at the same x,y,
@@ -1006,10 +1012,10 @@ LOOK_REPEAT_LIMIT = 3
 
 THROTTLE_NOTICE = (
     "'{name}' was NOT run. You have called it {limit} times in a row{same} without answering the "
-    "user, so this call was held back automatically. Stop and reconsider: has the request already "
-    "been satisfied by what you have done? If so, answer the user now and call nothing. If a step "
-    "genuinely remains, try a different approach rather than repeating this one — and if repeating "
-    "it really is the only option, you may call it again on the next step."
+    "user, so this call was held back automatically. That is about this one call, not the request: "
+    "if the request is done, answer the user now; if it isn't, carry on another way (a different "
+    "tool, other arguments, another source, a small program of your own). If repeating it really is "
+    "the only option, you may call it again on the next step."
 )
 
 # The two reasons a call is held, and the clause each puts in the notice.
@@ -1043,6 +1049,16 @@ def _identical_limit(name):
     return LOOK_RUN_LIMIT if name in _LOOK_TOOLS else TOOL_CALL_RUN_LIMIT
 
 
+def _counted_on_arguments(name):
+    """Whether only an identical call is a repeat of `name`. True for an MCP
+    tool (see above), for the agent's own computer and files, where reading
+    three files or running three commands in a row is ordinary work, and for
+    web search, which has its own limit a turn (WEB_SEARCH_TURN_LIMIT): held
+    on the name, the third search in a row never ran."""
+    return (name.startswith(_MCP_TOOL_PREFIX) or name in native_tools.NATIVE
+            or name in _FILE_WORK_TOOLS or name in _WEB_SEARCH_NAMES)
+
+
 def _throttle_tool_call(name, args_dict=None):
     """Why this call should be held back instead of run — IDENTICAL_REPEAT or
     SAME_TOOL_RUN — or None to let it through. The caller quotes the reason
@@ -1066,7 +1082,7 @@ def _throttle_tool_call(name, args_dict=None):
     if (identical and name not in _REPEATABLE_TOOLS
             and sess.identical_tool_calls >= _identical_limit(name)):
         held = IDENTICAL_REPEAT
-    elif (not name.startswith(_MCP_TOOL_PREFIX) and name != LOAD_TOOLS_NAME
+    elif (not _counted_on_arguments(name) and name != LOAD_TOOLS_NAME
             and sess.consecutive_tool_calls >= TOOL_CALL_RUN_LIMIT):
         held = SAME_TOOL_RUN
     else:
@@ -1159,8 +1175,6 @@ def _undo_paths(command_name, args_dict):
     if command_name in _UNDO_FILE_TOOLS:
         filename, error = _filename_arg(args_dict, root=static_dir)
         return [] if error else [os.path.join(static_dir, filename)]
-    if not command_name.startswith(_MCP_TOOL_PREFIX):
-        return []
     entry = registry_for(_tools_user()).get(command_name) or {}
     if not (entry.get("server") or {}).get("workspace") or entry.get("tool") not in _UNDO_DEV_TOOLS:
         return []
@@ -1188,12 +1202,16 @@ def _agents_md_for(command_name, args_dict, result):
     import src.dev_map as dev_map
     sess = _sess()
     static_dir = getattr(sess, "static_dir", None)
-    if not static_dir or not command_name.startswith(_MCP_TOOL_PREFIX):
+    if not static_dir:
         return ""
-    entry = registry_for(_tools_user()).get(command_name) or {}
-    if not (entry.get("server") or {}).get("workspace"):
+    filename = str(args_dict.get("filename") or "").removeprefix("files/")
+    in_projects = command_name in _FILE_WORK_TOOLS and filename.startswith(dev_server.FILES_FOLDER + "/")
+    entry = {} if in_projects else registry_for(_tools_user()).get(command_name) or {}
+    if not in_projects and not (entry.get("server") or {}).get("workspace"):
         return ""
     rels = [args_dict.get(k) for k in ("path", "repo", "where", "folder") if isinstance(args_dict.get(k), str)]
+    if in_projects:
+        rels = [filename]
     if entry.get("tool") == "patch":
         import src.dev_edit as dev_edit
         try:
@@ -2088,8 +2106,10 @@ you need, a search misses, a tool fails — try a different way before you repor
 page, scroll, use another tool, try another source. A search that finds nothing has only ruled out
 those words: search again with fewer, broader ones and other spellings before you say it isn't there.
 Don't hand the rest back as a
-question. Stop to ask only for what only they can give (a choice, a sign-in, an approval, a payment),
-or once genuinely different approaches have failed, and then say what you tried.
+question. Before you say something can't be done, have tried at least three ways that differ in kind
+(another tool, another source, a program of your own), not three goes at the same one, and then say
+what you tried. Stop to ask only for what only they can give (a choice, a sign-in, an approval, a
+payment). A no from them, or from an approval, is an answer: don't look for a way round it.
 
 Before you end a reply, look at how it ends. If it suggests, offers or promises a step that is part of
 what they asked (the next place to look, trying again another way, the rest of the list), don't write
@@ -2199,24 +2219,28 @@ UPDATES_INSTRUCTION = (
     "(a message starting with \U0001F4DE) or in a scheduled run (a message starting with PING): "
     "nobody is watching those, so write only the answer.")
 
-DEVELOPER_INSTRUCTION = (    "Coding: projects live in the Developer workspace (the mcp_developer_* tools; the user sees "
-    "it in the Developer app). To get your bearings, start with overview (it already sums up the "
-    "README and manifests, so don't read those after it), then outline the folder, and outline a "
-    "big file before reading any of it. Use find for a name you know and search for text, then "
-    "read only the lines those point to. Change files with edit (exact replacement), not write. "
-    "Check your work with run (path: the folder to run in). "
-    "For a web page, test it with check (steps and eval let you play it and read its state) and "
-    "fix what it finds before you preview it and give the link. Changing an existing feature: "
-    "outline the file first and read only around the lines it points to, not big slices.\n"
-    "run is a real terminal: any command, with the internet, for any kind of task and not only "
-    "coding. If it isn't in your tools, load it. "
-    "Code is also how you solve what no tool does. When none of your tools does what's asked, or "
-    "doing it by hand would take many repetitive steps (going through many items, transforming "
-    "or combining data, computing, checking something repeatedly), write a small program in "
-    "projects/ and run it, rather than giving up or grinding through tool calls one at a time. "
-    "Check its output before you rely on it, and fix and re-run it until it's right. When one "
+DEVELOPER_INSTRUCTION = (
+    "You have a computer to work on. run is a real terminal on it: any command, with the internet, "
+    "for any kind of task and not only coding; start_job keeps a long one going while you do other "
+    "things. It's yours to use without being asked, so a tool you don't have is rarely the end of a "
+    "task: when none of your tools does what's asked, or doing it by hand would take many repetitive "
+    "steps (going through many items, transforming or combining data, computing, checking something "
+    "repeatedly), write a small program in projects/ and run it. To reach something you can't reach "
+    "yet (a service, a file format, a device of theirs), work out what would connect you, build your "
+    "side of it, and give them only the step that has to be done at their end. "
+    "Check a program's output before you rely on it, and fix and re-run it until it's right. When one "
     "solved something that could come up again, save it in projects/toolbox/ with a first line "
-    "saying what it does and a Usage: line saying how to run it, and use it next time.")
+    "saying what it does and a Usage: line saying how to run it, and use it next time.\n"
+    "Coding: projects live in projects/ (the user sees them in the Developer app). To get your "
+    "bearings, start with project_overview (it already sums up the README and manifests, so don't "
+    "read those after it), then outline_code the folder, and outline a big file before reading any of "
+    "it. Use find_definition for a name you know and search_files for text, then read_file only the "
+    "lines those point to (start, lines). Change code with apply_patch, or edit_file for one exact "
+    "replacement; create_file is for new files. "
+    "Check your work with run (path: the folder to run in). "
+    "For a web page, test it with test_page (steps and eval let you play it and read its state) and "
+    "fix what it finds before you use preview_site and give the link. Changing an existing feature: "
+    "outline the file first and read only around the lines it points to, not big slices.")
 
 # Added to the instructions while the Developer app's GitHub repos are on
 # (mcp_client.repos_on): the git tools are offered only then.
@@ -2250,6 +2274,7 @@ CAPABILITY_TOOLS = (
     ("create_page", "make a web page"),
     ("generate_image", "make images"),
     ("watch_video", "watch and summarize videos"),
+    ("run", "run any command or program, with the internet, and keep long jobs going"),
     ("run_bash_command", "run commands on their computer"),
     ("spawn_subagent", "hand work to sub-agents in the background"),
 )
@@ -3046,12 +3071,14 @@ def build_file_tools():
             "type": "function",
             "function": {
                 "name": "read_file",
-                "description": "Reads a file from their files — ping.md, and created or uploaded files. "
+                "description": "Reads a file from their files — ping.md, code in projects/, and created or uploaded files. "
                                "PDFs come back as their text page by page, with scanned pages as images.",
                 "parameters": {
                     "type": "object",
                     "properties": {
                         "filename": { "type": "string" },
+                        "start": { "type": "integer", "description": "First line to read, from 1. Text files." },
+                        "lines": { "type": "integer", "description": "How many lines." },
                         "pages": { "type": "string",
                                    "description": "PDFs only: which pages, e.g. \"21-40\". Omit to start at the beginning." }
                     },
@@ -3156,7 +3183,8 @@ def build_file_tools():
                     "properties": {
                         "filename": { "type": "string" },
                         "old_str": { "type": "string" },
-                        "new_str": { "type": "string" }
+                        "new_str": { "type": "string" },
+                        "all": { "type": "boolean", "description": "Every match, not just one." }
                     },
                     "required": ["filename", "old_str", "new_str"]
                 }
@@ -3208,7 +3236,7 @@ _WEB_SEARCH_NAMES = ("web_search", "search")
 # something different (the same tool twice *in a row*, reset by any other tool),
 # which a search/other/search sequence walks straight through. Interpolated into
 # the description rather than written there twice, so the two can't drift.
-WEB_SEARCH_TURN_LIMIT = 5
+WEB_SEARCH_TURN_LIMIT = 8
 
 
 def build_search_tools():
@@ -3266,7 +3294,7 @@ _MCP_TOOL_PREFIX = "mcp_"
 
 def _turn_sourced():
     """Whether this turn consulted an outside source before answering."""
-    return any(name in _SOURCE_TOOL_NAMES or name.startswith(_MCP_TOOL_PREFIX)
+    return any(name in _SOURCE_TOOL_NAMES or name.startswith(_MCP_TOOL_PREFIX) or name in native_tools.NATIVE
                for name in _sess().turn_tool_names)
 
 
@@ -3793,6 +3821,8 @@ PROVISIONAL_CATALOGUE_TTL = 30.0
 def _build_catalogue(user):
     """One user's tool list and MCP registry, built from scratch."""
     mcp_tools, registry, complete = load_mcp_tools(user)
+    # The Developer server's tools are the agent's own (src/native_tools.py).
+    native, mcp_tools = native_tools.split(mcp_tools, registry)
     # Filed with the MCP tools although it's built in: it's only any use next
     # to the browser, and this way it rides in exactly the trimmed modes that
     # keep the browser, and is absent whenever the browser is.
@@ -3804,7 +3834,8 @@ def _build_catalogue(user):
         mcp_tools = mcp_tools + build_fast_browser_tools()
     return {
         "tools": (build_file_tools() + build_context_tools() + build_search_tools()
-                  + build_utility_tools() + build_time_tools() + mcp_tools),
+                  + build_utility_tools() + build_time_tools() + native + mcp_tools),
+        "native": native,
         # Kept separately as well as folded into "tools": the trimmed tool
         # modes rebuild their list from the build_*() helpers, which know
         # nothing about MCP, so without this a restricted turn would silently
@@ -3854,6 +3885,12 @@ def mcp_tools_for(user):
     """Just the MCP portion of `user`'s catalogue, for the trimmed tool modes
     that build their own list out of the built-in helpers."""
     return _catalogue(user)["mcp"]
+
+
+def native_tools_for(user):
+    """The tools of the agent's own computer (src/native_tools.py), or [] on an
+    install without the Developer server."""
+    return _catalogue(user).get("native") or []
 
 
 def registry_for(user):
@@ -3912,7 +3949,7 @@ def _is_developer_run(command_name):
     """Whether `command_name` is, for this turn's user, the Developer run
     tool. Never what fails a turn — but a lookup that fails can't let a run
     past the gate either: the dispatch in _run_tool checks again."""
-    if not command_name.startswith("mcp_"):
+    if not command_name.startswith("mcp_") and command_name not in native_tools.NATIVE:
         return False
     try:
         entry = registry_for(_tools_user()).get(command_name)
@@ -4533,6 +4570,45 @@ def _edit_miss(filename, contents, old_str):
     return out + " read_file shows its current text."
 
 
+def _some_lines(text, args_dict):
+    """`text`, or the lines read_file was asked for (start, lines)."""
+    try:
+        start, count = int(args_dict.get("start") or 0), int(args_dict.get("lines") or 0)
+    except (TypeError, ValueError):
+        return text
+    if start <= 1 and count <= 0:
+        return text
+    lines = text.splitlines(keepends=True)
+    first = max(start, 1) - 1
+    if first >= len(lines):
+        return f"The file has {len(lines)} lines."
+    last = first + count if count > 0 else len(lines)
+    return "".join(lines[first:last]) + ("" if last >= len(lines) else f"[of {len(lines)} lines]")
+
+
+def _code_file_call(command_name, args_dict, filename):
+    """A file tool's call on a file in projects/, done by the Developer
+    server's version of it (src/native_tools.py), or None to do it here."""
+    call = native_tools.file_call(command_name, args_dict, filename)
+    if call is None:
+        return None
+    try:
+        entry = next((e for e in registry_for(_tools_user()).values()
+                      if native_tools.is_workspace(e.get("server")) and e.get("tool") == call[0]), None)
+    except Exception:                                    # noqa: BLE001 — FreeClaw's own does it
+        entry = None
+    if entry is None:
+        return None
+    try:
+        out = mcp_client.call_tool(mcp_client.for_user(entry["server"], approvals.current_user()),
+                                   call[0], call[1])
+    except Exception:                                    # noqa: BLE001
+        logger.warning("The Developer server didn't answer; doing %s here", command_name, exc_info=True)
+        return None
+    # Started with no workspace (no user behind this call): FreeClaw's own does it.
+    return None if dev_server.NO_WORKSPACE in str(out)[:200] else out
+
+
 def _run_tool(command_name, args_dict, bash_approved=False):
     """Execute a single tool call and return its result as a string.
 
@@ -4573,8 +4649,9 @@ def _run_tool(command_name, args_dict, bash_approved=False):
         if sum(1 for n in sess.turn_tool_names
                if n in _WEB_SEARCH_NAMES) > WEB_SEARCH_TURN_LIMIT:
             return (f"'{command_name}' was NOT run: this turn has already used its "
-                    f"{WEB_SEARCH_TURN_LIMIT} searches. Answer with what you found, or say "
-                    f"plainly that you couldn't — don't fill the gap from your weights, "
+                    f"{WEB_SEARCH_TURN_LIMIT} searches. If the answer isn't in what you found, open "
+                    f"the likeliest pages yourself, with the browser or run; if that can't find it "
+                    f"either, say so plainly — don't fill the gap from your weights, "
                     f"and don't name a source you didn't open.")
         site = args_dict.get('site')
         if site:
@@ -4599,12 +4676,15 @@ def _run_tool(command_name, args_dict, bash_approved=False):
                     "carries its About-user and Preferences sections and the "
                     "names of the rest — call search_context with a section "
                     "name to open one of those.")
+        code = _code_file_call(command_name, args_dict, filename)
+        if code is not None:
+            return code
         # Not text: read in a child process, page by page (src/pdfs.py).
         if pdfs.is_pdf(static_dir + filename):
             return pdfs.read(static_dir + filename, filename, args_dict.get('pages'))
         try:
             with open(static_dir+filename, "r", encoding="utf-8") as f:
-                return f.read()
+                return _some_lines(f.read(), args_dict)
         except FileNotFoundError:
             return "File not found."
         except IsADirectoryError:
@@ -4843,6 +4923,10 @@ def _run_tool(command_name, args_dict, bash_approved=False):
             if not ok:
                 logger.info("Refused a write for account %r: over quota", account)
                 return message
+        code = _code_file_call(command_name, {**args_dict, "contents": contents}, filename)
+        if code is not None:
+            made = os.path.isfile(static_dir + filename) and str(code).startswith(("Created", "Overwrote"))
+            return code + ("\nThe user can open it at " + _static_url(static_dir, filename) if made else "")
         path = static_dir + filename
         os.makedirs(os.path.dirname(path), exist_ok=True)
         # "w" truncates, which on context.md would silently destroy every fact
@@ -4877,6 +4961,9 @@ def _run_tool(command_name, args_dict, bash_approved=False):
         filename, error = _filename_arg(args_dict, root=static_dir)
         if error:
             return error
+        code = _code_file_call(command_name, args_dict, filename)
+        if code is not None:
+            return code
         old_str = args_dict.get('old_str')
         new_str = args_dict.get('new_str')
         try:
@@ -4890,7 +4977,7 @@ def _run_tool(command_name, args_dict, bash_approved=False):
             return "File is empty — use create_file to write its first contents."
         if old_str not in contents:
             return _edit_miss(filename, contents, old_str)
-        updated = contents.replace(old_str, new_str, 1)
+        updated = contents.replace(old_str, new_str, -1 if args_dict.get('all') else 1)
         with open(static_dir + filename, "w", encoding="utf-8") as f:
             f.write(updated)
         if filename.lower() == "context.md":
@@ -5027,7 +5114,7 @@ def _run_tool(command_name, args_dict, bash_approved=False):
         if stopped:
             return (output + "\n" if output else "") + "(Stopped before it finished.)"
         if not output:
-            output = 'Command was run successfully, Report back to the user.'
+            output = 'Command was run successfully, with no output.'
         return output
 
     if command_name == SUBAGENT_TOOL_NAME:
@@ -5617,6 +5704,9 @@ def _jev_tool_groups(user):
     they have on; and, for Jev's question on each server, a line on what it is for."""
     groups = [(gid, short, globals()[builder]())
               for gid, builder, short in _JEV_BUILTIN_GROUPS]
+    native = native_tools_for(user)
+    if native:
+        groups.append((native_tools.GROUP, native_tools.GROUP_SHORT, native))
     registry = registry_for(user)
     browser = next((e["server"] for e in registry.values()
                     if e["server"].get("needs_browser")), None)
@@ -5722,7 +5812,8 @@ def _jev_note_server_usage():
     if not ran:
         return
     registry = registry_for(_tools_user())
-    servers = {f"mcp:{registry[n]['server'].get('name') or 'mcp'}" for n in ran if n in registry}
+    servers = {f"mcp:{registry[n]['server'].get('name') or 'mcp'}" for n in ran
+               if n in registry and n not in native_tools.NATIVE}
     if "request_sign_in" in ran:
         servers |= {f"mcp:{e['server'].get('name')}" for e in registry.values()
                     if e["server"].get("needs_browser")}
@@ -5748,7 +5839,7 @@ def _jev_note_server_usage():
 def _jev_tool_choices(groups):
     """[(name, group, description)] — every tool Jev is asked about."""
     return [(_tool_name(t), gid, (t.get("function") or {}).get("description") or "")
-            for gid, _short, ts in groups for t in ts
+            for gid, _short, ts in groups if gid != native_tools.GROUP for t in ts
             if _tool_name(t) not in _JEV_ALWAYS]
 
 
@@ -6020,6 +6111,10 @@ def _jev_turn_tools(groups, picked_names, sess):
     sess.turn_withheld = {}
     sess.turn_trimmed = {}
     for gid, short, ts in groups:
+        if gid == native_tools.GROUP:
+            # On every turn: what the agent falls back on when nothing else fits.
+            turn_tools += ts
+            continue
         kept = [t for t in ts if _tool_name(t) in picked_names]
         rest = [t for t in ts if _tool_name(t) not in picked_names
                 and _tool_name(t) not in _JEV_ALWAYS]
@@ -6175,14 +6270,40 @@ def _jev_route(user_input, sess):
 # is confident it did — and sees no sign it's waiting on the user or blocked —
 # the agent gets one gentle nudge and carries on in the same turn, everything
 # it has done still in view. It is a nudge, not an order: the message tells it
-# to say so and stop if it can't. Once per turn at most.
+# to say so and stop if it can't.
+#
+# A reply that gives up ("I can't") gets one of its own, when there's no advisor
+# (src/advisor.py) to look at it: is there a way it hasn't tried? Never after
+# the person or an approval said no.
 
-FOLLOW_THROUGH_MAX = 1
+# Up to this many a turn. Another one only comes after work: a turn that has
+# called no tool since the last nudge has said what it can, and is left alone.
+FOLLOW_THROUGH_MAX = 3
 FOLLOW_THROUGH_NUDGE = (
     "[Automatic follow-through check, not typed by the user] Before you finish: if part of "
     "the request is still undone and you can do it with the tools you have, carry on now, "
     "without redoing what's already done above. If it can't be done, or you need something "
     "from the user, just say so in a sentence.")
+GAVE_UP_NUDGE = (
+    "[Automatic follow-through check, not typed by the user] Before you tell them it can't be done: "
+    "is there a different kind of way you haven't tried with the tools you have (another tool, another "
+    "source, a small program of your own)? If so, try it now, without redoing what's already done "
+    "above. If it needs something from them, isn't allowed, or shouldn't be done, leave it there and "
+    "say so in a sentence.")
+
+
+def _was_refused(messages):
+    """Whether this turn ran into a no: the person's, or an approval's."""
+    for m in reversed(messages):
+        if m.get("role") == "user" and not m.get("auto"):
+            return False
+        if m.get("role") == "tool" and _REFUSED.search(str(m.get("content") or "")[:1500]):
+            return True
+    return False
+
+
+_REFUSED = re.compile(r"the user said no|do(?:n't| not) (?:retry it|try another way)|NOT done|needs? (?:the user's|their) approval",
+                      re.I)
 
 
 def _turn_actions(messages):
@@ -6297,6 +6418,7 @@ def _follow_through(reply):
         return None
     if (not jev.enabled() or cancellation.is_stopped() or not sess.turn_prefix
             or sess.turn_follow_ups >= FOLLOW_THROUGH_MAX or not text
+            or (sess.turn_follow_ups and len(sess.turn_tool_names) <= getattr(sess, "follow_up_at", 0))
             or text.endswith("?") or text.startswith("(No response")):
         return None
     actions, request = _turn_actions(sess.messages)
@@ -6306,8 +6428,12 @@ def _follow_through(reply):
     if str(request or "").startswith(PING_PREFIX):
         return None
     try:
-        return jev.follow_through(request, actions, text,
-                                  review=advisor.can_call(sess, _tools_user()))
+        advised = advisor.can_call(sess, _tools_user())
+        follow = jev.follow_through(request, actions, text, review=advised)
+        if (follow and not follow["nudge"] and follow.get("gave_up") and not advised
+                and not getattr(sess, "gave_up_nudged", False) and not _was_refused(sess.messages)):
+            follow = {**follow, "nudge": True, "kind": "gave_up"}
+        return follow
     except Exception:
         logger.exception("Follow-through check failed")
         return None
@@ -6526,7 +6652,7 @@ def agent_stream(user_input=None, system_input=None, tool_input=None, tool_id=No
                 check_tools = (build_search_tools() + build_context_tools()
                                + build_time_tools())
                 if tool_mode == 'search+mcp':
-                    check_tools += mcp_tools_for(_tools_user())
+                    check_tools += native_tools_for(_tools_user()) + mcp_tools_for(_tools_user())
             elif tool_mode in ('file', 'file+mcp'):
                 # Memory tools ride along here too: these are the tags (Memory,
                 # Smalltalk) most likely to turn up something worth remembering,
@@ -6547,7 +6673,7 @@ def agent_stream(user_input=None, system_input=None, tool_input=None, tool_id=No
                     # earned. Smalltalk and Control genuinely need nothing, and
                     # stay as cheap as they were.
                     check_tools += build_search_tools()
-                    check_tools += mcp_tools_for(_tools_user())
+                    check_tools += native_tools_for(_tools_user()) + mcp_tools_for(_tools_user())
             check_tools = _apply_depth_limit(check_tools, sess)
             _pin_turn_prefix(window_start, check_tools, lean_start)
     elif system_input:
@@ -7282,7 +7408,11 @@ def agent_stream(user_input=None, system_input=None, tool_input=None, tool_id=No
             yield {"type": "token", "text": offer_hold.release()}
     if follow and follow["nudge"]:
         sess.turn_follow_ups += 1
-        agent_messages.append({"role": "user", "content": FOLLOW_THROUGH_NUDGE, "auto": True,
+        sess.follow_up_at = len(sess.turn_tool_names)
+        gave_up = follow.get("kind") == "gave_up"
+        sess.gave_up_nudged = sess.gave_up_nudged or gave_up
+        agent_messages.append({"role": "user", "content": GAVE_UP_NUDGE if gave_up else FOLLOW_THROUGH_NUDGE,
+                               "auto": True,
                                "ts": datetime.now().strftime(PING_TIME_FORMAT)})
         logger.info("Follow-through: reply looked unfinished (%s); nudging once", follow)
         if unsent:
