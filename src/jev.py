@@ -453,6 +453,11 @@ BLOCKED_CEILING = 0.2
 # How sure Jev must be that a reply gives up ("cant") for it to be asked, once,
 # whether there's a way it hasn't tried (the same bar as the advisor's).
 GAVE_UP_THRESHOLD = 0.7
+# The same when Jev is torn between "can't" and "stopped partway": together this
+# sure, and neither a finished answer nor a question to the person. "It came
+# back empty, so I can't say" read as 0.5 can't and 0.3 partway, and nobody
+# looked at it. 3 more of 220 past replies.
+UNFINISHED_THRESHOLD, UNFINISHED_DONE, UNFINISHED_ASKING = 0.7, 0.3, 0.1
 REPLY_CLIP = 1500
 ACTIONS_SHOWN = 25
 
@@ -472,6 +477,44 @@ FOLLOW_CRITERIA = {
 # that a careful reviewer would find a real problem with the turn, at or above
 # which the advisor is called in.
 REVIEW_THRESHOLD = 0.7
+
+
+# How sure Jev must be that a turn is stuck before the advisor (src/advisor.py)
+# is called in, and how much of the turn it reads, the newest end of it.
+STUCK_THRESHOLD = 0.7
+STUCK_CLIP = 9000
+
+
+def stuck(turn):
+    """Is a turn under way stuck? `turn` is advisor.digest's account of it.
+    True or False, or None when Jev isn't available."""
+    if not enabled():
+        return None
+    answers = ask(turn if len(turn) <= STUCK_CLIP else "…" + turn[-STUCK_CLIP:], {"stuck": {
+        "type": "noul",
+        "instructions": "An assistant is partway through a job; its steps and their results are listed in order. "
+                        "Is it stuck right now: its latest tries at one and the same thing, though done in "
+                        "different ways, keep ending in the same failure or the same empty result? Not stuck "
+                        "if each failure was a new problem met after getting past the one before, or if its "
+                        "latest steps worked."}})
+    p = _p(answers or {}, "stuck")
+    if p is None:
+        return None
+    logger.info("Stuck check: %.2f", p)
+    return p >= STUCK_THRESHOLD
+
+
+def gave_up(follow):
+    """Whether a reply check ({"status", "shares"}) says the reply gives up."""
+    if not follow or follow.get("status") != "cant":
+        return False
+    shares = follow.get("shares") or {}
+    try:
+        cant, partway, done, asking = (float(shares.get(k) or 0) for k in ("cant", "partway", "done", "needs_user"))
+    except (TypeError, ValueError):
+        return False
+    return cant >= GAVE_UP_THRESHOLD or (
+        cant + partway >= UNFINISHED_THRESHOLD and done <= UNFINISHED_DONE and asking <= UNFINISHED_ASKING)
 
 
 def follow_through(request, actions, reply, review=False):
@@ -516,7 +559,7 @@ def follow_through(request, actions, reply, review=False):
         and blocked < BLOCKED_CEILING
     out = {"status": status, "shares": {k: round(v, 2) for k, v in shares.items()},
            "promise": round(promise, 2), "nudge": bool(nudge), "ms": ms}
-    if status == "cant" and shares.get("cant", 0.0) >= GAVE_UP_THRESHOLD:
+    if gave_up(out):
         out["gave_up"] = True
     if review:
         p = _p(answers, "review") or 0.0

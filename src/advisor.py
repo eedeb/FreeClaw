@@ -10,8 +10,12 @@ own tools, under the same approvals as everything else it does.
 
 It is called:
 
-  * **in trouble, mid-turn** (`trouble()`): a call held back as a loop, a
-    third failed tool result, or the turn passing STEP_TRIGGER tool calls.
+  * **in trouble, mid-turn** (`note_tool()`): a call held back as a loop, or
+    the turn being stuck. From the third failed tool result, and every
+    STEP_EVERY calls of a long turn, Jev is asked whether it is (jev.stuck):
+    different tries at one thing ending the same way. Failures it's getting
+    past, each a new one, are ordinary work and bring nobody. With no Jev,
+    the third failure or STEP_TRIGGER calls is enough, as it was.
     The advice rides on the tool result the agent reads next.
   * **after the reply** (`after_reply()`): when the reply check (src/jev.py
     follow_through) says a reviewer would likely find a problem or is sure the
@@ -58,7 +62,7 @@ TURN_MAX = 1            # advisor calls a turn
 LOOP_EXTRA = 1          # one more when the trouble was a loop
 FAIL_TRIGGER = 3        # failed tool results in a turn that call it in
 STEP_TRIGGER = 25       # tool calls in a turn that call it in
-CANT_THRESHOLD = 0.7    # the reply check's certainty a reply gives up ("cant") that calls it in
+STEP_FIRST, STEP_EVERY = 15, 10     # with Jev: the calls after which it's asked whether the turn is stuck
 CHECKUP_EVERY = 20 * 3600
 STATE_FILE = ".advisor.json"
 
@@ -202,7 +206,7 @@ def _turn(sess):
     held = getattr(sess, "_advisor_turn", None)
     if held is None or held[0] is not record:
         held = (record, {"calls": 0, "fails": 0, "loop": False, "steps": 0, "held": 0,
-                         "trouble_seen": False, "results": []})
+                         "trouble_seen": False, "moving": False, "results": []})
         sess._advisor_turn = held
     return held[1]
 
@@ -257,22 +261,25 @@ def note_tool(sess, name, result, held_back=None):
         if held_back == "identical_repeat" or state["held"] >= 2:
             if state["loop"]:
                 return None
-            state["loop"] = True
+            state["loop"], state["moving"] = True, False
             return "the agent kept repeating a tool call after being held back"
         return None
+    import src.jev as jev
+    judged = jev.enabled()               # mid_turn asks it, so these may come round again
     if name != TOOL_NAME and failed(result):
         state["fails"] += 1
-        if state["fails"] == FAIL_TRIGGER:
-            return f"{FAIL_TRIGGER} tool steps failed this turn"
-    if state["steps"] == STEP_TRIGGER:
-        return f"the turn passed {STEP_TRIGGER} tool calls"
+        if state["fails"] == FAIL_TRIGGER or (judged and state["fails"] > FAIL_TRIGGER):
+            return f"{state['fails']} tool steps failed this turn"
+    if (state["steps"] >= STEP_FIRST and (state["steps"] - STEP_FIRST) % STEP_EVERY == 0) if judged \
+            else state["steps"] == STEP_TRIGGER:
+        return f"the turn passed {state['steps']} tool calls"
     return None
 
 
 def had_trouble(sess):
     state = _turn(sess)
     return (state["loop"] or state["fails"] >= FAIL_TRIGGER or state["steps"] >= STEP_TRIGGER) \
-        and not state["trouble_seen"]
+        and not state["trouble_seen"] and not state["moving"]
 
 
 # ── the digest ──────────────────────────────────────────────
@@ -516,6 +523,16 @@ def mid_turn(sess, user, messages, trouble, latest=None):
     `latest` is (call id, that result): it isn't among `messages` yet."""
     if not can_call(sess, user):
         return None
+    state = _turn(sess)
+    if not state["loop"]:
+        import src.jev as jev
+        stuck = jev.stuck(digest(messages, latest=latest))
+        # None: Jev couldn't say, so the count decides, once.
+        if stuck is not None:
+            state["moving"] = not stuck
+            if not stuck:
+                return None
+            trouble = "different tries at the same thing keep ending the same way (" + trouble + ")"
     out = _review(sess, user, "trouble", messages, trouble=trouble, latest=latest,
                   stuck=_turn(sess)["loop"] or _turn(sess)["fails"] >= FAIL_TRIGGER)
     if not out or out["verdict"] != "fix":
@@ -565,13 +582,9 @@ def after_reply(sess, user, messages, reply, follow):
 
 
 def gave_up(follow):
-    """The reply check is sure the reply gives up on the request."""
-    if not follow or follow.get("status") != "cant":
-        return False
-    try:
-        return float((follow.get("shares") or {}).get("cant", 0.0)) >= CANT_THRESHOLD
-    except (TypeError, ValueError):
-        return False
+    """The reply check says the reply gives up on the request (jev.gave_up)."""
+    import src.jev as jev
+    return jev.gave_up(follow)
 
 
 def results(sess):

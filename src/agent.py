@@ -2425,7 +2425,15 @@ def _stable_prefix(content):
     a provider's prefix cache needs."""
     sess = _sess()
     instructions, snapshot = _split_system(content)
-    current = _session_instructions(sess)
+    # Compared, and sent, without trailing whitespace, as _split_system gives
+    # the saved ones: a host's or an app's paragraph ending in a newline made
+    # them differ on every request, so memory was re-read mid-turn and a note
+    # saved halfway had the whole conversation paid for again.
+    current = _session_instructions(sess).rstrip()
+    # And whatever they'd say now, a turn under way keeps what it began with:
+    # what changed is there from the next message.
+    if snapshot is not None and sess.turn_prefix:
+        return content.partition(_VOLATILE_HEADER)[0]
     # Routing switched on or off since the snapshot was taken: the two lay
     # memory out differently (see _context_block), so it's re-read too.
     if (snapshot is None or instructions != current
@@ -4562,6 +4570,37 @@ def _without_label(contents, old_str, new_str):
     return old_str[label.end():], new_str[same.end():] if same else new_str
 
 
+EDITS_KEPT = 20
+
+
+def _note_edit(sess, filename, old_str, new_str):
+    """Remember an edit this turn made, for _already_edited."""
+    made = getattr(sess, "turn_edits", None)
+    if made is None:
+        made = sess.turn_edits = []
+    made.append((filename.lower(), str(old_str), str(new_str)))
+    del made[:-EDITS_KEPT]
+
+
+def _already_edited(sess, filename, contents, old_str):
+    """edit_file's answer when old_str is gone because this turn's own earlier
+    edit replaced it, or "". What the model was shown (its memory in the
+    prompt, a file it read) still has the old text, so "not found" read as an
+    edit that hadn't worked: one was sent ten more times in a row."""
+    want = " ".join(str(old_str or "").split())
+    for name, old, new in reversed(getattr(sess, "turn_edits", None) or []):
+        was = " ".join(old.split())
+        if name != filename.lower() or not want or not (want in was or was in want):
+            continue
+        if new.strip() and new not in contents:
+            continue                     # changed again since: a later edit, or _edit_miss, says how it reads
+        now = f"It reads now:\n{new[:EDIT_MISS_LINE]}" if new.strip() else "That text was removed."
+        return (f"Already done: you replaced that text in {filename} earlier this turn, and the change was saved. "
+                f"{now}\nNothing was changed just now. If that says what it should, go on; to change it "
+                "further, use this text as old_str.")
+    return ""
+
+
 def _edit_miss(filename, contents, old_str):
     """edit_file's answer when old_str isn't in the file: nothing changed, and
     what the file has now where old_str's start is (it may have been edited
@@ -4981,11 +5020,19 @@ def _run_tool(command_name, args_dict, bash_approved=False):
         filename, error = _filename_arg(args_dict, root=static_dir)
         if error:
             return error
-        code = _code_file_call(command_name, args_dict, filename)
-        if code is not None:
-            return code
         old_str = args_dict.get('old_str')
         new_str = args_dict.get('new_str')
+        code = _code_file_call(command_name, args_dict, filename)
+        if code is not None:
+            if str(code).startswith("Edited "):
+                _note_edit(sess, filename, old_str, new_str)
+            elif "old not found in " in str(code)[:200]:
+                try:
+                    with open(static_dir + filename, "r", encoding="utf-8") as f:
+                        return _already_edited(sess, filename, f.read(), old_str) or code
+                except (OSError, UnicodeDecodeError):
+                    pass
+            return code
         try:
             with open(static_dir + filename, "r", encoding="utf-8") as f:
                 contents = f.read()
@@ -4998,15 +5045,18 @@ def _run_tool(command_name, args_dict, bash_approved=False):
         if old_str not in contents and filename.lower() == "context.md":
             old_str, new_str = _without_label(contents, old_str, new_str)
         if old_str not in contents:
-            return _edit_miss(filename, contents, old_str)
+            return _already_edited(sess, filename, contents, old_str) or _edit_miss(filename, contents, old_str)
         updated = contents.replace(old_str, new_str, -1 if args_dict.get('all') else 1)
+        _note_edit(sess, filename, old_str, new_str)
         with open(static_dir + filename, "w", encoding="utf-8") as f:
             f.write(updated)
         if filename.lower() == "context.md":
             # The snapshot in the prompt still shows the old line, and the echo
             # only knows about additions — re-read the file next turn.
             sess.context_dirty = True
-            return "context.md edited. Your memory in the prompt updates from next turn."
+            sess.edit_context_writes(old_str, new_str)
+            return ("context.md edited: the change is saved. Your memory above still shows the old text until "
+                    "their next message.")
         return "File edited successfully."
     if command_name == 'add_ping':
         # Looked up at call time, so a wrapper installed over schedule_ping
@@ -6514,6 +6564,9 @@ def agent_stream(user_input=None, system_input=None, tool_input=None, tool_id=No
     """
     sess = _sess()
     agent_messages = sess.messages
+    if tool_input is None and not resume:
+        # A new turn, whatever became of the last one: its instructions are today's.
+        _clear_turn_prefix()
     _refresh_volatile()
     # Default model id — any provider with its own model set overrides it.
     model = DEFAULT_MODEL
