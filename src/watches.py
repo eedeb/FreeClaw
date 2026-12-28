@@ -572,6 +572,12 @@ def check(user, wid):
     return "woke" if woke else "quiet"
 
 
+class JustHappened(str):
+    """A wake about something that has only now happened. Not a note the agent
+    left itself earlier, so its turn isn't told to look everything up again
+    (Flask/main.py _deliver_pings). For hosts that add wakes of their own."""
+
+
 def take_wakes(user):
     """What the agent is to be woken for, taken out of the file."""
     path = path_for(user)
