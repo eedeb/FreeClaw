@@ -160,7 +160,8 @@ def run(goal, step, type_text, cancelled, max_steps=DEFAULT_STEPS, look=None):
             hit = raw_step({"action": "probe", "x": x, "y": y})
         except Exception:                                    # noqa: BLE001
             return None
-        if any(jev.RISKY_CONTROL.search(hit.get(k) or "") for k in ("text", "form")):
+        if (any(jev.RISKY_CONTROL.search(hit.get(k) or "") for k in ("text", "form"))
+                or jev.changes_access(hit.get("text"), page.get("url"), page.get("title"))):
             log[-1]["refused"] = (hit.get("text") or "")[:40]
             return None
         looked.add(key)
