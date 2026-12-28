@@ -4551,6 +4551,17 @@ def _hand_over_page(result, reason):
 EDIT_MISS_LINE = 2000
 
 
+def _without_label(contents, old_str, new_str):
+    """An edit of context.md with the "[Section] " that search_context puts in
+    front of an entry it found, taken off both sides: it's how the entry was
+    shown, and never part of the file."""
+    label = re.match(r"\s*(?:[-*]\s*)?\[([^\]\n]{1,80})\]\s*", str(old_str or ""))
+    if not label or _find_header(_split_context(contents)[1], label.group(1), fuzzy=False) == -1:
+        return old_str, new_str
+    same = re.match(r"\s*(?:[-*]\s*)?\[" + re.escape(label.group(1)) + r"\]\s*", str(new_str or ""))
+    return old_str[label.end():], new_str[same.end():] if same else new_str
+
+
 def _edit_miss(filename, contents, old_str):
     """edit_file's answer when old_str isn't in the file: nothing changed, and
     what the file has now where old_str's start is (it may have been edited
@@ -4984,6 +4995,8 @@ def _run_tool(command_name, args_dict, bash_approved=False):
         # than letting the model retry the same failing call.
         if not contents.strip():
             return "File is empty — use create_file to write its first contents."
+        if old_str not in contents and filename.lower() == "context.md":
+            old_str, new_str = _without_label(contents, old_str, new_str)
         if old_str not in contents:
             return _edit_miss(filename, contents, old_str)
         updated = contents.replace(old_str, new_str, -1 if args_dict.get('all') else 1)

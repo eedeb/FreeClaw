@@ -69,6 +69,13 @@ class TestNotes(unittest.TestCase):
         self.assertIn("NOW THIS", out)
         self.assertLess(len(out), 2300)
 
+    def test_an_edit_may_carry_the_label_search_puts_on(self):
+        text = "## Projects\n- Bike: wheel fixed.\n"
+        got = self.agent._without_label(text, "[Projects] Bike: wheel fixed.", "[Projects] Bike: done.")
+        self.assertEqual(got, ("Bike: wheel fixed.", "Bike: done."))
+        # Not a section's name: theirs, and left alone.
+        self.assertEqual(self.agent._without_label(text, "[x] Bike", "y"), ("[x] Bike", "y"))
+
     def test_a_section_is_found_by_whole_words(self):
         find = self.agent._find_header
         sections = [("Work", []), ("Current Projects", [])]

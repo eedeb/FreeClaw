@@ -536,6 +536,36 @@ RISKY_CONTROL = re.compile(
     r"delete|remove account|close account|send|unsubscribe|subscribe|transfer|donate|"
     r"book now|reserve now|sign out|log ?out)\b", re.I)
 
+# Pages where who or what may get in is set (access rules, keys, members,
+# security settings): an address that is somebody's settings or admin side,
+# and what's set there. Both, so a shop's security cameras aren't one. Then
+# the controls that put a change there into effect.
+SETTINGS_PLACE = re.compile(r"\b(admin|console|settings?|dashboard|accounts?|manage|management|preferences|config)\b", re.I)
+ACCESS_PAGE = re.compile(
+    r"\b(acls?|access|iam|firewall|polic(y|ies)|security|permissions?|keys?|tokens?|credentials|members?|"
+    r"collaborators|sharing|2fa|mfa|two[-_ ]factor|passwords?|roles?|oauth|webhooks?)\b", re.I)
+ACCESS_CONTROL = re.compile(
+    r"\b(save|apply|confirm|update|submit|allow|grant|approve|authorize|add|create|generate|invite|share|enable|"
+    r"disable|turn (on|off)|activate|remove|revoke|delete|reset|done|yes)\b", re.I)
+
+
+def changes_access(text, url="", title=""):
+    """Whether pressing `text` on this page could change who or what gets in.
+    By its words only: a caller that can ask does."""
+    # The address without its query: a search for "security" isn't a security page.
+    where = re.sub(r"[/_.:]+", " ", re.split(r"[?#]", str(url or ""), maxsplit=1)[0])
+    return bool(SETTINGS_PLACE.search(where) and ACCESS_PAGE.search(where + " " + str(title or ""))
+                and ACCESS_CONTROL.search(str(text or "")))
+
+
+def _off_limits(e, page):
+    """A control the fast loop never presses on this page."""
+    text = e.get("text") or ""
+    return bool(RISKY_CONTROL.search(text)
+                or (e.get("kind") not in ("text field", "searchbox", "textbox")
+                    and changes_access(text, page.get("url"), page.get("title"))))
+
+
 STEP_DONE_THRESHOLD = 0.7
 STEP_MIN_CONFIDENCE = 0.35
 STEP_DONE_PICK = 0.6
@@ -600,7 +630,7 @@ def browser_step(goal, page, done_so_far, can_go_back=True, avoid=()):
         # the one picked. Offering only what's on screen made a "4 stars &
         # up" filter further down the column invisible, and Jev settled for
         # "sort by reviews", the nearest thing it could see.
-        if e.get("disabled") or RISKY_CONTROL.search(e.get("text") or ""):
+        if e.get("disabled") or _off_limits(e, page):
             continue
         if e.get("options"):
             # A dropdown is a choice of its options, each its own move.
@@ -621,7 +651,7 @@ def browser_step(goal, page, done_so_far, can_go_back=True, avoid=()):
     # them in the state as well sent every label twice. What the state still
     # names is what can't be picked, so Jev knows it exists and can stop.
     off_limits = [one_line(e.get("text"), 40) for e in elements
-                  if RISKY_CONTROL.search(e.get("text") or "")][:12]
+                  if _off_limits(e, page)][:12]
     settings = [f'{one_line(e.get("text"), 30)} = "{one_line(e["value"], 40)}"'
                 for e in elements if e.get("value")][:8]
     settings += [f'{one_line(e.get("text"), 40)} (checked)' for e in elements if e.get("checked")][:8]
@@ -635,7 +665,7 @@ def browser_step(goal, page, done_so_far, can_go_back=True, avoid=()):
         # the controls listed only as options this was the missing piece for
         # "is the GOAL met?": "Sort by: Featured" means not yet.
         "CURRENT SETTINGS: " + ("; ".join(settings) or "none"),
-        "NOT ALLOWED HERE (purchases, messages, deletion): " + ("; ".join(off_limits) or "none"),
+        "NOT ALLOWED HERE (purchases, messages, deletion, changing who has access): " + ("; ".join(off_limits) or "none"),
     ])
     questions = {
         "next": {"type": "choice",

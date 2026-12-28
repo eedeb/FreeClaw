@@ -2365,7 +2365,7 @@ class Tools:
             # the same never-press rules as its picks from the control list.
             x, y = self._xy(x, y)
             hit = await page.evaluate(_PROBE_JS, [x, y])
-            return [{"type": "text", "text": json.dumps(hit or {})}]
+            return [{"type": "text", "text": json.dumps({**(hit or {}), "url": page.url, "title": await page.title()})}]
         url_before = page.url
         what = str(label or "")[:40]
         stale = False
