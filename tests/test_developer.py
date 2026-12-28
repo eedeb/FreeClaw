@@ -282,7 +282,7 @@ class TestWriteEdit(Workspace):
 
     def test_edit_empty_old(self):
         self.put("m.py", "x")
-        self.assertIn("use write", self.error("edit", path="m.py", old="", new="y"))
+        self.assertIn("use create_file", self.error("edit", path="m.py", old="", new="y"))
 
     def test_edit_keeps_crlf(self):
         path = self.put("w.txt", "")
@@ -714,7 +714,7 @@ class TestApprovalGate(unittest.TestCase):
             self.assertEqual(self.agent._run_tool("mcp_developer_read", {"path": "a"}), "ran")
 
     def test_instructions_mention_developer_only_when_on(self):
-        self.assertIn("edit (exact replacement)", self.agent._instructions(coding=True))
+        self.assertIn("Change code with apply_patch", self.agent._instructions(coding=True))
         self.assertNotIn("Developer workspace", self.agent._instructions())
 
 

@@ -176,6 +176,8 @@ class Session:
         # with whether it consulted a source or answered from weights alone.
         self.turn_tool_names = []
         self.turn_follow_ups = 0
+        self.follow_up_at = 0
+        self.gave_up_nudged = False
         self.turn_plan = []
 
         # Both default to the safe answer, so a turn that never called
@@ -219,6 +221,8 @@ class Session:
         self.turn_tool_names = []
         # Follow-through nudges given this turn (agent._follow_through).
         self.turn_follow_ups = 0
+        self.follow_up_at = 0
+        self.gave_up_nudged = False
         # The plan tool's checklist (agent.update_plan), for this turn only.
         self.turn_plan = []
 

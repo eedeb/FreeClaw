@@ -58,7 +58,7 @@ class TestInstructions(unittest.TestCase):
     def test_code_as_the_way_out_always(self):
         for repos in (False, True):
             text = agent._instructions(coding=True, repos=repos)
-            self.assertIn("Code is also how you solve what no tool does", text)
+            self.assertIn("when none of your tools does what's asked", text)
             self.assertIn("Usage:", text)
 
     def test_git_only_with_repos(self):

@@ -644,7 +644,7 @@ PAGE = r"""<!doctype html>
     if (/ping|remind|schedule|routine/.test(n)) return "reminder";
     if (/file/.test(n)) return "files";
     if (n === "generate_image") return "image";
-    if (n.startsWith("mcp_developer_")) return "code";
+    if (n.startsWith("mcp_developer_") || /^(run|start_job|check_job|stop_job|apply_patch|search_files|find_definition|project_overview|outline_code|preview_site|test_page)$/.test(n)) return "code";
     if (n.startsWith("mcp_composio_") || m === "composio") return "apps";
     return "start";
   }
@@ -809,7 +809,7 @@ PAGE = r"""<!doctype html>
     if (/ping/.test(n)) return "⏰ Setting a reminder";
     if (/mail|gmail/.test(n + " " + (mcp || ""))) return "✉️ Checking email";
     if (/calendar/.test(n)) return "📅 Checking your calendar";
-    if (n.startsWith("mcp_developer_")) return "🛠️ Working on code";
+    if (n.startsWith("mcp_developer_") || /^(run|start_job|check_job|stop_job|apply_patch|search_files|find_definition|project_overview|outline_code|preview_site|test_page)$/.test(n)) return "🛠️ Working on code";
     if (n === "generate_image") return "🎨 Making an image";
     if (n.startsWith("mcp_composio_")) return "🧩 Using your apps";
     return "⚙️ Working";
