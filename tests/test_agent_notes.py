@@ -59,6 +59,24 @@ class TestNotes(unittest.TestCase):
         self.assertIn("search_context", miss("context.md", text, "Gone sentence that was removed."))
         self.assertIn("read_file", miss("notes.txt", text, "Gone sentence that was removed."))
 
+    def test_edit_miss_shows_enough_to_copy(self):
+        miss = self.agent._edit_miss
+        line = "- Bike repair: the front wheel is fixed. " + "The chain came on Monday. " * 30 + "Next: brakes."
+        self.assertIn(line, miss("context.md", f"## Projects\n{line}\n", "- Bike repair: the front wheel is bent."))
+        # Too long to show whole: the part where they differ is what's shown.
+        long = "- Bike repair: " + "a b c d " * 500 + "NOW THIS " + "e f g h " * 500
+        out = miss("context.md", f"## Projects\n{long}\n", "- Bike repair: " + "a b c d " * 500 + "once that")
+        self.assertIn("NOW THIS", out)
+        self.assertLess(len(out), 2300)
+
+    def test_a_section_is_found_by_whole_words(self):
+        find = self.agent._find_header
+        sections = [("Work", []), ("Current Projects", [])]
+        self.assertEqual(find(sections, "home network setup"), -1)
+        self.assertEqual(find(sections, "work schedule"), 0)
+        self.assertEqual(find(sections, "Projects"), 1)
+        self.assertEqual(find(sections, "project"), 1)
+
 
 if __name__ == "__main__":
     unittest.main()
