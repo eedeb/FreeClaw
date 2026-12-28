@@ -216,6 +216,8 @@ class Session:
         # (name, argument signature) -> [result hash, times in a row it gave
         # it] for every call this turn (agent._same_answer_again).
         self.turn_answers = {}
+        # (file, old text, new text) of each edit made this turn (agent._already_edited).
+        self.turn_edits = []
         # This turn's undo record (src/undo.py), made with its first file change.
         self.turn_undo = None
         self.turn_tool_names = []
@@ -303,6 +305,22 @@ class Session:
                                if not (h == header and e == entry)]
         self.context_writes.append((header, entry))
         del self.context_writes[:-self.MAX_ECHOED_WRITES]
+
+    def edit_context_writes(self, old, new):
+        """A note saved this conversation was corrected in context.md: its echo
+        says the same. It went on showing the old wording, as current, for the
+        rest of the conversation. One emptied by the edit is dropped."""
+        flat = lambda t: " ".join(str(t or "").split()).lstrip("-*").strip()
+        old, new = flat(old), flat(new)
+        if not old:
+            return
+        kept = []
+        for header, entry in self.context_writes:
+            if old in entry:
+                entry = " ".join(entry.replace(old, new).split())
+            if entry:
+                kept.append((header, entry))
+        self.context_writes = kept
 
     def clear_context_writes(self):
         self.context_writes = []
