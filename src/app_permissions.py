@@ -444,6 +444,13 @@ def install(agent, approvals, held=None, user_dir_of=None, log=None):
             return False
         return True
 
+    def unanswered(decision):
+        """Whether the card closed with nobody answering it: time ran out, or
+        they left the page. That's no "no": the step waits for them."""
+        if decision == getattr(approvals, "_DECISION_ABANDONED", "abandoned"):
+            return not approvals.is_interactive()            # Stop abandons it too, and that is a "no"
+        return decision == getattr(approvals, "_DECISION_TIMEOUT", "timeout")
+
     def required_of(name):
         """The tool's required arguments, from the schema the model was given."""
         try:
@@ -570,8 +577,11 @@ def install(agent, approvals, held=None, user_dir_of=None, log=None):
         ok = approvals.was_approved(decision)
         yield {"type": "approval_resolved", "id": req.id, "decision": decision, "approved": ok}
         if not ok:
-            reason = "timeout" if decision == getattr(approvals, "_DECISION_TIMEOUT", "timeout") else "deny"
-            args[REFUSED] = refusal(reason, actions, getattr(req, "feedback", "") or "")
+            late = unanswered(decision)
+            if late and hold("action", _labels(actions), "\n".join(a["detail"] for a in actions if a["detail"])):
+                args[REFUSED] = held.held_text(_labels(actions))
+            else:
+                args[REFUSED] = refusal("timeout" if late else "deny", actions, getattr(req, "feedback", "") or "")
         log(f"{'approved' if ok else decision}: {_labels(actions)}")
 
     @functools.wraps(stream)
