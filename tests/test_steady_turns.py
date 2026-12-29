@@ -180,6 +180,12 @@ class TestStuck(Base):
     def test_a_no_from_the_person_is_never_pushed_past(self):
         self.assertEqual(self.give_up("This was NOT done: the user said no to this approval."), [])
 
+    def test_a_date_mentioned_gets_an_offer_not_a_reminder(self):
+        with open(self.advisor.__file__.replace("advisor.py", "agent.py"), encoding="utf-8") as f:
+            text = " ".join(f.read().split())
+        self.assertIn("Don't schedule a reminder they didn't ask for", text)
+        self.assertNotIn("add_ping a reminder early enough", text)
+
     def test_without_jev_the_count_decides(self):
         asked, _, _ = self.turn(["Error: x"] * 5, [], jev_on=False)
         self.assertEqual(len(asked), 1)
