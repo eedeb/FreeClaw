@@ -144,6 +144,48 @@ class TestStuck(Base):
         asked, questions, _ = self.turn(["ok"] * 36, [False, True])
         self.assertEqual((len(asked), len(questions)), (1, 2))
 
+    def test_a_busy_turn_going_the_long_way_is_told_early(self):
+        asked, questions, _ = self.turn(["ok"] * 12, ["", "astray"])
+        self.assertEqual((len(asked), len(questions)), (1, 2))
+        self.assertIn("hasn't gone to the thing itself", asked[0])
+
+    def test_an_early_look_with_no_answer_brings_nobody(self):
+        messages = [{"role": "system", "content": "s"}, {"role": "user", "content": "do it"}]
+        with mock.patch.dict(os.environ, {"FC_ADVISOR": "1"}), \
+                mock.patch.object(self.jev, "enabled", lambda: True), \
+                mock.patch.object(self.jev, "stuck", lambda t: None), \
+                mock.patch.object(self.advisor, "call", side_effect=AssertionError("called")):
+            why = [self.advisor.note_tool(self.sess, "run", "ok") for _ in range(5)]
+            self.assertEqual(why[:4], [None] * 4)
+            self.assertIsNone(self.advisor.mid_turn(self.sess, "ann", messages, why[4], latest=("c", "ok")))
+
+    def test_what_jev_reads_and_says_about_a_turn_under_way(self):
+        seen = []
+
+        def says(stuck, long_way, there):
+            return lambda state, questions, **k: seen.append(state) or {
+                "stuck": {"noul": stuck}, "long_way": {"noul": long_way}, "there": {"noul": there}}
+        with mock.patch.object(self.jev, "enabled", lambda: True):
+            for scores, want in (((0.9, 0.9, 0.1), "stuck"), ((0.1, 0.9, 0.1), "astray"),
+                                 ((0.1, 0.9, 0.9), ""), ((0.1, 0.5, 0.1), "")):
+                with mock.patch.object(self.jev, "ask", says(*scores)):
+                    self.assertEqual(self.jev.stuck("REQUEST:\nfind the key\n" + "x" * 30000 + " the newest step"), want)
+            with mock.patch.object(self.jev, "ask", lambda *a, **k: None):
+                self.assertIsNone(self.jev.stuck("x"))
+        self.assertIn("find the key", seen[0])
+        self.assertIn("the newest step", seen[0])
+        self.assertLess(len(seen[0]), self.jev.STUCK_CLIP + 10)
+
+    def test_the_reply_check_reads_what_was_run_whatever_the_tool_calls_it(self):
+        def step(name, args):
+            return {"role": "assistant", "tool_calls": [{"id": "a", "function": {"name": name, "arguments": args}}]}
+        for args, want in (('{"cmd": "ls /srv"}', "ls /srv"), ('{"command": "ls /srv"}', "ls /srv"),
+                           ('{"input": "*** Begin Patch"}', "*** Begin Patch"), ('{"n": 3, "q": "tea"}', "tea"),
+                           ("[]", "run()"), ("{", "run()")):
+            lines, _ = self.agent._turn_actions([{"role": "system", "content": "s"}, {"role": "user", "content": "go"},
+                                                 step("run", args)])
+            self.assertIn(want, lines[0])
+
     def test_a_reply_that_comes_back_without_it_counts_as_giving_up(self):
         def said(empty, status="cant", **shares):
             return self.advisor.gave_up({"status": status, "shares": shares, "empty": empty})
@@ -152,6 +194,9 @@ class TestStuck(Base):
         self.assertTrue(said(0.1, cant=0.8))
         self.assertFalse(said(0.1, status="done", done=0.9))
         self.assertFalse(said(0.99, status="needs_user", needs_user=0.9))     # it's asking them
+        asks = {"status": "needs_user", "shares": {"needs_user": 0.9}}
+        self.assertTrue(self.advisor.gave_up({**asks, "empty": 0.99, "own": 0.6}))    # for what it could get itself
+        self.assertFalse(self.advisor.gave_up({**asks, "empty": 0.1, "own": 0.9}))    # an offer, or a next step
         self.assertFalse(self.advisor.gave_up(None))
 
     def give_up(self, result):
