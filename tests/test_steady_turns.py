@@ -144,12 +144,41 @@ class TestStuck(Base):
         asked, questions, _ = self.turn(["ok"] * 36, [False, True])
         self.assertEqual((len(asked), len(questions)), (1, 2))
 
-    def test_giving_up_counts_when_jev_is_torn(self):
-        said = lambda **s: self.advisor.gave_up({"status": "cant", "shares": s})
-        self.assertTrue(said(cant=0.51, partway=0.35, done=0.13, needs_user=0.01))
-        self.assertTrue(said(cant=0.8))
-        self.assertFalse(said(cant=0.5, partway=0.05, done=0.44, needs_user=0.01))      # it answered
-        self.assertFalse(said(cant=0.45, partway=0.3, done=0.05, needs_user=0.2))       # it's asking them
+    def test_a_reply_that_comes_back_without_it_counts_as_giving_up(self):
+        def said(empty, status="cant", **shares):
+            return self.advisor.gave_up({"status": status, "shares": shares, "empty": empty})
+        self.assertTrue(said(0.99, cant=0.5, partway=0.35))
+        self.assertTrue(said(0.99, status="done", done=0.6, partway=0.3))     # honest, and still without it
+        self.assertTrue(said(0.1, cant=0.8))
+        self.assertFalse(said(0.1, status="done", done=0.9))
+        self.assertFalse(said(0.99, status="needs_user", needs_user=0.9))     # it's asking them
+        self.assertFalse(self.advisor.gave_up(None))
+
+    def give_up(self, result):
+        """The advisor's look at a turn that gave up after `result`."""
+        looks = []
+        real, self.advisor.call = self.advisor.call, lambda user, kind, content, system=None, **k: (
+            looks.append((content, system)) or {"verdict": "fine", "advice": "", "ms": 1, "kind": kind})
+        can, self.advisor.can_call = self.advisor.can_call, lambda *a: True
+        try:
+            messages = [{"role": "system", "content": "s"}, {"role": "user", "content": "find it"},
+                        {"role": "assistant", "content": None, "tool_calls": [
+                            {"id": "a", "function": {"name": "run", "arguments": "{}"}}]},
+                        {"role": "tool", "tool_call_id": "a", "content": result}]
+            sess = type("S", (), {"messages": messages, "turn_tool_names": ["run"]})()
+            self.advisor.after_reply(sess, "u", messages, "It came back empty.",
+                                     {"status": "done", "shares": {"done": 0.6}, "empty": 0.99, "advisor": False})
+        finally:
+            self.advisor.call, self.advisor.can_call = real, can
+        return looks
+
+    def test_giving_up_is_asked_what_is_left_to_try(self):
+        (content, system), = self.give_up("exit 0\n[]")
+        self.assertIs(system, self.advisor.GIVE_UP_PROMPT)
+        self.assertIn("It came back empty.", content)
+
+    def test_a_no_from_the_person_is_never_pushed_past(self):
+        self.assertEqual(self.give_up("This was NOT done: the user said no to this approval."), [])
 
     def test_without_jev_the_count_decides(self):
         asked, _, _ = self.turn(["Error: x"] * 5, [], jev_on=False)

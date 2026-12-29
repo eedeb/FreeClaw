@@ -161,7 +161,7 @@ class TestTriggers(Base):
             follow={"nudge": False, "status": "cant", "shares": {"cant": 0.9}, "advisor": False},
             verdicts=[fix])
         self.assertEqual([k for k, _ in asked], ["reply"])
-        self.assertIn("can't do this", asked[0][1])
+        self.assertIn("I can't upload that.", asked[0][1])
         self.assertIn("TOOLS IT HAD:", asked[0][1])
         self.assertIn("- read_file:", asked[0][1])
         self.assertNotIn("- ask_advisor:", asked[0][1])

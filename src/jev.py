@@ -453,11 +453,7 @@ BLOCKED_CEILING = 0.2
 # How sure Jev must be that a reply gives up ("cant") for it to be asked, once,
 # whether there's a way it hasn't tried (the same bar as the advisor's).
 GAVE_UP_THRESHOLD = 0.7
-# The same when Jev is torn between "can't" and "stopped partway": together this
-# sure, and neither a finished answer nor a question to the person. "It came
-# back empty, so I can't say" read as 0.5 can't and 0.3 partway, and nobody
-# looked at it. 3 more of 220 past replies.
-UNFINISHED_THRESHOLD, UNFINISHED_DONE, UNFINISHED_ASKING = 0.7, 0.3, 0.1
+EMPTY_THRESHOLD, ASKING_MAX = 0.7, 0.3      # gave_up: sure it came back without it, and isn't asking them
 REPLY_CLIP = 1500
 ACTIONS_SHOWN = 25
 
@@ -505,16 +501,20 @@ def stuck(turn):
 
 
 def gave_up(follow):
-    """Whether a reply check ({"status", "shares"}) says the reply gives up."""
-    if not follow or follow.get("status") != "cant":
-        return False
+    """Whether a reply check says the reply comes back without what was asked
+    for. The status alone misses most of them: "the list came back empty, so I
+    can't say" is honest, and reads as done, partway or can't by turns. So Jev
+    is asked outright ("empty"), and the status only has to not be a question
+    to the person. Whether anything is left to try is the advisor's to say."""
+    follow = follow or {}
     shares = follow.get("shares") or {}
     try:
-        cant, partway, done, asking = (float(shares.get(k) or 0) for k in ("cant", "partway", "done", "needs_user"))
+        cant, asking, empty = float(shares.get("cant") or 0), float(shares.get("needs_user") or 0), \
+            float(follow.get("empty") or 0)
     except (TypeError, ValueError):
         return False
-    return cant >= GAVE_UP_THRESHOLD or (
-        cant + partway >= UNFINISHED_THRESHOLD and done <= UNFINISHED_DONE and asking <= UNFINISHED_ASKING)
+    return (follow.get("status") == "cant" and cant >= GAVE_UP_THRESHOLD) or (
+        empty >= EMPTY_THRESHOLD and asking <= ASKING_MAX)
 
 
 def follow_through(request, actions, reply, review=False):
@@ -537,6 +537,10 @@ def follow_through(request, actions, reply, review=False):
                                     "\"Next, I'll…\", \"Let me…\") that it has not done? Not work it has "
                                     "scheduled for later, handed to a sub-agent, or started (a call placed)."},
     }
+    questions["empty"] = {
+        "type": "noul",
+        "instructions": "Does the REPLY say, in any words, that it doesn't know, couldn't tell, couldn't find "
+                        "or didn't manage what the REQUEST asked for?"}
     if review:
         questions["review"] = {
             "type": "noul",
@@ -559,6 +563,7 @@ def follow_through(request, actions, reply, review=False):
         and blocked < BLOCKED_CEILING
     out = {"status": status, "shares": {k: round(v, 2) for k, v in shares.items()},
            "promise": round(promise, 2), "nudge": bool(nudge), "ms": ms}
+    out["empty"] = round(_p(answers, "empty") or 0.0, 2)
     if gave_up(out):
         out["gave_up"] = True
     if review:
