@@ -6396,8 +6396,11 @@ def _turn_actions(messages):
                 args = json.loads(fn.get("arguments") or "{}")
             except ValueError:
                 args = {}
-            what = next((str(args[k]) for k in ("url", "query", "filename", "command", "text", "header")
-                         if isinstance(args, dict) and args.get(k)), "")
+            args = args if isinstance(args, dict) else {}
+            # A tool's own name for it otherwise ("cmd", "input"): the first
+            # argument with words in it, so no step is listed as a blank.
+            what = next((str(args[k]) for k in ("url", "query", "filename", "command", "cmd", "text", "header")
+                         if args.get(k)), "") or next((v for v in args.values() if isinstance(v, str) and v.strip()), "")
             out.append(f"{fn.get('name')}({jev.one_line(what, 80)}) -> "
                        f"{jev.one_line(results.get(call.get('id'), ''), 80)}")
     return out, (messages[start].get("content") if start else "")

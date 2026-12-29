@@ -454,6 +454,7 @@ BLOCKED_CEILING = 0.2
 # whether there's a way it hasn't tried (the same bar as the advisor's).
 GAVE_UP_THRESHOLD = 0.7
 EMPTY_THRESHOLD, ASKING_MAX = 0.7, 0.3      # gave_up: sure it came back without it, and isn't asking them
+OWN_THRESHOLD = 0.3      # ... or asks for what it could get itself; the advisor decides, so a low bar
 REPLY_CLIP = 1500
 ACTIONS_SHOWN = 25
 
@@ -478,43 +479,73 @@ REVIEW_THRESHOLD = 0.7
 # How sure Jev must be that a turn is stuck before the advisor (src/advisor.py)
 # is called in, and how much of the turn it reads, the newest end of it.
 STUCK_THRESHOLD = 0.7
-STUCK_CLIP = 9000
+STUCK_CLIP, STUCK_HEAD = 9000, 1600
+
+
+# How sure Jev must be that a turn is astray: going the long way round, and not
+# yet at the thing asked about. Measured 2026-12-29 on made-up turns (12 to
+# choose the words, 12 kept back, all right) and 65 points in runs that ended
+# well (none flagged).
+LONG_WAY_THRESHOLD, THERE_MAX = 0.8, 0.4
 
 
 def stuck(turn):
-    """Is a turn under way stuck? `turn` is advisor.digest's account of it.
-    True or False, or None when Jev isn't available."""
+    """Does a turn under way need a second look? `turn` is advisor.digest's
+    account of it. "stuck" (its tries keep failing the same way), "astray"
+    (nothing fails, but it searches around the thing asked about instead of
+    going to it), "" for neither, or None when Jev isn't available."""
     if not enabled():
         return None
-    answers = ask(turn if len(turn) <= STUCK_CLIP else "…" + turn[-STUCK_CLIP:], {"stuck": {
-        "type": "noul",
-        "instructions": "An assistant is partway through a job; its steps and their results are listed in order. "
-                        "Is it stuck right now: its latest tries at one and the same thing, though done in "
-                        "different ways, keep ending in the same failure or the same empty result? Not stuck "
-                        "if each failure was a new problem met after getting past the one before, or if its "
-                        "latest steps worked."}})
-    p = _p(answers or {}, "stuck")
+    if len(turn) > STUCK_CLIP:               # the request is at the top, the newest steps at the end
+        turn = turn[:STUCK_HEAD] + "\n…\n" + turn[-(STUCK_CLIP - STUCK_HEAD):]
+    under_way = "An assistant is partway through a job; its steps and their results are listed in order. "
+    answers = ask(turn, {
+        "stuck": {
+            "type": "noul",
+            "instructions": under_way +
+                            "Is it stuck right now: its latest tries at one and the same thing, though done in "
+                            "different ways, keep ending in the same failure or the same empty result? Not stuck "
+                            "if each failure was a new problem met after getting past the one before, or if its "
+                            "latest steps worked."},
+        "long_way": {
+            "type": "noul",
+            "instructions": under_way +
+                            "Is it going about it the long way round: step after step looking in places that only "
+                            "might mention the answer, when it could go straight to the thing the REQUEST is about "
+                            "and hasn't tried that?"},
+        "there": {
+            "type": "noul",
+            "instructions": under_way +
+                            "Has it yet gone to the thing the REQUEST is about itself (opened it, run it, asked "
+                            "it), or is it well on its way there?"}})
+    p, long_way, there = (_p(answers or {}, k) for k in ("stuck", "long_way", "there"))
     if p is None:
         return None
-    logger.info("Stuck check: %.2f", p)
-    return p >= STUCK_THRESHOLD
+    logger.info("Stuck check: %.2f, long way %s, there %s", p, long_way, there)
+    if p >= STUCK_THRESHOLD:
+        return "stuck"
+    if long_way is not None and there is not None and long_way >= LONG_WAY_THRESHOLD and there <= THERE_MAX:
+        return "astray"
+    return ""
 
 
 def gave_up(follow):
     """Whether a reply check says the reply comes back without what was asked
     for. The status alone misses most of them: "the list came back empty, so I
     can't say" is honest, and reads as done, partway or can't by turns. So Jev
-    is asked outright ("empty"), and the status only has to not be a question
-    to the person. Whether anything is left to try is the advisor's to say."""
+    is asked outright ("empty"). Ending on a question to the person is right
+    when only they can answer it, and a give-up like any other when it asks
+    them for what the agent could find or do itself ("own"). Whether anything
+    is left to try is the advisor's to say."""
     follow = follow or {}
     shares = follow.get("shares") or {}
     try:
-        cant, asking, empty = float(shares.get("cant") or 0), float(shares.get("needs_user") or 0), \
-            float(follow.get("empty") or 0)
+        cant, asking = float(shares.get("cant") or 0), float(shares.get("needs_user") or 0)
+        empty, own = float(follow.get("empty") or 0), float(follow.get("own") or 0)
     except (TypeError, ValueError):
         return False
     return (follow.get("status") == "cant" and cant >= GAVE_UP_THRESHOLD) or (
-        empty >= EMPTY_THRESHOLD and asking <= ASKING_MAX)
+        empty >= EMPTY_THRESHOLD and (asking <= ASKING_MAX or own >= OWN_THRESHOLD))
 
 
 def follow_through(request, actions, reply, review=False):
@@ -542,6 +573,12 @@ def follow_through(request, actions, reply, review=False):
         "instructions": "Does the REPLY say, in any words, that it doesn't know, couldn't tell, couldn't find "
                         "or didn't manage what the REQUEST asked for, or that there is none when the "
                         "REQUEST says there is?"}
+    questions["own"] = {
+        "type": "noul",
+        "instructions": "The REPLY asks the person for something. Is it something the assistant could find out "
+                        "or do itself, with a computer, its files, the web and the tools in the ACTIONS, rather "
+                        "than something only the person has or may decide (a password, a code, permission, a "
+                        "choice, a fact about themselves, switching something on)?"}
     if review:
         questions["review"] = {
             "type": "noul",
@@ -565,6 +602,7 @@ def follow_through(request, actions, reply, review=False):
     out = {"status": status, "shares": {k: round(v, 2) for k, v in shares.items()},
            "promise": round(promise, 2), "nudge": bool(nudge), "ms": ms}
     out["empty"] = round(_p(answers, "empty") or 0.0, 2)
+    out["own"] = round(_p(answers, "own") or 0.0, 2)
     if gave_up(out):
         out["gave_up"] = True
     if review:
