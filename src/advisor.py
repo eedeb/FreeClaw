@@ -14,7 +14,9 @@ It is called:
     the turn being stuck. From the third failed tool result, and every
     STEP_EVERY calls of a long turn, Jev is asked whether it is (jev.stuck):
     different tries at one thing ending the same way. Failures it's getting
-    past, each a new one, are ordinary work and bring nobody. With no Jev,
+    past, each a new one, are ordinary work and bring nobody. From call
+    LOOK_FIRST, every LOOK_EVERY, it's asked with nothing wrong to see: a turn
+    can be busy, fail at nothing and never go to the thing asked about. With no Jev,
     the third failure or STEP_TRIGGER calls is enough, as it was.
     The advice rides on the tool result the agent reads next.
   * **after the reply** (`after_reply()`): when the reply check (src/jev.py
@@ -64,6 +66,8 @@ LOOP_EXTRA = 1          # one more when the trouble was a loop
 FAIL_TRIGGER = 3        # failed tool results in a turn that call it in
 STEP_TRIGGER = 25       # tool calls in a turn that call it in
 STEP_FIRST, STEP_EVERY = 15, 10     # with Jev: the calls after which it's asked whether the turn is stuck
+LOOK_FIRST, LOOK_EVERY = 5, 4       # and sooner, with nothing wrong to see: a turn can be busy and get nowhere
+LOOK = "a look at how the turn is going"
 CHECKUP_EVERY = 20 * 3600
 STATE_FILE = ".advisor.json"
 
@@ -294,6 +298,8 @@ def note_tool(sess, name, result, held_back=None):
     if (state["steps"] >= STEP_FIRST and (state["steps"] - STEP_FIRST) % STEP_EVERY == 0) if judged \
             else state["steps"] == STEP_TRIGGER:
         return f"the turn passed {state['steps']} tool calls"
+    if judged and state["steps"] >= LOOK_FIRST and (state["steps"] - LOOK_FIRST) % LOOK_EVERY == 0:
+        return LOOK
     return None
 
 
@@ -549,12 +555,18 @@ def mid_turn(sess, user, messages, trouble, latest=None):
     if not state["loop"]:
         import src.jev as jev
         stuck = jev.stuck(digest(messages, latest=latest))
-        # None: Jev couldn't say, so the count decides, once.
+        # None: Jev couldn't say, so the count decides, once; a mere look has none.
+        if stuck is None and trouble == LOOK:
+            return None
         if stuck is not None:
-            state["moving"] = not stuck
+            if trouble != LOOK or stuck:
+                state["moving"] = not stuck
             if not stuck:
                 return None
-            trouble = "different tries at the same thing keep ending the same way (" + trouble + ")"
+            why = ("it has been looking in places that might mention the answer, and hasn't gone to the thing "
+                   "itself that the request is about" if stuck == "astray"
+                   else "different tries at the same thing keep ending the same way")
+            trouble = why + ("" if trouble == LOOK else f" ({trouble})")
     out = _review(sess, user, "trouble", messages, trouble=trouble, latest=latest,
                   stuck=_turn(sess)["loop"] or _turn(sess)["fails"] >= FAIL_TRIGGER)
     if not out or out["verdict"] != "fix":
