@@ -43,6 +43,13 @@ window.agentTerminal = (() => {
     return grouped;
   }
 
+  // By every name the tool takes it (_RUN_ALIASES in src/dev_server.py): models differ.
+  function commandOf(args) {
+    const said = args.command || args.cmd || args.bash || args.shell;
+    const line = said || [args.file || args.script, ...[].concat(args.args || [])].filter(Boolean).join(' ');
+    return Array.isArray(line) ? line.join(' ') : String(line);
+  }
+
   function step(node, open) {
     const c = node.fcCall, row = el('div', 't-step');
     if (!c) {                                        // thinking, a note of the advisor's
@@ -50,7 +57,7 @@ window.agentTerminal = (() => {
       return row;
     }
     const args = c.args || {}, shell = isShell(c.name);
-    const line = shell ? '$ ' + (args.command || args.path || args.file || '') : workingOn(c.name, args);
+    const line = shell ? '$ ' + commandOf(args) : workingOn(c.name, args);
     row.append(el('pre', 't-cmd', line));
     if (open) {
       const sent = shell || !Object.keys(args).length ? '' : JSON.stringify(args, null, 1).slice(0, 3000);

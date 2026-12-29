@@ -50,6 +50,12 @@ class TestTerminalWindow(unittest.TestCase):
         for name in ("web_search", "browser_do", "mcp_browser_navigate", "run_routine"):
             self.assertNotRegex(name, names)
 
+    def test_a_command_is_read_by_every_name_the_tool_takes(self):
+        with open(os.path.join(FOLDER, "..", "..", "src", "dev_server.py"), encoding="utf-8") as f:
+            names = re.search(r'_RUN_ALIASES = \{"command": \((.*?)\), "file": \((.*?)\)', f.read())
+        for name in ["command", "file"] + re.findall(r'"(\w+)"', names.group(0)):
+            self.assertIn("args." + name, SCRIPT)
+
 
 if __name__ == "__main__":
     unittest.main()
