@@ -540,7 +540,8 @@ def follow_through(request, actions, reply, review=False):
     questions["empty"] = {
         "type": "noul",
         "instructions": "Does the REPLY say, in any words, that it doesn't know, couldn't tell, couldn't find "
-                        "or didn't manage what the REQUEST asked for?"}
+                        "or didn't manage what the REQUEST asked for, or that there is none when the "
+                        "REQUEST says there is?"}
     if review:
         questions["review"] = {
             "type": "noul",

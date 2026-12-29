@@ -78,6 +78,7 @@ MEMORY_CLIP = 24000
 TOOL_RESULT_CLIP = 6000
 QUESTION_CLIP = 1000
 TOOL_LINE_CLIP = 110    # each of the agent's tools in the digest: its name and this much of its description
+TOOL_NAME_CLIP = 40     # the same for a reply that gives up: enough to know the tool by, and half the check's cost
 TOOLS_SHOWN = 80
 
 NOTE_PREFIX = "[Advisor check, not typed by the user]"
@@ -133,7 +134,7 @@ Answer with JSON only:
 
 # For a reply that gives up. The general prompt lets an honest "it came back
 # empty" pass, since nothing in it is wrong, so this one asks something else.
-GIVE_UP_PROMPT = """You are the advisor: a careful second model that checks the work of an AI agent which acts for one person. The agent uses a cheaper model that gives up too early. Its reply below tells the person it couldn't do what they asked, or couldn't find out. The reply may be honest and still be wrong to send. Decide one thing: is there a way left that it should try first?
+GIVE_UP_PROMPT = """You are the advisor: a careful second model that checks the work of an AI agent which acts for one person. The agent uses a cheaper model that gives up too early. Its reply below tells the person it couldn't do what they asked, couldn't find out, or that there is none. The reply may be honest and still be wrong to send. Decide one thing: is there a way left that it should try first?
 
 Work through this:
 1. What stopped it: a result that settles the matter, or its own reading of one? An empty, short or odd answer says what that one request returned, not that the thing isn't there. If the person said it is there, take their word over an empty answer.
@@ -340,12 +341,12 @@ def _tool_fn(t):
     return t.get("function") if isinstance(t.get("function"), dict) else t
 
 
-def tool_lines(sess):
+def tool_lines(sess, clip=TOOL_LINE_CLIP):
     """The agent's tools as the digest lists them, a line each."""
     sent, loadable = [], []
     for t, can_load in _agent_tools(sess)[:TOOLS_SHOWN]:
         fn = _tool_fn(t)
-        line = f"- {fn.get('name')}: {_clip(fn.get('description'), TOOL_LINE_CLIP)}"
+        line = f"- {fn.get('name')}: {_clip(fn.get('description'), clip)}"
         (loadable if can_load else sent).append(line)
     if loadable:
         sent.append("Not sent this turn, but it could load them with load_tools:")
@@ -524,7 +525,7 @@ def _spent(user, kind, usage):
 # ── the three ways in, for agent_stream ─────────────────────
 
 def _review(sess, user, kind, messages, reply=None, trouble=None, question=None, stuck=False, latest=None,
-            system=SYSTEM_PROMPT):
+            system=SYSTEM_PROMPT, clip=TOOL_LINE_CLIP):
     """`stuck`: whether another tool may be the way out. Only then is the list
     of the agent's tools sent; it is longer than the rest of the digest."""
     state = _turn(sess)
@@ -532,7 +533,7 @@ def _review(sess, user, kind, messages, reply=None, trouble=None, question=None,
     if trouble:
         state["trouble_seen"] = True
     out = call(user, kind, digest(messages, reply=reply, trouble=trouble, question=question,
-                                  tools=tool_lines(sess) if stuck else None, latest=latest), system=system)
+                                  tools=tool_lines(sess, clip) if stuck else None, latest=latest), system=system)
     if out:
         state["results"].append(out)
         logger.info("Advisor (%s): %s in %sms", kind, out["verdict"], out["ms"])
@@ -590,7 +591,8 @@ def after_reply(sess, user, messages, reply, follow):
     # After a no from the person or an approval, "what else could it try" isn't
     # a question to ask.
     if gave_up(follow) and not agent._was_refused(sess.messages):
-        return _review(sess, user, "reply", messages, reply=reply, stuck=True, system=GIVE_UP_PROMPT)
+        return _review(sess, user, "reply", messages, reply=reply, stuck=True, system=GIVE_UP_PROMPT,
+                       clip=TOOL_NAME_CLIP)
     why = None
     if follow and follow.get("advisor"):
         why = "the reply check flagged this turn for review"
