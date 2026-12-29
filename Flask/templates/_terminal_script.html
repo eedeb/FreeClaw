@@ -1,0 +1,281 @@
+<script>
+/* The Terminal window (_terminal.html): the chat again, drawn as a terminal.
+   It has nothing of its own. What's in it is read off the chat's messages as
+   they change, what's typed in it is sent by the chat, and a card's buttons
+   press the chat's. chat.html leaves on each element when it was made (fcSeq)
+   and, on a step, what ran and what came back (fcCall). */
+window.agentTerminal = (() => {
+  const win = winEl('terminal'), out = document.getElementById('term-out'), input = document.getElementById('term-in');
+  const work = document.getElementById('term-work'), foot = document.getElementById('term-foot');
+  const icon = document.getElementById('icon-terminal');
+  const OUT_MAX = 20000, CLOSE_MS = 8000;
+  const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+  const bare = n => String(n || '').toLowerCase().replace(/^mcp_developer_/, '');
+  const isShell = n => /^(run|start_job)$/.test(bare(n));
+  const isTerminal = n => /^(run|start_job|check_job|stop_job|computer)$/.test(bare(n));
+  const showing = () => !win.hidden && !win.classList.contains('minimized');
+
+  // ── drawing it ──
+  const versions = new WeakMap(), drawn = new WeakMap();
+  const opened = new Set();              // the runs of steps they opened, by place: a redrawn chat keeps them
+
+  // What the chat holds, in the order it happened. The chat folds a turn's steps
+  // into one line under its updates; here each run of them goes where it ran.
+  function items() {
+    const list = [];
+    for (const node of [...messagesEl.children, ...sideEl.children]) {
+      if (node.id === 'empty-state' || node.style.display === 'none') continue;
+      if (!node.classList.contains('steps-group')) { list.push(node); continue; }
+      const from = list.length;
+      for (const step of node.querySelector('.steps-body').children) {
+        let at = list.length;
+        while (step.fcSeq && at > 0 && at > from - 400 && list[at - 1].fcSeq > step.fcSeq) at--;
+        list.splice(at, 0, step);
+      }
+    }
+    const grouped = [];
+    for (const node of list) {
+      const last = grouped[grouped.length - 1];
+      if (!node.closest('.steps-group')) grouped.push(node);
+      else if (Array.isArray(last)) last.push(node);
+      else grouped.push([node]);
+    }
+    return grouped;
+  }
+
+  function step(node, open) {
+    const c = node.fcCall, row = el('div', 't-step');
+    if (!c) {                                        // thinking, a note of the advisor's
+      row.append(el('pre', '', (node.querySelector('.reasoning-body, .sys-note-body') || node).textContent));
+      return row;
+    }
+    const args = c.args || {}, shell = isShell(c.name);
+    const line = shell ? '$ ' + (args.command || args.path || args.file || '') : workingOn(c.name, args);
+    row.append(el('pre', 't-cmd', line));
+    if (open) {
+      const sent = shell || !Object.keys(args).length ? '' : JSON.stringify(args, null, 1).slice(0, 3000);
+      let got = String(c.result == null ? '' : c.result);
+      if (got.length > OUT_MAX) got = got.slice(0, OUT_MAX / 2) + '\n…\n' + got.slice(-OUT_MAX / 2);
+      if (sent) row.append(el('pre', 't-got', sent));
+      if (got) row.append(el('pre', 't-got' + (c.error ? ' bad' : ''), got));
+    }
+    return row;
+  }
+
+  function steps(nodes, place) {
+    const calls = nodes.filter(n => n.fcCall), live = calls.find(n => n.fcCall.running);
+    const shells = calls.filter(n => isShell(n.fcCall.name)).length, others = calls.length - shells;
+    const many = (n, what) => `${n} ${what}${n === 1 ? '' : 's'}`;
+    const parts = [];
+    if (shells) parts.push((live ? 'running ' : 'ran ') + many(shells, 'shell command'));
+    if (others) parts.push((live && !shells ? 'using ' : 'used ') + many(others, 'tool'));
+    const says = parts.join(', ') || 'thought about it', open = opened.has(place);
+    const box = el('div', 't-run' + (open ? ' open' : ''));
+    const head = el('button', 't-head', says[0].toUpperCase() + says.slice(1) + (live ? '…' : ''));
+    head.type = 'button';
+    head.setAttribute('aria-expanded', String(open));
+    head.append(el('i', '', '▶'));
+    head.addEventListener('click', () => { if (!opened.delete(place)) opened.add(place); draw(); });
+    box.append(head);
+    if (open) box.append(...nodes.map(n => step(n, true)));
+    else if (live) box.append(step(live, false));
+    return box;
+  }
+
+  function copyOf(node) {
+    const copy = node.cloneNode(true);
+    copy.querySelectorAll('iframe, script, audio, video').forEach(e => e.remove());
+    [copy, ...copy.querySelectorAll('[id]')].forEach(e => e.removeAttribute('id'));
+    return copy;
+  }
+
+  function one(node) {
+    const has = c => node.classList.contains(c);
+    const bubble = node.querySelector('.bubble');
+    if (has('message') && has('user')) {
+      const pic = bubble.querySelector('img') ? '[picture] ' : '';
+      return el('div', 't-you' + (has('steer-pending') ? ' waiting' : ''), pic + bubble.textContent.trim());
+    }
+    if (has('message') && bubble) {
+      const box = el('div', 't-says'), md = el('div', 't-md');
+      md.append(...copyOf(bubble).childNodes);
+      md.querySelectorAll('button').forEach(b => b.remove());
+      box.append(md);
+      return box;
+    }
+    if (has('sys-note')) return el('div', 't-note', node.textContent);
+    if (has('sys-note-open') || has('reasoning-live') || (has('tool-group') && node.querySelector('.reasoning-body'))) {
+      const box = el('div', 't-note'), more = el('details');
+      more.append(el('summary', '', (node.querySelector('.sys-note') || { textContent: 'Thinking' }).textContent),
+                  el('div', '', (node.querySelector('.sys-note-body, .reasoning-body') || node).textContent));
+      box.append(more);
+      return box;
+    }
+    // A card (an approval, a sign-in): its buttons press the ones in the chat.
+    const box = el('div', 't-card'), copy = copyOf(node);
+    const real = [...node.querySelectorAll('button')];
+    copy.querySelectorAll('button').forEach((b, i) => b.addEventListener('click', e => { e.preventDefault(); real[i].click(); }));
+    box.append(copy);
+    return box;
+  }
+
+  function draw() {
+    if (!showing()) return;
+    let place = 0;
+    const want = items().map(item => {
+      const group = Array.isArray(item), key = group ? item[0] : item, n = group ? place++ : 0;
+      const look = group
+        ? item.map(s => [s.fcSeq, versions.get(s) || 0, s.fcCall && s.fcCall.running]).join() + '|' + n + opened.has(n)
+        : String(versions.get(item) || 0);
+      const was = drawn.get(key);
+      if (was && was.look === look) return was.made;
+      const made = group ? steps(item, n) : one(item);
+      drawn.set(key, { look, made });
+      return made;
+    });
+    if (!want.length) opened.clear();
+    want.forEach((e, i) => { if (out.children[i] !== e) out.insertBefore(e, out.children[i] || null); });
+    while (out.children.length > want.length) out.lastElementChild.remove();
+    if (atEnd) out.scrollTop = out.scrollHeight;
+  }
+
+  // At the end, it stays at the end: also when the working line takes some of its room.
+  // Only somebody scrolling up lets go of it.
+  let atEnd = true, top = 0;
+  out.addEventListener('scroll', () => {
+    if (out.scrollHeight - out.scrollTop - out.clientHeight < 40) atEnd = true;
+    else if (out.scrollTop < top) atEnd = false;
+    top = out.scrollTop;
+  });
+  new ResizeObserver(() => { if (atEnd) out.scrollTop = out.scrollHeight; }).observe(out);
+
+  let queued = false;
+  const later = () => { if (!queued) { queued = true; requestAnimationFrame(() => { queued = false; draw(); }); } };
+  const watch = new MutationObserver(records => {
+    for (const r of records) {
+      let n = r.target.nodeType === 1 ? r.target : r.target.parentElement;
+      // The step it's in, or else the message.
+      while (n && n.parentElement !== messagesEl && n.parentElement !== sideEl
+             && !(n.parentElement && n.parentElement.classList.contains('steps-body'))) n = n.parentElement;
+      if (n) versions.set(n, (versions.get(n) || 0) + 1);
+    }
+    later();
+  });
+  for (const box of [messagesEl, sideEl]) {
+    watch.observe(box, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['class', 'style', 'disabled', 'hidden'] });
+  }
+
+  // ── the working line, and Talon at the end of the prompt ──
+  const STARS = '·✢✳✶✻✽✻✶✳✢';
+  let since = 0, tick = 0, cheer = 0, timer = null;
+  function status() {
+    const busy = pageBusy(), line = messagesEl.querySelector('.steps-group.working, .steps-group.waiting');
+    if (busy && !since) since = Date.now();
+    if (!busy && since) { since = 0; cheer = tick + 14; }
+    work.hidden = !busy;
+    if (busy) {
+      const doing = line ? line.querySelector('.work-now').textContent : 'Writing';
+      const s = Math.floor((Date.now() - since) / 1000);
+      const says = [STARS[tick % STARS.length], (doing || 'Thinking').replace(/…$/, '') + '…', `(${s >= 60 ? Math.floor(s / 60) + 'm ' : ''}${s % 60}s)`];
+      says.forEach((t, i) => { if (work.children[i].textContent !== t) work.children[i].textContent = t; });
+    }
+    const hint = busy ? 'enter to add to what it’s doing · esc to stop' : 'enter to send · the same conversation as the chat';
+    if (foot.textContent !== hint) foot.textContent = hint;
+    talon(busy);
+    tick++;
+  }
+
+  // The one-color pixel Talon, 48 by 31, with a hole for whatever is dark.
+  const pen = document.getElementById('term-talon').getContext('2d');
+  const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  function talon(busy) {
+    const t = still ? 1 : tick, happy = !busy && t < cheer, shut = !happy && t % 26 === 0;
+    const look = still ? 0 : busy ? [0, 1, 2, 1, 0, -1, -2, -1][(t >> 1) % 8] : 0;
+    const up = busy && !still && (t >> 1) % 2, wave = happy && t % 2 ? 4 : 0;
+    const on = (x, y, w, h) => { pen.fillStyle = '#e4e4e4'; pen.fillRect(x, y, w, h); };
+    const off = (x, y, w, h) => pen.clearRect(x, y, w, h);
+    const frame = (x, y, w, h) => { on(x, y, w, h); off(x + 1, y + 1, w - 2, h - 2); };
+    pen.clearRect(0, 0, 48, 32);
+    frame(8, 19, 32, 11);
+    for (let i = 0; i < 4; i++) for (let k = 0; k < 4; k++) on(9 + i * 8 + k, 20 + k, Math.max(1, 7 - 2 * k), 1);
+    frame(0, 18 - (up ? 2 : 0) - wave, 8, 10); frame(40, 18 - (up ? 0 : busy ? 2 : 0) - wave, 8, 10);
+    on(14, 30, 5, up ? 1 : 2); on(29, 30, 5, busy && !up ? 1 : 2);
+    const X = 7, Y = 0;
+    on(X, Y, 34, 20);
+    for (const [cx, cy] of [[X, Y], [X + 33, Y], [X, Y + 19], [X + 33, Y + 19]]) off(cx, cy, 1, 1);
+    for (let i = 0; i < 9; i++) { const d = Math.round(i / 4); off(X + 4 + look + i, Y + 3 + d, 1, 2); off(X + 29 + look - i, Y + 3 + d, 1, 2); }
+    for (const ex of [X + 5 + look, X + 23 + look]) {
+      if (shut) off(ex, Y + 10, 6, 1);
+      else if (happy) [2, 1, 0, 0, 1, 2].forEach((d, i) => off(ex + i, Y + 9 + d, 1, 2));
+      else off(ex + 1, Y + 9, 3, 4);
+    }
+    [8, 10, 10, 10, 8, 6, 4, 2].forEach((w, k) => off(X + 17 + look - w / 2, Y + 9 + k, w, 1));
+    on(X + 14 + look, Y + 10, 4, 1);
+  }
+
+  // Up or not: nothing is drawn, and nothing ticks, while it can't be seen.
+  function seen() {
+    if (showing() && !timer) { atEnd = true; draw(); status(); timer = setInterval(status, 150); }
+    else if (!showing() && timer) { clearInterval(timer); timer = null; }
+  }
+  new MutationObserver(seen).observe(win, { attributes: true, attributeFilter: ['hidden', 'class'] });
+
+  // ── typing in it ──
+  const fit = () => { input.style.height = 'auto'; input.style.height = Math.min(input.scrollHeight, 120) + 'px'; };
+  function send() {
+    const text = input.value.trim();
+    if (!text || uploading) return;
+    input.value = ''; fit();
+    const draft = inputEl.value;
+    inputEl.value = text;
+    sendMessage();                                   // reads the box before it waits for anything
+    if (!inputEl.value) inputEl.value = draft;
+    atEnd = true;
+    out.scrollTop = out.scrollHeight;
+    input.focus();
+  }
+  document.getElementById('term-ask').addEventListener('submit', e => { e.preventDefault(); send(); });
+  input.addEventListener('input', fit);
+  input.addEventListener('keydown', e => {
+    if (e.isComposing) return;
+    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); }
+    else if (e.key === 'Escape' && pageBusy()) { e.preventDefault(); if (!stopBtn.disabled) stopBtn.click(); }
+  });
+  out.addEventListener('click', e => {               // like a terminal: a click puts you at the prompt
+    if (!e.target.closest('button, a, summary') && !String(getSelection())) input.focus({ preventScroll: true });
+  });
+
+  // ── when it's up: as the Browser's window (agentBrowser) ──
+  let auto = false, touched = false, dismissed = false, closeTimer = null;
+  function call(name) {
+    if (!isTerminal(name)) return;
+    if (icon) icon.hidden = false;
+    if (!pageBusy()) return;
+    clearTimeout(closeTimer);
+    if (win.hidden && !dismissed) {
+      auto = true; touched = false;
+      win.classList.add('pip');
+      openApp('terminal', { place: CORNER });
+    }
+  }
+  function turnEnd() {
+    dismissed = false;
+    if (win.hidden || !auto || touched) return;
+    clearTimeout(closeTimer);
+    closeTimer = setTimeout(() => { if (!touched && !win.hidden) closeApp('terminal'); }, CLOSE_MS);
+  }
+  function closed() {
+    clearTimeout(closeTimer);
+    if (pageBusy()) dismissed = true;
+    auto = false;
+    win.classList.remove('pip');
+  }
+  function keep() { touched = true; clearTimeout(closeTimer); win.classList.remove('pip'); }
+  win.addEventListener('pointerdown', keep);
+  input.addEventListener('focus', keep);
+
+  if ([...messagesEl.querySelectorAll('.tool-group')].some(n => n.fcCall && isTerminal(n.fcCall.name)) && icon) icon.hidden = false;
+  return { call, turnEnd, closed, keep, used: name => { if (icon && isTerminal(name)) icon.hidden = false; },
+           typing: () => document.activeElement === input };
+})();
+</script>

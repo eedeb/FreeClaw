@@ -1618,6 +1618,7 @@
   <symbol id="i-browser" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
     <circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3c2.6 2.6 3.8 5.6 3.8 9s-1.2 6.4-3.8 9c-2.6-2.6-3.8-5.6-3.8-9S9.4 5.6 12 3z"/>
   </symbol>
+  <symbol id="i-terminal" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.5" width="18" height="15" rx="2.6"/><path d="m7 9.5 3 2.6-3 2.6M12.5 15H17"/></symbol>
   <symbol id="i-developer" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
     <path d="m8 8-4 4 4 4M16 8l4 4-4 4M13.5 5.5l-3 13"/>
   </symbol>
@@ -1699,6 +1700,9 @@
         <span class="app-label">Browser</span>
       </button>
       {% if developer %}
+      <button class="app-icon" id="icon-terminal" data-app="terminal" title="Terminal" hidden>
+        <span class="app-tile"><svg><use href="#i-terminal"/></svg></span><span class="app-label">Terminal</span>
+      </button>
       <button class="app-icon" id="icon-developer" data-app="developer" data-tool-server="developer" title="Developer">
         <span class="app-tile"><svg><use href="#i-developer"/></svg></span>
         <span class="app-label">Developer</span>
@@ -1811,6 +1815,8 @@
     <div class="win-body"></div>
     <div class="win-resize"></div>
   </section>
+
+  {% include "_terminal.html" %}
 
   {% if developer %}
   <section class="win" id="win-developer" data-app="developer" hidden aria-label="Developer">
@@ -2452,8 +2458,20 @@
 
     wrap.appendChild(label);
     wrap.appendChild(bubble);
-    messagesEl.appendChild(wrap);
+    messagesEl.appendChild(stamp(wrap));
     return wrap;
+  }
+
+  // Left on what's drawn, for the Terminal window (_terminal_script.html): the
+  // order it was made in and, on a step, what ran and what came back.
+  let made = 0;
+  function stamp(el, call) {
+    el.fcSeq = ++made;
+    if (call) {
+      el.fcCall = call;
+      if (window.agentTerminal) agentTerminal.used(call.name);
+    }
+    return el;
   }
 
   // ── Render a collapsible tool-call + result block ────────
@@ -2508,6 +2526,7 @@
 
     group.appendChild(toggle);
     group.appendChild(details);
+    stamp(group, { name: toolName, args: callArgs, result: resultStr, error: isError });
     (parent || messagesEl).appendChild(group);
     return group;
   }
@@ -2971,7 +2990,7 @@
   }
 
   // ── Live tool-call indicator (shown while a tool is running) ─────
-  function addToolLive(name, parent, doing) {
+  function addToolLive(name, parent, doing, args) {
     removeEmpty();
     const wrap = document.createElement('div');
     wrap.className = 'tool-group tool-live';
@@ -2980,13 +2999,15 @@
     pill.innerHTML = `<span class="tool-live-dot"></span><span class="tool-live-label">running tool: ${name}</span>`;
     if (doing) pill.appendChild(stepNameEl(doing));
     wrap.appendChild(pill);
+    stamp(wrap, { name, args, running: true });
     (parent || messagesEl).appendChild(wrap);
     messagesEl.scrollTop = messagesEl.scrollHeight;
     return wrap;
   }
 
-  function markToolLiveDone(wrap, name) {
+  function markToolLiveDone(wrap, name, result) {
     if (!wrap || !wrap.parentNode) return;
+    Object.assign(wrap.fcCall, { running: false, result, error: /^error/i.test(String(result || '')) });
     wrap.classList.add('done');
     const label = wrap.querySelector('.tool-live-label');
     // Don't clobber the fallback "open <url>" link that open_url may
@@ -3608,7 +3629,7 @@
         // so re-baseline the poller here as well.
         syncUpdatedAt();
         setBusy(false);
-        if (!isStandalone) inputEl.focus();
+        if (!isStandalone && !agentTerminal.typing()) inputEl.focus();
         return;
       }
 
@@ -3729,7 +3750,7 @@
               liveBubble.className = 'bubble';
               liveWrap.appendChild(label);
               liveWrap.appendChild(liveBubble);
-              messagesEl.appendChild(liveWrap);
+              messagesEl.appendChild(stamp(liveWrap));
             }
             liveText += evt.text;
             liveBubble.innerHTML = marked.parse(liveText);
@@ -3747,8 +3768,9 @@
             } else dropLiveBubble();
             turnTools.push(evt.name);
             work.tool(evt.name, evt.arguments, evt.mcp);
-            activeToolIndicator = addToolLive(evt.name, work.body, workingOn(evt.name, evt.arguments, evt.mcp));
+            activeToolIndicator = addToolLive(evt.name, work.body, workingOn(evt.name, evt.arguments, evt.mcp), evt.arguments);
             agentBrowser.call(evt.name, evt.arguments);
+            agentTerminal.call(evt.name);
             if (activeMcp) appUsage.stop(activeMcp);
             activeMcp = evt.mcp || null;
             if (activeMcp) appUsage.start(activeMcp);
@@ -3829,7 +3851,7 @@
             agentBrowser.result(evt.name, evt.result);
             if (activeMcp) { appUsage.stop(activeMcp); activeMcp = null; }
             if (activeToolIndicator) {
-              markToolLiveDone(activeToolIndicator, evt.name);
+              markToolLiveDone(activeToolIndicator, evt.name, evt.result);
               activeToolIndicator = null;
             }
             // The model still has to turn the tool result into a reply.
@@ -3941,9 +3963,10 @@
     }
 
     agentBrowser.turnEnd();
+    agentTerminal.turnEnd();
     appUsage.stopAll();
     setBusy(false);
-    if (!live && !isStandalone) inputEl.focus();
+    if (!live && !isStandalone && !agentTerminal.typing()) inputEl.focus();
   }
 
   // Follow a turn under way that this page didn't start (see streamTurn).
@@ -4984,6 +5007,8 @@
     // browsing (agentBrowser below). There is no second browser window.
     browser:  { w: 1000, h: 705, src: () => '/browser' + (currentUser ? '?user=' + encodeURIComponent(currentUser) : ''),
                 onClose: () => { agentBrowser.closed(); return true; } },
+    // The chat as a terminal (_terminal_script.html); up when a turn runs a command.
+    terminal: { w: 760,  h: 520, onClose: () => { agentTerminal.closed(); return true; } },
     settings: { w: 820,  h: 660, src: () => '/settings' },
     // Only there when the install has the Developer app (FC_DISABLE_DEVELOPER
     // unset): without its window, openApp finds nothing to open.
@@ -5080,11 +5105,13 @@
     // The person opening the browser themselves (the sidebar, a sign-in or
     // CAPTCHA card) while a turn has it up small: it's theirs now.
     if (app === 'browser' && !opts.place) agentBrowser.keep();
+    if (app === 'terminal' && !opts.place) agentTerminal.keep();
 
     if (win.hidden) {
       const d = deskRect();
       const n = wm.order.length;
-      const g = winGeo[app] || (opts.place && opts.place(d)) || (spec.place && spec.place(d)) || {
+      const shared = opts.place && sideWindow(app);      // two opened by a turn: beside each other, wherever they were
+      const g = (!shared && winGeo[app]) || (opts.place && opts.place(d, app)) || (spec.place && spec.place(d)) || {
         w: spec.w, h: spec.h,
         x: (d.width - Math.min(spec.w, d.width - 16)) / 2 + n * 26,
         y: Math.max(12, (d.height - Math.min(spec.h, d.height - 16)) / 2 - 40) + n * 26,
@@ -5110,8 +5137,9 @@
     const spec = APPS[app];
     const win = winEl(app);
     if (!win || win.hidden) return;
+    const untouched = win.classList.contains('pip');     // opened by a turn and left where it was put
     if (spec.onClose && spec.onClose() === false) return;
-    rememberGeo(app);
+    if (!untouched) rememberGeo(app);
     win.classList.remove('opening');
     win.classList.add('closing');
     wm.order = wm.order.filter(a => a !== app);
@@ -5153,7 +5181,7 @@
   }
 
   // ── Menu bar task pills ──
-  const APP_LABEL = { browser: 'Browser', files: 'Files', settings: 'Settings',
+  const APP_LABEL = { browser: 'Browser', terminal: 'Terminal', files: 'Files', settings: 'Settings',
                       appstore: 'App Store', developer: 'Developer', schedule: 'Tasks', convos: 'Conversations' };
   function renderTasks() {
     tasksEl.innerHTML = '';
@@ -5581,7 +5609,19 @@
   // when it's open. Already open (the person opened it), it's left as it is.
   // Opened by a turn, it starts small in the top-right corner, out of the
   // thread's way, unless the person has put the window somewhere already.
-  const CORNER = d => ({ w: 540, h: 400, x: d.width - 540 - 18, y: 14 });
+  // The Terminal opens the same way. With both up they share that side, one
+  // above the other and clear of the message box, or stand side by side.
+  const COMPOSER = 118;
+  const sideWindow = app => ['browser', 'terminal'].filter(a => a !== app).map(winEl)
+    .find(w => w && !w.hidden && !w.classList.contains('minimized') && !w.classList.contains('closing'));
+  const CORNER = (d, app) => {
+    const at = { w: 540, h: 400, x: d.width - 540 - 18, y: 14 }, other = sideWindow(app);
+    if (!other || other.offsetTop >= at.y + at.h || other.offsetLeft + other.offsetWidth <= at.x) return at;
+    const h = Math.min(400, Math.floor((d.height - COMPOSER - 14 - 12) / 2));
+    if (h < 220 || !other.classList.contains('pip')) return { ...at, x: Math.max(12, other.offsetLeft - at.w - 12) };
+    placeWindow(other, { ...at, h });
+    return { ...at, h, y: at.y + h + 12 };
+  };
   const agentBrowser = (() => {
     const win = winEl('browser');
     let auto = false, touched = false, dismissed = false, closeTimer = null;
@@ -5661,6 +5701,7 @@
   syncThreadState();
 
 </script>
+{% include "_terminal_script.html" %}
 {% if not host_provides('reactions') %}{% include "_reactions.html" %}{% endif %}
 {% if not host_provides('permissions') %}{% include "_held_actions.html" %}{% endif %}
 </body>
