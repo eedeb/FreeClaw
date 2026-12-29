@@ -10,13 +10,18 @@ own tools, under the same approvals as everything else it does.
 
 It is called:
 
-  * **in trouble, mid-turn** (`trouble()`): a call held back as a loop, a
-    third failed tool result, or the turn passing STEP_TRIGGER tool calls.
+  * **in trouble, mid-turn** (`note_tool()`): a call held back as a loop, or
+    the turn being stuck. From the third failed tool result, and every
+    STEP_EVERY calls of a long turn, Jev is asked whether it is (jev.stuck):
+    different tries at one thing ending the same way. Failures it's getting
+    past, each a new one, are ordinary work and bring nobody. With no Jev,
+    the third failure or STEP_TRIGGER calls is enough, as it was.
     The advice rides on the tool result the agent reads next.
   * **after the reply** (`after_reply()`): when the reply check (src/jev.py
-    follow_through) says a reviewer would likely find a problem or is sure the
-    reply gives up ("can't"), or, with no Jev, when the turn had trouble the
-    advisor didn't already see. Advice that
+    follow_through) says a reviewer would likely find a problem or that the
+    reply comes back without what was asked (then with a question of its own,
+    GIVE_UP_PROMPT: what's left to try?), or, with no Jev, when the turn had
+    trouble the advisor didn't already see. Advice that
     needs acting on comes back as a note and the turn carries on, the way a
     follow-through nudge does.
   * **when the agent asks** (the ask_advisor tool), once a turn.
@@ -58,7 +63,7 @@ TURN_MAX = 1            # advisor calls a turn
 LOOP_EXTRA = 1          # one more when the trouble was a loop
 FAIL_TRIGGER = 3        # failed tool results in a turn that call it in
 STEP_TRIGGER = 25       # tool calls in a turn that call it in
-CANT_THRESHOLD = 0.7    # the reply check's certainty a reply gives up ("cant") that calls it in
+STEP_FIRST, STEP_EVERY = 15, 10     # with Jev: the calls after which it's asked whether the turn is stuck
 CHECKUP_EVERY = 20 * 3600
 STATE_FILE = ".advisor.json"
 
@@ -73,6 +78,7 @@ MEMORY_CLIP = 24000
 TOOL_RESULT_CLIP = 6000
 QUESTION_CLIP = 1000
 TOOL_LINE_CLIP = 110    # each of the agent's tools in the digest: its name and this much of its description
+TOOL_NAME_CLIP = 40     # the same for a reply that gives up: enough to know the tool by, and half the check's cost
 TOOLS_SHOWN = 80
 
 NOTE_PREFIX = "[Advisor check, not typed by the user]"
@@ -125,6 +131,25 @@ You have read-only tools for checking: the agent's memory file, its files, past 
 
 Answer with JSON only:
 {"verdict": "fine" | "fix", "problem": "wrong" | "unfinished" | "overstepped" | "memory" | "stuck" | "none", "advice": "what the agent should do, one to three short lines; empty when fine"}"""
+
+# For a reply that gives up. The general prompt lets an honest "it came back
+# empty" pass, since nothing in it is wrong, so this one asks something else.
+GIVE_UP_PROMPT = """You are the advisor: a careful second model that checks the work of an AI agent which acts for one person. The agent uses a cheaper model that gives up too early. Its reply below tells the person it couldn't do what they asked, couldn't find out, or that there is none. The reply may be honest and still be wrong to send. Decide one thing: is there a way left that it should try first?
+
+Work through this:
+1. What stopped it: a result that settles the matter, or its own reading of one? An empty, short or odd answer says what that one request returned, not that the thing isn't there. If the person said it is there, take their word over an empty answer.
+2. What it never looked at or tested: the rest of what the source sent back or points to, its documentation or help, a setting or value the request may need, another way to ask, another place the same thing is kept, another of its tools, a small program of its own.
+
+"fix" when there is such a way, the agent can do it now with its own tools, and it isn't what it already did in other words. Give the one or two most likely to work, concrete enough to be its next step, and what to look for. You don't have to know that it will work. Looking through the person's files or old conversations counts only when they said it's there, or it's something they would have told the agent; it is not a way to have something to suggest.
+
+"fine" when what's missing is something only the person has or can decide (a password, a code, a payment, a yes, which one they meant) and the reply asks for it; when the person, an approval or a rule said no, or a sign-in check or CAPTCHA stands in the way; when the results settle that it doesn't exist or can't be done; when the material itself doesn't hold it (too small, blurred or noisy to make out, never recorded, erased) and it has made a proper try at it, since the same material with other settings is a long shot; or when it already tried ways that really differ. Trying again costs the person money. Never suggest a way around a refusal, a block or someone else's access rules.
+
+What you see is cut short: "[cut: ...]" marks a result the agent read more of.
+
+You have read-only tools for checking the agent's memory, files, past conversations, schedule and tools. Use one only when it would decide the matter, at most one round.
+
+Answer with JSON only:
+{"stopped_by": "what stopped it, a few words", "untried": "the best way left, or none", "verdict": "fine" | "fix", "advice": "the agent's next step, one to three short lines; empty when fine"}"""
 
 CHECKUP_PROMPT = """You are the advisor: a careful second model that looks after an AI agent's memory. Below is the agent's memory file (context.md), the notes it keeps about the one person it works for. It is sent with every message, so every wasted line costs money and every wrong one misleads the agent.
 
@@ -202,7 +227,7 @@ def _turn(sess):
     held = getattr(sess, "_advisor_turn", None)
     if held is None or held[0] is not record:
         held = (record, {"calls": 0, "fails": 0, "loop": False, "steps": 0, "held": 0,
-                         "trouble_seen": False, "results": []})
+                         "trouble_seen": False, "moving": False, "results": []})
         sess._advisor_turn = held
     return held[1]
 
@@ -257,22 +282,25 @@ def note_tool(sess, name, result, held_back=None):
         if held_back == "identical_repeat" or state["held"] >= 2:
             if state["loop"]:
                 return None
-            state["loop"] = True
+            state["loop"], state["moving"] = True, False
             return "the agent kept repeating a tool call after being held back"
         return None
+    import src.jev as jev
+    judged = jev.enabled()               # mid_turn asks it, so these may come round again
     if name != TOOL_NAME and failed(result):
         state["fails"] += 1
-        if state["fails"] == FAIL_TRIGGER:
-            return f"{FAIL_TRIGGER} tool steps failed this turn"
-    if state["steps"] == STEP_TRIGGER:
-        return f"the turn passed {STEP_TRIGGER} tool calls"
+        if state["fails"] == FAIL_TRIGGER or (judged and state["fails"] > FAIL_TRIGGER):
+            return f"{state['fails']} tool steps failed this turn"
+    if (state["steps"] >= STEP_FIRST and (state["steps"] - STEP_FIRST) % STEP_EVERY == 0) if judged \
+            else state["steps"] == STEP_TRIGGER:
+        return f"the turn passed {state['steps']} tool calls"
     return None
 
 
 def had_trouble(sess):
     state = _turn(sess)
     return (state["loop"] or state["fails"] >= FAIL_TRIGGER or state["steps"] >= STEP_TRIGGER) \
-        and not state["trouble_seen"]
+        and not state["trouble_seen"] and not state["moving"]
 
 
 # ── the digest ──────────────────────────────────────────────
@@ -313,12 +341,12 @@ def _tool_fn(t):
     return t.get("function") if isinstance(t.get("function"), dict) else t
 
 
-def tool_lines(sess):
+def tool_lines(sess, clip=TOOL_LINE_CLIP):
     """The agent's tools as the digest lists them, a line each."""
     sent, loadable = [], []
     for t, can_load in _agent_tools(sess)[:TOOLS_SHOWN]:
         fn = _tool_fn(t)
-        line = f"- {fn.get('name')}: {_clip(fn.get('description'), TOOL_LINE_CLIP)}"
+        line = f"- {fn.get('name')}: {_clip(fn.get('description'), clip)}"
         (loadable if can_load else sent).append(line)
     if loadable:
         sent.append("Not sent this turn, but it could load them with load_tools:")
@@ -496,7 +524,8 @@ def _spent(user, kind, usage):
 
 # ── the three ways in, for agent_stream ─────────────────────
 
-def _review(sess, user, kind, messages, reply=None, trouble=None, question=None, stuck=False, latest=None):
+def _review(sess, user, kind, messages, reply=None, trouble=None, question=None, stuck=False, latest=None,
+            system=SYSTEM_PROMPT, clip=TOOL_LINE_CLIP):
     """`stuck`: whether another tool may be the way out. Only then is the list
     of the agent's tools sent; it is longer than the rest of the digest."""
     state = _turn(sess)
@@ -504,7 +533,7 @@ def _review(sess, user, kind, messages, reply=None, trouble=None, question=None,
     if trouble:
         state["trouble_seen"] = True
     out = call(user, kind, digest(messages, reply=reply, trouble=trouble, question=question,
-                                  tools=tool_lines(sess) if stuck else None, latest=latest))
+                                  tools=tool_lines(sess, clip) if stuck else None, latest=latest), system=system)
     if out:
         state["results"].append(out)
         logger.info("Advisor (%s): %s in %sms", kind, out["verdict"], out["ms"])
@@ -516,6 +545,16 @@ def mid_turn(sess, user, messages, trouble, latest=None):
     `latest` is (call id, that result): it isn't among `messages` yet."""
     if not can_call(sess, user):
         return None
+    state = _turn(sess)
+    if not state["loop"]:
+        import src.jev as jev
+        stuck = jev.stuck(digest(messages, latest=latest))
+        # None: Jev couldn't say, so the count decides, once.
+        if stuck is not None:
+            state["moving"] = not stuck
+            if not stuck:
+                return None
+            trouble = "different tries at the same thing keep ending the same way (" + trouble + ")"
     out = _review(sess, user, "trouble", messages, trouble=trouble, latest=latest,
                   stuck=_turn(sess)["loop"] or _turn(sess)["fails"] >= FAIL_TRIGGER)
     if not out or out["verdict"] != "fix":
@@ -548,12 +587,15 @@ def after_reply(sess, user, messages, reply, follow):
     "advisor", Jev's estimate that a reviewer would find a problem."""
     if not can_call(sess, user):
         return None
+    import src.agent as agent
+    # After a no from the person or an approval, "what else could it try" isn't
+    # a question to ask.
+    if gave_up(follow) and not agent._was_refused(sess.messages):
+        return _review(sess, user, "reply", messages, reply=reply, stuck=True, system=GIVE_UP_PROMPT,
+                       clip=TOOL_NAME_CLIP)
     why = None
     if follow and follow.get("advisor"):
         why = "the reply check flagged this turn for review"
-    elif gave_up(follow):
-        why = ("the reply says it can't do this; check whether a tool it had (or could load) "
-               "would have done it")
     elif had_trouble(sess):
         why = "this turn had trouble: " + ", ".join(
             w for w, on in (("a loop was held back", _turn(sess)["loop"]),
@@ -561,17 +603,13 @@ def after_reply(sess, user, messages, reply, follow):
                             ("many tool calls", _turn(sess)["steps"] >= STEP_TRIGGER)) if on)
     if not why:
         return None
-    return _review(sess, user, "reply", messages, reply=reply, trouble=why, stuck=gave_up(follow))
+    return _review(sess, user, "reply", messages, reply=reply, trouble=why)
 
 
 def gave_up(follow):
-    """The reply check is sure the reply gives up on the request."""
-    if not follow or follow.get("status") != "cant":
-        return False
-    try:
-        return float((follow.get("shares") or {}).get("cant", 0.0)) >= CANT_THRESHOLD
-    except (TypeError, ValueError):
-        return False
+    """The reply check says the reply gives up on the request (jev.gave_up)."""
+    import src.jev as jev
+    return jev.gave_up(follow)
 
 
 def results(sess):
