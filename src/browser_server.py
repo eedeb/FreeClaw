@@ -460,6 +460,16 @@ CHALLENGED_TYPES = frozenset(("script", "fetch", "xhr", "stylesheet"))
 # read_text hands back this much at a time, then says where to carry on.
 TEXT_CHUNK = 8000
 
+# The words in view, sent beside each screenshot. A screenshot alone is a
+# poor record: small rows of a long table are misread, and the agent keeps
+# only its last few pictures (agent._prune_history_images), so a job across a
+# dozen pages went round the same ones again and again, or answered from
+# whichever were left (2026-12-29). The words stay in the conversation, at
+# about a quarter of the picture's cost. 0 turns them off.
+WORDS_MAX = int(os.environ.get("FC_BROWSER_WORDS", "2500") or 0)
+# The same words again within this long are left out: they're just above.
+WORDS_REPEAT_SECONDS = 60
+
 # Typing paced for a watcher still has to finish: a long text types in chunks
 # rather than taking minutes.
 TYPE_DELAY_MS = 35
@@ -776,6 +786,48 @@ _FIND_JS = r"""
 # numbered. Same idea of a control as _FIND_JS, without a query. On-screen
 # first, then a few just below the fold so "scroll down" has something to
 # point at.
+_WORDS_JS = r"""
+(max) => {
+  // The text on screen as rows, top to bottom: pieces at the same height are
+  // one row (a table's cells, a card's label and price), split by " | ".
+  const rows = [], W = innerWidth, H = innerHeight, range = document.createRange();
+  const walk = document.createTreeWalker(document.body || document.documentElement, NodeFilter.SHOW_TEXT);
+  let n, seen = 0, size = 0;
+  while ((n = walk.nextNode()) && seen < 6000 && size < max * 3) {
+    const text = n.nodeValue.replace(/\s+/g, " ").trim(), el = n.parentElement;
+    if (!text || !el || /^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE|OPTION)$/.test(el.tagName)) continue;
+    seen++;
+    range.selectNodeContents(n);
+    const r = range.getBoundingClientRect();
+    if (r.width < 2 || r.height < 2 || r.bottom <= 0 || r.top >= H || r.right <= 0 || r.left >= W) continue;
+    if (el.checkVisibility && !el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) continue;
+    // Which block it sits in: words of one sentence split by a link stay
+    // together, cells and columns come apart.
+    const block = el.closest("td,th,li,p,div,section,article,h1,h2,h3,h4,h5,h6,button,label,dt,dd") || el;
+    rows.push({ y: r.top + Math.min(r.height, 24) / 2, x: r.left, text, block });
+    size += text.length;
+  }
+  rows.sort((a, b) => a.y - b.y || a.x - b.x);
+  const lines = [];
+  let line = null;
+  for (const r of rows) {
+    if (line && Math.abs(r.y - line.y) <= 7) line.bits.push(r);
+    else lines.push(line = { y: r.y, bits: [r] });
+  }
+  return lines.map((l) => {
+    l.bits.sort((a, b) => a.x - b.x);
+    return l.bits.map((b, i) => (i ? (b.block === l.bits[i - 1].block ? " " : " | ") : "") + b.text).join("");
+  }).join("\n");
+}
+"""
+
+
+def clip_words(text, most):
+    """The first `most` characters of `text`, saying so when there were more."""
+    text = str(text or "").strip()
+    return text if len(text) <= most else text[:most].rstrip() + "… [cut: read_text has the rest]"
+
+
 _ELEMENTS_JS = r"""
 () => {
   const W = innerWidth, H = innerHeight;
@@ -1515,6 +1567,16 @@ class Browser:
             title = ""
         return {"url": page.url, "title": title}
 
+    async def words(self):
+        """The text in view, row by row, or ""."""
+        page = self.current()
+        if page is None or not WORDS_MAX:
+            return ""
+        try:
+            return str(await page.evaluate(_WORDS_JS, WORDS_MAX) or "")
+        except Exception:                                    # noqa: BLE001 — mid-navigation
+            return ""
+
     async def extent(self):
         """Where the view is on the page, as a line for the model, or "" when
         the whole page fits. A screenshot shows one screen of it; this says
@@ -1835,6 +1897,7 @@ class Tools:
         self.b = browser
         self._emit = emit
         self._auto_cleared = {}          # site -> when its check was last cleared here
+        self._words_sent = ("", 0.0)     # the words in view last sent, and when
         self._unchecked = None           # the page last asked about that showed no check
         self._last_look = None           # (name, args, answer) when the last call only looked
 
@@ -1956,10 +2019,26 @@ class Tools:
         lines.append(f"{title} | {where.get('url') or 'about:blank'}")
         if extent:
             lines.append(extent)
+        if data:
+            words = await self._new_words()
+            if words:
+                lines.append("\nText in view:\n" + words)
         content = [{"type": "text", "text": "\n".join(lines)}]
         if data:
             content.append({"type": "image", "data": data, "mimeType": "image/jpeg"})
         return content
+
+    async def _new_words(self):
+        """The words in view (_WORDS_JS), or "" when they're the ones sent a
+        moment ago, or can't be read."""
+        if not WORDS_MAX:
+            return ""
+        words = clip_words(await self.b.words(), WORDS_MAX)
+        last, at = self._words_sent
+        if words == last and time.monotonic() - at < WORDS_REPEAT_SECONDS:
+            return ""
+        self._words_sent = (words, time.monotonic())
+        return words
 
     async def _shot_if(self, image):
         return await self.b.shot() if image else None
@@ -2485,7 +2564,9 @@ class Tools:
                 raise ToolError(f"Couldn't read the page yet ({str(e).splitlines()[0]}).")
         where = await self.b.where()
         self._status("", busy=False, **where)
-        state.update({"url": where.get("url") or "", "title": where.get("title") or ""})
+        state.update({"url": where.get("url") or "", "title": where.get("title") or "",
+                      # For browser_do's report, not its choices.
+                      "words": await self.b.words()})
         if self.b.new_tab:
             self.b.new_tab = False
             state["new_tab"] = True

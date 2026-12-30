@@ -74,6 +74,34 @@ def _describe(element):
     return f'{element.get("kind")} "{(element.get("text") or "")[:50]}"'
 
 
+# The words of the pages a run went through, handed back with what it did. A
+# run that paged through a list told the agent which links it had clicked and
+# nothing of what was on them, so whatever the list said was never read by
+# anyone (2026-12-29). Each page's words once, the whole report bounded.
+PAGE_WORDS = 2000
+REPORT_WORDS = 8000
+
+
+def _page_words(seen):
+    """(the pages passed as text, how many): [(title, url, words)] in order,
+    clipped to REPORT_WORDS in all. A page there's no room for is named, so
+    it's clear it wasn't read."""
+    out, room, left_out = [], REPORT_WORDS, []
+    for title, url, words in seen:
+        words = words if len(words) <= PAGE_WORDS else words[:PAGE_WORDS].rstrip() + "… [cut]"
+        if len(words) > room:
+            left_out.append(url)
+            continue
+        room -= len(words)
+        out.append(f"[{title or '(untitled)'} | {url}]\n{words}")
+    if not out:
+        return "", 0
+    text = "Text in view along the way:\n" + "\n\n".join(out)
+    if left_out:
+        text += "\n\nAlso passed, text not included (open them to read them): " + ", ".join(left_out)
+    return text, len(out)
+
+
 def run(goal, step, type_text, cancelled, max_steps=DEFAULT_STEPS, look=None):
     """Drive toward `goal`. `step(args)` runs fast_step and returns its parsed
     JSON (raising on a browser error); `type_text(goal, element, page)`
@@ -124,8 +152,14 @@ def run(goal, step, type_text, cancelled, max_steps=DEFAULT_STEPS, look=None):
     # same screen again is the look not getting anywhere.
     looked = set()
 
+    # (title, url, words) of each screen as it was passed, once each.
+    passed = []
+
     def step(args):
         page = raw_step(args)
+        words = str(page.get("words") or "").strip()
+        if words and not page.get("stale") and all(words != w for _t, _u, w in passed):
+            passed.append((page.get("title"), page.get("url") or "", words))
         if page.get("note") and page["note"] not in notes:
             notes.append(page["note"])
         return page
@@ -275,7 +309,12 @@ def run(goal, step, type_text, cancelled, max_steps=DEFAULT_STEPS, look=None):
                      + (" and pressed Enter" if args.get("enter") else ""),
              "select": f"chose \"{args.get('text', '')}\" in {_describe(element)}",
              "scroll": "scrolled down", "back": "went back"}[move])
-    lines = [_ENDINGS[ending]]
+    # Said first: the advisor and the stuck check read only the start of a long
+    # result, and three reports that had read 24 pages between them looked like
+    # three failures (2026-12-30).
+    words, read = _page_words(passed)
+    lines = [_ENDINGS[ending] + (f" Read {read} page{'s' * (read != 1)} on the way; what each said is below."
+                                 if read else "")]
     if done_so_far:
         lines.append("Did: " + "; ".join(done_so_far) + ".")
     lines.extend(notes)
@@ -287,6 +326,8 @@ def run(goal, step, type_text, cancelled, max_steps=DEFAULT_STEPS, look=None):
                      + "This isn't a dead end: carry on with the browser tools yourself (one "
                        "click is a click, not a browser_do), then finish the task.")
     lines.append(f"Now on: {page.get('title') or '(untitled)'} | {page.get('url') or ''}")
+    if words:
+        lines.append(words)
     logger.info("browser_do %r: %s after %d steps in %.1fs", goal[:80], ending, len(done_so_far),
                 time.monotonic() - started)
     return "\n".join(lines), log

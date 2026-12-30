@@ -178,6 +178,10 @@ class Session:
         self.turn_follow_ups = 0
         self.follow_up_at = 0
         self.gave_up_nudged = False
+        self.whole_checked = False
+        # The turn's steps, run in a row (agent._rest_of_turn).
+        self.turn_stepping = False
+        self.turn_next = None
         self.turn_plan = []
 
         # Both default to the safe answer, so a turn that never called
@@ -225,6 +229,7 @@ class Session:
         self.turn_follow_ups = 0
         self.follow_up_at = 0
         self.gave_up_nudged = False
+        self.whole_checked = False
         # The plan tool's checklist (agent.update_plan), for this turn only.
         self.turn_plan = []
 
