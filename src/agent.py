@@ -34,6 +34,7 @@ import src.remember as remember
 import src.responses_api as responses_api
 import src.anthropic_api as anthropic_api
 import src.thinking as thinking
+import src.this_request as this_request
 import src.premium as premium
 import src.tool_universe as tool_universe
 import src.turn_tools as turn_tools
@@ -6315,8 +6316,7 @@ _REFUSED = re.compile(r"the user said no|do(?:n't| not) (?:retry it|try another 
 def _turn_actions(messages):
     """This turn's tool calls as short lines for Jev: name, the argument that
     says what it was for, and how the result began."""
-    start = next((i for i in range(len(messages) - 1, 0, -1)
-                  if messages[i].get("role") == "user" and not messages[i].get("auto")), 0)
+    start = this_request.start_of_turn(messages)
     results = {m.get("tool_call_id"): str(m.get("content") or "")
                for m in messages[start:] if m.get("role") == "tool"}
     out = []
@@ -6334,7 +6334,8 @@ def _turn_actions(messages):
                          if args.get(k)), "") or next((v for v in args.values() if isinstance(v, str) and v.strip()), "")
             out.append(f"{fn.get('name')}({jev.one_line(what, 80)}) -> "
                        f"{jev.one_line(results.get(call.get('id'), ''), 80)}")
-    return out, (messages[start].get("content") if start else "")
+    # A turn that used no tools has its reply judged by what was just said: "thanks" isn't the old job again.
+    return out, (this_request.request(messages, start) if out else messages[start].get("content") if start else "")
 
 
 # How a closing offer opens (PROACTIVE_INSTRUCTION's "Want me to…?"), and the
