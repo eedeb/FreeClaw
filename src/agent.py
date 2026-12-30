@@ -1080,7 +1080,9 @@ def _answer_digest(result):
     """What makes two results the same: the text and any images with it. A
     browser screenshot's text is only the page's title and address, the same
     however much the page itself has changed."""
-    digest = hashlib.sha1(str(result).encode("utf-8", "replace"))
+    # Without the words that come with a page: they're left out the second time
+    # in a row (browser_server._new_words), and the picture says the same.
+    digest = hashlib.sha1(str(result).split("\n\nText in view:\n", 1)[0].encode("utf-8", "replace"))
     for image in getattr(result, "images", None) or ():
         digest.update(b"\0" + str(image).encode("utf-8", "replace"))
     return digest.hexdigest()
@@ -6256,6 +6258,45 @@ GAVE_UP_NUDGE = (
     "above. If it needs something from them, isn't allowed, or shouldn't be done, leave it there and "
     "say so in a sentence.")
 
+# Added when the reply asked them something: the check isn't their answer.
+NOT_A_YES = (" This is not an answer to what you asked them: don't send, buy, delete or change "
+             "anything you were asking about.")
+
+# ── the whole of it ──
+#
+# "Which of my orders…", "every bill that…": the answer is only right if the
+# whole set was gone through, and the usual miss is quiet. The agent reads the
+# lists, opens the first few that look likely, and gives a total as if it had
+# opened them all. Neither Jev nor the advisor can see what was passed over
+# (they get each step's first line), but the agent can: it's in its own
+# history. So on a request like that it is asked, once a turn and before the
+# reply goes out, to go down the set again.
+WHOLE_THRESHOLD = 0.7
+WHOLE_MIN_STEPS = 2
+WHOLE_PREFIX = "[Automatic check, not typed by the user]"
+WHOLE_NOTE = (
+    "This request covers a whole set of things, so before the answer goes out, go down the set in what "
+    "you read above. Which entries could still change the answer that you only saw in a list, or passed "
+    "over? Open those now. Check each thing you're about to claim, and each one you ruled out, against "
+    "its own record and any rule or date that applies to it; before saying something is missing or never "
+    "happened, look in each place it could have been recorded. Then answer. If something can't be "
+    "checked, say which, and don't call the result complete.")
+
+
+def _whole_check(sess, follow):
+    """The verdict (shaped like the advisor's) that sends a reply back over the
+    whole set it answers for, or None."""
+    if (not follow or getattr(sess, "whole_checked", False)
+            or float(follow.get("whole") or 0) < WHOLE_THRESHOLD
+            or follow.get("status") == "needs_user"
+            or len(sess.turn_tool_names) < WHOLE_MIN_STEPS
+            or advisor.spoken(sess) or _was_refused(sess.messages)):
+        return None
+    sess.whole_checked = True
+    advisor.went_over(sess)
+    return {"verdict": "fix", "kind": "whole", "advice": WHOLE_NOTE,
+            "shown": "Going back over the whole set before answering."}
+
 
 def _was_refused(messages):
     """Whether this turn ran into a no: the person's, or an approval's."""
@@ -6371,10 +6412,21 @@ class _OfferHold:
         return out
 
 
+def _before_closing_offer(text):
+    """`text` without the offer it ends on ("Want me to…?"), whatever is being
+    offered; all of it when it ends some other way or is nothing but that."""
+    if not text.endswith("?"):
+        return text
+    start = max((m.end() for m in _SENTENCE_END.finditer(text)), default=0)
+    if not _OfferHold._key(text[start:]).startswith(_OFFER_OPENERS):
+        return text
+    return text[:start].rstrip() or text
+
+
 def _follow_through(reply):
     """Jev's look at a finished reply, or None when it doesn't apply: no key,
-    Stop pressed, already nudged this turn, nothing said, a question back to
-    the user, or a reply that is FreeClaw's own error text."""
+    Stop pressed, already nudged this turn, nothing said, or a reply that is
+    FreeClaw's own error text."""
     sess = _sess()
     text = (reply or "").strip()
     # A greeting answered (jev._local_route) has nothing to follow through on.
@@ -6387,8 +6439,13 @@ def _follow_through(reply):
     if (not jev.enabled() or cancellation.is_stopped() or not sess.turn_prefix
             or sess.turn_follow_ups >= FOLLOW_THROUGH_MAX or not text
             or (sess.turn_follow_ups and len(sess.turn_tool_names) <= getattr(sess, "follow_up_at", 0))
-            or text.endswith("?") or text.startswith("(No response")):
+            or _out_of_steps(sess) or text.startswith("(No response")):
         return None
+    # Ending on a question doesn't make the work before it finished: "Two are
+    # missing. Want me to draft a message?" went unchecked with half the list
+    # unopened. An offer at the end is left out of what's judged; any other
+    # question stays in, and Jev says whether it's waiting on them.
+    text = _before_closing_offer(text)
     actions, request = _turn_actions(sess.messages)
     # A scheduled task's run has nobody waiting for more: a nudge costs a
     # round, and the work it starts can send a second notification. 16 of 28
@@ -6427,6 +6484,54 @@ def _wait_to_resume(seconds):
 
 # The model asked for when a provider names none of its own.
 DEFAULT_MODEL = "openai/gpt-oss-120b"
+
+
+# ── one step after another ───────────────────────────────────
+#
+# Every tool call is followed by a step of its own: agent_stream called again
+# with the tool's result. Called from inside the step before it, as it used to
+# be, each step sat on top of all the earlier ones, together with whatever a
+# host has wrapped around agent_stream, and a long job ended at Python's
+# recursion limit: "All providers failed", nothing to show for the work, about
+# 87 tool calls in on an install with ten wrappers (2026-12-29). So a step only
+# leaves word of the one after it, and the turn's first step runs them in a
+# row. Each still goes through agent_stream by name, wrappers and all.
+
+def _rest_of_turn(**step):
+    """Run `step` and every step it leads to, one after another."""
+    sess = _sess()
+    outer, sess.turn_stepping = getattr(sess, "turn_stepping", False), True
+    try:
+        while step:
+            sess.turn_next = None
+            yield from agent_stream(**step)
+            step, sess.turn_next = sess.turn_next, None
+    finally:
+        sess.turn_stepping, sess.turn_next = outer, None
+
+
+def _next_step(**step):
+    """Go on to `step`: left for the loop above when there is one, else run
+    from here to the turn's end."""
+    sess = _sess()
+    if getattr(sess, "turn_stepping", False):
+        sess.turn_next = step
+        return
+    yield from _rest_of_turn(**step)
+
+
+# The most requests one turn makes before it is asked to stop and say where it
+# got to. The recursion limit was the only end a turn going in circles had. A
+# host may set a lower one of its own. 0 turns it off.
+TURN_STEP_LIMIT = int(os.environ.get("FC_TURN_STEP_LIMIT", "150") or 0)
+TURN_STEP_NOTE = (
+    "\n\nThis turn has used all {limit} of its steps. Don't call any more tools: answer now with "
+    "what you have so far, say plainly what's left undone, and offer to carry on if they send "
+    "another message.")
+
+
+def _out_of_steps(sess):
+    return bool(TURN_STEP_LIMIT and (getattr(sess, "turn_usage", None) or {}).get("requests", 0) >= TURN_STEP_LIMIT)
 
 
 def agent_stream(user_input=None, system_input=None, tool_input=None, tool_id=None, tool_name=None,
@@ -6709,6 +6814,11 @@ def agent_stream(user_input=None, system_input=None, tool_input=None, tool_id=No
         check_tools = sess.turn_prefix["tools"]
     else:
         raise Exception("You must have either user input or system input.")
+    if not user_input and _out_of_steps(sess):
+        check_tools = None
+        head = {**eco_messages[0]}
+        head["content"] = str(head.get("content") or "") + TURN_STEP_NOTE.format(limit=TURN_STEP_LIMIT)
+        eco_messages = [head, *eco_messages[1:]]
     print('Received: ' + agent_input)
     # Waits used up on this request (_RESUME_WAITS), shared by both places a
     # request can fail below.
@@ -6759,8 +6869,8 @@ def agent_stream(user_input=None, system_input=None, tool_input=None, tool_id=No
     while True:
         # Tell the frontend which provider is about to answer. This fires once
         # per _create_completion call, and every tool-call continuation is its
-        # own recursive agent_stream() -> _create_completion() call (see the
-        # `yield from agent_stream(...)` below), so a fallback mid-conversation
+        # own agent_stream() -> _create_completion() call (see the
+        # `_next_step(...)` below), so a fallback mid-conversation
         # (or even mid a single tool round-trip) surfaces here too, not just at
         # the very start of the turn.
         sess.turn_usage["requests"] += 1
@@ -7322,7 +7432,7 @@ def agent_stream(user_input=None, system_input=None, tool_input=None, tool_id=No
                 yield {"type": "stopped"}
                 return
             else:
-                yield from agent_stream(tool_input=result, tool_id=tc["id"], tool_name=command_name)
+                yield from _next_step(tool_input=result, tool_id=tc["id"], tool_name=command_name)
         return
 
     final_msg = {
@@ -7357,7 +7467,7 @@ def agent_stream(user_input=None, system_input=None, tool_input=None, tool_id=No
         if closing_offer:
             yield {"type": "token", "text": offer_hold.release()}
         yield from _take_steering(sess)
-        yield from agent_stream(resume=True)
+        yield from _next_step(resume=True)
         return
     # One look at whether the reply finished the job (_follow_through), read
     # without its closing offer. The verdict is kept on the reply either way,
@@ -7383,20 +7493,25 @@ def agent_stream(user_input=None, system_input=None, tool_input=None, tool_id=No
         sess.follow_up_at = len(sess.turn_tool_names)
         gave_up = follow.get("kind") == "gave_up"
         sess.gave_up_nudged = sess.gave_up_nudged or gave_up
-        agent_messages.append({"role": "user", "content": GAVE_UP_NUDGE if gave_up else FOLLOW_THROUGH_NUDGE,
+        nudge = GAVE_UP_NUDGE if gave_up else FOLLOW_THROUGH_NUDGE
+        if judged.rstrip().endswith("?"):
+            nudge += NOT_A_YES
+        agent_messages.append({"role": "user", "content": nudge,
                                "auto": True,
                                "ts": datetime.now().strftime(PING_TIME_FORMAT)})
         logger.info("Follow-through: reply looked unfinished (%s); nudging once", follow)
         if unsent:
             yield {"type": "token", "text": unsent}
         yield {"type": "follow_through", "follow": follow}
-        yield from agent_stream(resume=True)
+        yield from _next_step(resume=True)
         return
     # The advisor's look (src/advisor.py), when the reply check flagged the
     # turn or it had trouble. Advice to act on comes back as a note and the
     # turn carries on, as a follow-through nudge does.
-    verdict = advisor.after_reply(sess, _tools_user(), agent_messages, buffer, follow) \
-        if not cancellation.is_stopped() and sess.turn_prefix else None
+    verdict = None
+    if not cancellation.is_stopped() and sess.turn_prefix:
+        verdict = _whole_check(sess, follow) or advisor.after_reply(
+            sess, _tools_user(), agent_messages, buffer, follow)
     if advisor.results(sess):
         final_msg["advisor"] = advisor.results(sess)
         if sess.turn_route is not None:
@@ -7406,19 +7521,23 @@ def agent_stream(user_input=None, system_input=None, tool_input=None, tool_id=No
         # draft is marked hidden, for the page to keep with the turn's steps.
         # Said aloud on a call it can't be taken back, so there it stays.
         replaced = not advisor.spoken(sess)
-        note = f"{advisor.NOTE_PREFIX} {verdict['advice']}"
+        prefix = advisor.NOTE_PREFIX if verdict["kind"] != "whole" else WHOLE_PREFIX
+        note = f"{prefix} {verdict['advice']}"
         if replaced:
             final_msg["follow"] = {**(final_msg.get("follow") or {}), "hidden": True}
             note += "\n\n" + advisor.REDO_NOTE
         agent_messages.append({"role": "user", "content": note,
-                               "auto": True, "auto_kind": "advisor", "ts": datetime.now().strftime(PING_TIME_FORMAT)})
-        logger.info("Advisor: the reply needs work; carrying on")
-        yield {"type": "advisor", "kind": verdict["kind"], "advice": verdict["advice"], "resume": True,
+                               "auto": True, **({"auto_kind": "advisor"} if verdict["kind"] != "whole" else {}),
+                               "ts": datetime.now().strftime(PING_TIME_FORMAT)})
+        logger.info("%s: the reply needs work; carrying on", verdict["kind"])
+        yield {"type": "advisor", "kind": verdict["kind"], "advice": verdict.get("shown") or verdict["advice"],
+               "resume": True,
                **({"hide": True, "draft": final_msg["content"]} if replaced else {})}
         after = len(agent_messages)
         answered = False
         try:
-            yield from agent_stream(resume=True)
+            # To its end, not just its next step: what follows looks at the answer.
+            yield from _rest_of_turn(resume=True)
             answered = any(m.get("role") == "assistant" and not m.get("tool_calls")
                            and str(m.get("content") or "").strip() for m in agent_messages[after:])
         finally:

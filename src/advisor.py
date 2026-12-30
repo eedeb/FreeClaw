@@ -605,6 +605,13 @@ def after_reply(sess, user, messages, reply, follow):
     if gave_up(follow) and not agent._was_refused(sess.messages):
         return _review(sess, user, "reply", messages, reply=reply, stuck=True, system=GIVE_UP_PROMPT,
                        clip=TOOL_NAME_CLIP)
+    # It has just gone back over everything itself (agent._whole_check), with
+    # all of it in view; the digest shows the start of each step. On eight
+    # such replies (2026-12-29) a look here cost 18-54 credits, often as much
+    # as the job: three passed, and two were sent after a mistake that wasn't
+    # there. A loop or failing steps still bring one.
+    if _turn(sess).get("went_over") and not (_turn(sess)["loop"] or _turn(sess)["fails"] >= FAIL_TRIGGER):
+        return None
     why = None
     if follow and follow.get("advisor"):
         why = "the reply check flagged this turn for review"
@@ -616,6 +623,11 @@ def after_reply(sess, user, messages, reply, follow):
     if not why:
         return None
     return _review(sess, user, "reply", messages, reply=reply, trouble=why)
+
+
+def went_over(sess):
+    """The agent was sent back over its own work this turn, without a look from here."""
+    _turn(sess)["went_over"] = True
 
 
 def gave_up(follow):
