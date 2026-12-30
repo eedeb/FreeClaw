@@ -14,12 +14,11 @@ everyday work. A turn moves to HARD_EFFORT, from the step about to be sent, when
 
 Scheduled tasks and sub-agents nobody is watching move up only by the failure
 rule. A turn goes up at most once and never back down inside it, and the next
-message starts at low again: OpenAI caches a conversation per effort as it does
-per model, so switching back and forth would throw the cache away; this way a
-conversation's first hard step writes its prompt once into the high-effort
-cache, and the next message reads the low one back untouched. The effort itself
-is said as a configuration_update item (responses_api.EFFORT_KEY), the request's
-own effort unchanged, so even that first step keeps the cached prefix.
+message starts at low again. The effort is said as a configuration_update item
+(responses_api.EFFORT_KEY), the request's own effort unchanged: changing that one
+throws the cache away, as changing the model does. The item stays in the
+conversation at the message it was for (responses_api.EFFORT_MARK), so the turn
+after a hard one reads all of it from the cache too.
 
 From Talon (FreeClaw's hosted version), where it has run on every account since
 2026-11-15. Only Responses-API providers have an effort to change; for the rest
