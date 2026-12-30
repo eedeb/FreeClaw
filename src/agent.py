@@ -1360,20 +1360,22 @@ def _sees_images():
     return any(name not in _unsupported_extras for name in names)
 
 
-# The tag the chat page puts at the start of a message with an upload
-# (Flask/templates/chat.html: FILE_TAG_RE).
-_UPLOAD_TAG = re.compile(r'^\[File uploaded: "(.*?)" → (.*?)\]')
+# The most images of one message sent as they are; any more are still files it
+# can open. As many as the chat page and the iPhone app let be picked.
+_MESSAGE_IMAGES = 10
 
 
 def _attach_upload(message, static_dir):
-    """An image the person sent goes to the model as the image itself, on
-    their message, instead of waiting for a tool call to describe it."""
-    m = _UPLOAD_TAG.match(str(message.get("content") or ""))
-    if not m or not m.group(2).lower().endswith(_IMAGE_EXTS) or not static_dir or not _sees_images():
+    """The images the person sent go to the model as the images themselves, on
+    their message, instead of waiting for a tool call to describe them."""
+    files, _words = this_request.uploads(message.get("content"))
+    files = [path for _name, path in files if path.lower().endswith(_IMAGE_EXTS)]
+    if not files or not static_dir or not _sees_images():
         return
-    got = _image_data_url(os.path.join(static_dir, os.path.basename(m.group(2))))
-    if got:
-        message["images"] = [got[0]]
+    got = [_image_data_url(os.path.join(static_dir, os.path.basename(path))) for path in files[:_MESSAGE_IMAGES]]
+    images = [g[0] for g in got if g]
+    if images:
+        message["images"] = images
 
 
 def _with_tool_images(messages):
@@ -1396,7 +1398,8 @@ def _with_tool_images(messages):
         images = m.get("images") or ()
         if not images:
             continue
-        label = ("The image they sent:" if m.get("role") == "user"
+        label = (("The image they sent:" if len(images) == 1 else "The images they sent, in order:")
+                 if m.get("role") == "user"
                  else f"Image returned by {m.get('name') or 'the tool'}:")
         out.append({"role": "user", "content": [
             {"type": "text", "text": label},
@@ -5609,15 +5612,28 @@ def _history_for_request(messages, full_start, lean_start, picked=None):
 # run is cut a third as often.
 _MAX_HISTORY_IMAGES = 8
 _KEEP_HISTORY_IMAGES = 3
+# And in pictures, now that one message can bring ten: past the first number,
+# back to the second, though never the newest message's.
+_MAX_HISTORY_PICTURES = 24
+_KEEP_HISTORY_PICTURES = 12
 
 
 def _prune_history_images(messages):
-    """Once more than _MAX_HISTORY_IMAGES images are attached, drop all but the
-    most recent _KEEP_HISTORY_IMAGES."""
+    """Once more than _MAX_HISTORY_IMAGES messages have images attached, drop
+    all but the most recent _KEEP_HISTORY_IMAGES; and the oldest too when it's
+    their pictures that add up."""
     attached = [m for m in messages if m.get("images")]
-    if len(attached) <= _MAX_HISTORY_IMAGES:
-        return
-    for m in attached[:-_KEEP_HISTORY_IMAGES]:
+    keep = len(attached)
+    if keep > _MAX_HISTORY_IMAGES:
+        keep = _KEEP_HISTORY_IMAGES
+    if sum(len(m["images"]) for m in attached) > _MAX_HISTORY_PICTURES:
+        shown = 0
+        for n, m in enumerate(reversed(attached)):
+            shown += len(m["images"])
+            if n and shown > _KEEP_HISTORY_PICTURES:
+                keep = min(keep, n)
+                break
+    for m in attached[:len(attached) - keep]:
         m.pop("images", None)
 
 

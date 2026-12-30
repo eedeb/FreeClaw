@@ -6,17 +6,46 @@ a message or two further up: asked whether a turn had strayed from "ran it",
 the stuck check had nothing to hold it to, and it wandered for five minutes
 (2026-12-30). So a short message comes with what it may be carrying on from.
 """
+import re
+
 SHORT = 80            # a message this long or less may lean on what came before it
 BACK = 4              # how many of the person's messages to look back over for the job
 ASKED_CLIP = 600
 SAID_CLIP = 300
 
 
+# The lines the chat page and the iPhone app put at the start of a message sent
+# with files, one a file (Flask/templates/chat.html: FILE_TAG_RE).
+_UPLOAD_TAG = re.compile(r'\s*\[File uploaded: "(.*?)" → (.*?)\]')
+NAMES_SHOWN = 3
+
+
+def uploads(text):
+    """([(name, path), ...], the words after them) of a message sent with files."""
+    text, at, files = str(text or ""), 0, []
+    while m := _UPLOAD_TAG.match(text, at):
+        files.append((m.group(1), m.group(2)))
+        at = m.end()
+    return files, text[at:].strip() if files else text
+
+
+def words(text):
+    """A message as a check that only sees the start of it should read it: ten
+    files sent at once are a thousand characters before the first word, so
+    several are said in one short line. One file is left as it is."""
+    files, rest = uploads(text)
+    if len(files) < 2:
+        return text
+    names = ", ".join(_line(n, 40) for n, _path in files[:NAMES_SHOWN])
+    more = len(files) - NAMES_SHOWN
+    return f"[{len(files)} files sent: {names}{f' and {more} more' if more > 0 else ''}] {rest}".rstrip()
+
+
 def _text(m):
     c = m.get("content")
     if isinstance(c, list):
         c = " ".join(p.get("text", "") for p in c if isinstance(p, dict))
-    return str(c or "")
+    return words(str(c or ""))
 
 
 def _line(text, n):

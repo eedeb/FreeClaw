@@ -156,7 +156,7 @@ Once installed, open the URL the installer printed — something like `http://19
 - Type a message and press **Enter** to send (Shift+Enter for a newline)
 - Agent responses are rendered with full markdown — code blocks, lists, bold, links, etc.
 - A live **token count** is shown in the top right so you can keep an eye on usage — the provider's own exact figure where available, hover it for the breakdown (see [Token Counts](#token-counts))
-- Use the **attach button** to upload a file — FreeClaw can read it back, including describing images in detail
+- Use the **attach button** to upload files, up to 10 with one message — FreeClaw can read it back, including describing images in detail
 - The **Terra button** beside Send puts every message on the bigger model until you turn it off; the agent's scheduled tasks follow it
 - Press and hold a message to **react** to it
 - The **video call** button in the header opens a full-screen call with the eagle (see [Video Calls](#video-calls))

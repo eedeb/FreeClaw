@@ -44,6 +44,7 @@ import time
 import httpx
 
 import src.mcp_client as mcp_client
+import src.this_request as this_request
 from src.logging_setup import get_logger
 
 logger = get_logger(__name__)
@@ -201,7 +202,7 @@ def candidates(messages, end):
             continue  # a follow-through nudge, not something the user said
         if role == "user" and isinstance(m.get("content"), str):
             tools_used = []
-            out.append((i, "user", m["content"], ()))
+            out.append((i, "user", this_request.words(m["content"]), ()))
         elif role == "assistant":
             for call in m.get("tool_calls") or ():
                 name = ((call or {}).get("function") or {}).get("name")
@@ -260,7 +261,7 @@ def _state(user_input, cands, units, sections, servers=()):
             parts.append(line)
         parts.append("")
     parts.append("CURRENT REQUEST:")
-    parts.append(user_input)
+    parts.append(this_request.words(user_input))
     return "\n".join(parts)
 
 
