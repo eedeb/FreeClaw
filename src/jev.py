@@ -579,6 +579,11 @@ def follow_through(request, actions, reply, review=False):
                         "or do itself, with a computer, its files, the web and the tools in the ACTIONS, rather "
                         "than something only the person has or may decide (a password, a code, permission, a "
                         "choice, a fact about themselves, switching something on)?"}
+    questions["whole"] = {
+        "type": "noul",
+        "instructions": "To be right, does the answer to the REQUEST have to take in every one of a set of things "
+                        "that has to be gone through (each order, message, file, listing, entry), rather than "
+                        "find one thing, read one page, or make or do something?"}
     if review:
         questions["review"] = {
             "type": "noul",
@@ -603,6 +608,7 @@ def follow_through(request, actions, reply, review=False):
            "promise": round(promise, 2), "nudge": bool(nudge), "ms": ms}
     out["empty"] = round(_p(answers, "empty") or 0.0, 2)
     out["own"] = round(_p(answers, "own") or 0.0, 2)
+    out["whole"] = round(_p(answers, "whole") or 0.0, 2)
     if gave_up(out):
         out["gave_up"] = True
     if review:
