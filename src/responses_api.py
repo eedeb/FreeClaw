@@ -66,6 +66,14 @@ PHASE_KEY = "_fc_phase"          # per call, overriding PHASE (a host trying it 
 # switching it threw the conversation's cache away. Set this key on the call to
 # the effort wanted; the request itself stays at REASONING_EFFORT.
 EFFORT_KEY = "reasoning_effort"
+# The update stays where it was said once the turn is over: the message that
+# started a turn is marked with the effort it was sent at (agent.mark_turn_effort),
+# and every later request says it again in the same place, and the usual effort
+# before the next turn's message. Said only while its turn lasted, it went missing
+# from the next request, which then read nothing of the hard turn from the cache:
+# 5,197 tokens of 13,096 where it's now 12,875 (gpt-6-luna, 2026-12-30).
+EFFORT_MARK = "effort"
+KEEPS_EFFORT = True              # for a host: a hard turn leaves the next one's cache warm
 
 # Prompt caching on OpenAI's own endpoint (set by agent._send, which knows the
 # provider): `prompt_cache_key` keeps one agent's requests on the machines that
@@ -291,18 +299,22 @@ def _allowed_tools_universe(universe, tools, freeform=False, shell_names=False):
     return [full[name] for name in sorted(full)]
 
 
-def _messages_to_input(messages, phase=True, freeform=()):
+def _messages_to_input(messages, phase=True, freeform=(), efforts=None):
     """The conversation as a flat Responses `input` list.
 
     Responses has no `messages` array and no `tool` role. A turn is a sequence
     of items where a tool call and its result are two separate entries linked
     by call_id, and the reasoning that led to them is a third. Order matters:
     the reasoning has to precede the calls it produced, or the model gets its
-    own conclusions without the thinking that reached them."""
+    own conclusions without the thinking that reached them.
+
+    `efforts` is {index of a message: the effort said just before it}."""
     items = []
     custom_calls = set()            # call ids sent as custom_tool_call: their outputs match
-    for m in messages:
+    for i, m in enumerate(messages):
         role = m.get("role")
+        if efforts and i in efforts:
+            items.append({"type": "configuration_update", "reasoning": {"effort": efforts[i]}})
 
         if role == "tool":
             items.append({
@@ -377,9 +389,10 @@ def build_request(call_kwargs):
             fn = t.get("function") if isinstance(t, dict) else None
             if fn and freeform_param(fn):
                 freeform[fn.get("name")] = freeform_param(fn)
+    messages, effort = call_kwargs.get("messages") or [], call_kwargs.get(EFFORT_KEY)
     request = {
         "model": call_kwargs.get("model"),
-        "input": _messages_to_input(call_kwargs.get("messages") or [], phase, freeform),
+        "input": _messages_to_input(messages, phase, freeform, _effort_changes(messages, effort)),
         "stream": True,
         # Ours to keep — see the module docstring.
         "store": False,
@@ -405,17 +418,8 @@ def build_request(call_kwargs):
     if freeform and any(t.get("type") == "custom" for t in request.get("tools") or []):
         # One patch tool a conversation (the Developer app's): its name back.
         request[_NAMES_KEY] = {FREEFORM_NAME: next(iter(freeform))}
-    effort = call_kwargs.get(EFFORT_KEY)
-    if effort and effort != REASONING_EFFORT:
-        messages = call_kwargs.get("messages") or []
-        at = _turn_start(messages)
-        if at is None:
-            _insert_effort(request["input"], effort)
-        else:
-            # Where the turn's own message lands among the items: everything
-            # before it, converted the same way (the conversion goes in order).
-            before = len(_messages_to_input(messages[:at], phase, freeform))
-            request["input"].insert(before, {"type": "configuration_update", "reasoning": {"effort": effort}})
+    if effort and effort != REASONING_EFFORT and _turn_start(messages) is None:
+        _insert_effort(request["input"], effort)
     # temperature and top_p are dropped deliberately: reasoning models reject
     # them outright, and the chain only ever sends them at their defaults.
     return request
@@ -433,6 +437,23 @@ def _turn_start(messages):
         if m.get("role") == "user" and m.get("ts"):
             return i
     return None
+
+
+def _effort_changes(messages, effort=None):
+    """{index of a user message: the effort to say just before it}, wherever it
+    changes. A turn runs at the effort its message is marked with, or the usual
+    one; the newest at `effort`, when the call asks for one. A message sent into
+    a turn already running (steering) goes on at that turn's."""
+    start, now, changes = _turn_start(messages), REASONING_EFFORT, {}
+    for i, m in enumerate(messages):
+        if m.get("role") != "user":
+            continue
+        level = m.get(EFFORT_MARK) or (REASONING_EFFORT if m.get("ts") and not m.get("steered") else None)
+        if i == start and effort:
+            level = effort
+        if level and level != now:
+            changes[i] = now = level
+    return changes
 
 
 def _insert_effort(items, effort):

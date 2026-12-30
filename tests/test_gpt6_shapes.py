@@ -61,6 +61,40 @@ class TestRequest(unittest.TestCase):
         self.assertEqual(plain["input"], [i for i in items if i.get("type") != "configuration_update"])
         self.assertNotIn("configuration_update", json.dumps(self.build(**{ra.EFFORT_KEY: ra.REASONING_EFFORT})))
 
+    def test_a_hard_turn_stays_in_the_cache_for_the_next_ones(self):
+        up, down = ({"type": "configuration_update", "reasoning": {"effort": e}} for e in ("high", ra.REASONING_EFFORT))
+        sess = types.SimpleNamespace(messages=[
+            {"role": "system", "content": "sys"},
+            {"role": "user", "content": "hi", "ts": "1"}, {"role": "assistant", "content": "hello"},
+            {"role": "user", "content": "fix it", "ts": "2"}])
+        build = lambda **k: ra.build_request({"model": "m", "messages": list(sess.messages), **k})["input"]   # noqa: E731
+        agent.mark_turn_effort(sess, "high")
+        first = build(**{ra.EFFORT_KEY: "high"})
+        sess.messages += [{"role": "assistant", "content": "", "tool_calls": [{"id": "c1", "function": {"name": "run", "arguments": "{}"}}]},
+                          {"role": "tool", "tool_call_id": "c1", "content": "exit 0"},
+                          {"role": "user", "content": "the other file too", "ts": "3", "steered": True}]
+        second = build(**{ra.EFFORT_KEY: "high"})
+        self.assertEqual(second[:len(first)], first)
+        self.assertEqual(second.count(up), 1, "a message sent into the turn doesn't say it again")
+        sess.messages += [{"role": "assistant", "content": "Done."}, {"role": "user", "content": "thanks", "ts": "4"}]
+        third = build()
+        self.assertEqual(third[:len(second)], second)
+        self.assertEqual(third[-2:], [down, {"role": "user", "content": "thanks"}])
+        sess.messages += [{"role": "assistant", "content": "Any time."}, {"role": "user", "content": "bye", "ts": "5"}]
+        fourth = build()
+        self.assertEqual(fourth[:len(third)], third)
+        self.assertEqual([i for i in fourth if i.get("type") == "configuration_update"], [up, down])
+
+    def test_the_mark_stays_ours(self):
+        marked = {"role": "user", "content": "fix it", "ts": "2", "effort": "high"}
+        sent = agent._prepare_kwargs({"messages": [marked]}, "m", None, "chat")["messages"][0]
+        self.assertEqual(sent, {"role": "user", "content": "fix it"})
+        self.assertNotIn("effort", agent._lean_message(marked, clip=False))
+        self.assertEqual(marked["effort"], "high")
+        usual = types.SimpleNamespace(messages=[{"role": "user", "content": "x", "ts": "1"}])
+        agent.mark_turn_effort(usual, ra.REASONING_EFFORT)
+        self.assertNotIn("effort", usual.messages[0])
+
     def test_the_effort_item_stays_put_when_a_tool_returns_an_image(self):
         conv = [{"role": "system", "content": "sys"},
                 {"role": "user", "content": "old", "ts": "2026-11-23 10:00"},
