@@ -689,6 +689,9 @@
       height: auto;
       border-radius: 12px;
     }
+    /* Several at once: square tiles, two across. */
+    .bubble .msg-images { display: grid; grid-template-columns: repeat(2, minmax(0, 150px)); gap: 6px; }
+    .bubble .msg-images .msg-image { width: 100%; max-height: none; aspect-ratio: 1; object-fit: cover; }
     .bubble .msg-caption { margin-top: 8px; text-decoration: none; }
 
     /* Thinking dots */
@@ -830,22 +833,24 @@
     #upload-btn:active { transform: scale(0.92); }
     #upload-btn svg { width: 20px; height: 20px; }
 
-    /* ── File preview pill ── */
-    #file-preview {
-      display: none;
+    /* ── Files to send: pictures as themselves, anything else a pill ── */
+    #file-previews { display: none; flex-wrap: wrap; gap: 8px; margin: 0 0 6px; max-height: 236px; overflow-y: auto; }
+    #file-previews.visible { display: flex; }
+    .file-preview {
+      display: flex;
       align-items: center;
       gap: 8px;
       padding: 7px 12px;
       background: var(--surface-2);
       border: 1px solid var(--border);
       border-radius: 14px;
-      margin: 0 0 6px;
+      flex: 1 1 100%;
+      min-width: 0;
       position: relative;
       overflow: hidden;
       animation: fadeUp 0.18s ease forwards;
     }
-    #file-preview.visible { display: flex; }
-    #file-preview-bar {
+    .file-preview-bar {
       position: absolute;
       left: 0; top: 0; bottom: 0;
       background: var(--accent-soft);
@@ -853,7 +858,7 @@
       transition: width 0.25s ease;
       pointer-events: none;
     }
-    #file-preview-name {
+    .file-preview-name {
       position: relative;
       font-size: 13px;
       font-weight: 500;
@@ -862,8 +867,8 @@
       text-overflow: ellipsis;
       white-space: nowrap;
     }
-    #file-preview-status { position: relative; font-size: 11.5px; color: var(--muted); white-space: nowrap; max-width: 62%; overflow: hidden; text-overflow: ellipsis; }
-    #file-remove-btn {
+    .file-preview-status { position: relative; font-size: 11.5px; color: var(--muted); white-space: nowrap; max-width: 62%; overflow: hidden; text-overflow: ellipsis; }
+    .file-remove-btn {
       position: relative;
       background: none; border: none;
       color: var(--muted);
@@ -874,7 +879,15 @@
       line-height: 1;
       flex-shrink: 0;
     }
-    #file-remove-btn:hover { color: var(--err); background: var(--err-soft); }
+    .file-remove-btn:hover { color: var(--err); background: var(--err-soft); }
+    .file-preview img { display: none; }
+    .file-preview.picture { flex: 0 0 72px; width: 72px; height: 72px; padding: 0; }
+    .file-preview.picture img { display: block; width: 100%; height: 100%; object-fit: cover; }
+    .file-preview.picture.uploading img { opacity: 0.45; }
+    .file-preview.picture .file-preview-name, .file-preview.picture .file-preview-status { display: none; }
+    .file-preview.picture .file-preview-bar { top: auto; height: 4px; background: var(--accent); }
+    .file-preview.picture:not(.uploading) .file-preview-bar { display: none; }
+    .file-preview.picture .file-remove-btn { position: absolute; top: 4px; right: 4px; color: #fff; background: rgba(0, 0, 0, 0.6); }
 
     /* ── PWA Splash ── */
     #splash {
@@ -1767,19 +1780,14 @@
 
       <div id="side-answers" aria-live="polite"></div>
       <div id="input-area">
-        <div id="file-preview">
-          <div id="file-preview-bar"></div>
-          <span id="file-preview-name">filename.txt</span>
-          <span id="file-preview-status">ready</span>
-          <button id="file-remove-btn" title="Remove file">✕</button>
-        </div>
+        <div id="file-previews"></div>
         <div id="input-row">
-          <button id="upload-btn" title="Attach file">
+          <button id="upload-btn" title="Attach files">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
               <path d="m20.5 11.5-8.2 8.2a5.3 5.3 0 0 1-7.5-7.5l8.6-8.6a3.5 3.5 0 0 1 5 5l-8.6 8.6a1.8 1.8 0 0 1-2.5-2.5l7.9-7.9"/>
             </svg>
           </button>
-          <input type="file" id="file-input" style="display:none"/>
+          <input type="file" id="file-input" multiple style="display:none"/>
           <textarea id="user-input" placeholder="Message FreeClaw…" rows="1"></textarea>
           <button id="send-btn" title="Send">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
@@ -1971,11 +1979,7 @@
   const splash      = document.getElementById('splash');
   const uploadBtn   = document.getElementById('upload-btn');
   const fileInput   = document.getElementById('file-input');
-  const filePreview = document.getElementById('file-preview');
-  const fileBar     = document.getElementById('file-preview-bar');
-  const fileName    = document.getElementById('file-preview-name');
-  const fileStatus  = document.getElementById('file-preview-status');
-  const fileRemove  = document.getElementById('file-remove-btn');
+  const filePreviews = document.getElementById('file-previews');
 
   // Show splash only when running as installed PWA
   const isStandalone = window.navigator.standalone === true
@@ -1987,8 +1991,8 @@
   }
 
   let totalTokens  = 0;
-  let pendingFile  = null;
-  let uploading    = false;
+  let pendingFiles = [];         // files for the next message (addFile)
+  let uploading    = false;      // any of them still going up
   // Whose conversation this tab is showing. The server keeps it in the Flask
   // session, so nothing here needs to send it — except the context.md routes,
   // which are addressed by user name.
@@ -2414,7 +2418,7 @@
   // history from the server payload, it computes the token total itself
   // (covering tool calls/results too), so bubble-level counting is skipped
   // here to avoid double-counting.
-  function addMessage(role, text, imageUrl, opts) {
+  function addMessage(role, text, imageUrls, opts) {
     const countTokens = !opts || opts.countTokens !== false;
     removeEmpty();
     if (countTokens) {
@@ -2432,26 +2436,33 @@
     const bubble = document.createElement('div');
     bubble.className = 'bubble';
 
-    if (imageUrl) {
+    const images = imageUrls || [];
+    let pictures = bubble;
+    if (images.length > 1) {
+      pictures = document.createElement('div');
+      pictures.className = 'msg-images';
+      bubble.appendChild(pictures);
+    }
+    images.forEach((url, n) => {
       const link = document.createElement('a');
-      link.href = imageUrl;
+      link.href = url;
       link.target = '_blank';
       link.rel = 'noopener';
       link.className = 'msg-image-link';
       const img = document.createElement('img');
-      img.src = imageUrl;
-      img.alt = 'Uploaded image';
+      img.src = url;
+      img.alt = images.length > 1 ? `Uploaded image ${n + 1} of ${images.length}` : 'Uploaded image';
       img.className = 'msg-image';
       img.loading = 'lazy';
       link.appendChild(img);
-      bubble.appendChild(link);
-    }
+      pictures.appendChild(link);
+    });
 
     if (role === 'agent') {
       bubble.insertAdjacentHTML('beforeend', marked.parse(text || ''));
     } else if (text) {
       const caption = document.createElement('div');
-      caption.className = imageUrl ? 'msg-caption' : '';
+      caption.className = images.length ? 'msg-caption' : '';
       caption.textContent = text;
       bubble.appendChild(caption);
     }
@@ -2638,20 +2649,18 @@
     return total;
   }
 
-  // ── Pull an uploaded-file tag out of a message's text and, if it points
-  // at an image, return the image URL so it can be re-rendered as a
-  // bubble image (renderConversation() rebuilds bubbles from raw message
-  // text, which is where sendMessage() embeds this tag).
+  // ── Pull the uploaded-file tags out of a message's text (one line a file)
+  // and return the URLs of those that are images, so they can be re-rendered
+  // as bubble images (renderConversation() rebuilds bubbles from raw message
+  // text, which is where sendMessage() embeds these tags).
   const FILE_TAG_RE = /^\[File uploaded: "(.*?)" → (.*?)\]\n?\n?/;
   const IMAGE_EXT_RE = /\.(png|jpe?g|gif|webp|bmp|svg)$/i;
-  function extractFileTag(text) {
-    const m = text.match(FILE_TAG_RE);
-    if (!m) return { text, imageUrl: null };
-    const path = m[2];
-    return {
-      text: text.slice(m[0].length),
-      imageUrl: IMAGE_EXT_RE.test(path) ? path : null
-    };
+  function extractFileTags(text) {
+    const imageUrls = [];
+    for (let m; (m = text.match(FILE_TAG_RE)); text = text.slice(m[0].length)) {
+      if (IMAGE_EXT_RE.test(m[2])) imageUrls.push(m[2]);
+    }
+    return { text, imageUrls };
   }
 
   // ── A finished message's steps, folded ───────────────────
@@ -2912,8 +2921,8 @@
         const rawText = typeof msg.content === 'string'
           ? msg.content
           : (msg.content || []).filter(b => b.type === 'text').map(b => b.text).join('\n');
-        const { text, imageUrl } = extractFileTag(rawText);
-        addMessage('user', text, imageUrl, { countTokens: false, steered: !!msg.steered });
+        const { text, imageUrls } = extractFileTags(rawText);
+        addMessage('user', text, imageUrls, { countTokens: false, steered: !!msg.steered });
       } else if (msg.role === 'assistant') {
         // Thinking first — it streamed ahead of everything else this message
         // produced, so it renders in the same order it was seen live.
@@ -3280,31 +3289,63 @@
   // ── Thinking indicator ───────────────────────────────────
   // ── File upload helpers ──────────────────────────────────
 
+  const MAX_FILES = 10;            // with one message (src/agent.py _MESSAGE_IMAGES)
+  const UPLOADS_AT_ONCE = 3;
+  const waitingFiles = [];         // picked, and not going up yet
+  let uploadsRunning = 0;
+
+  function removeFile(item) {
+    pendingFiles = pendingFiles.filter(f => f !== item);
+    item.gone = true;
+    if (item.shown) URL.revokeObjectURL(item.shown);
+    item.el.remove();
+    filePreviews.classList.toggle('visible', pendingFiles.length > 0);
+  }
+
   function clearFile() {
-    pendingFile = null;
-    filePreview.classList.remove('visible');
-    fileBar.style.width = '0%';
+    [...pendingFiles].forEach(removeFile);
     fileInput.value = '';
   }
 
-  uploadBtn.addEventListener('click', () => fileInput.click());
-  fileRemove.addEventListener('click', clearFile);
+  // A file over the message box: a picture as itself, anything else its name.
+  function addFile(file) {
+    const el = document.createElement('div');
+    el.className = 'file-preview uploading';
+    el.innerHTML = '<img alt=""/><div class="file-preview-bar"></div><span class="file-preview-name"></span>'
+      + '<span class="file-preview-status">waiting…</span><button type="button" class="file-remove-btn">✕</button>';
+    el.querySelector('.file-preview-name').textContent = el.title = file.name;
+    const item = { file, el, name: file.name, path: '', isImage: file.type.startsWith('image/') };
+    const remove = el.querySelector('.file-remove-btn');
+    remove.title = 'Remove ' + file.name;
+    remove.setAttribute('aria-label', remove.title);
+    remove.addEventListener('click', () => removeFile(item));
+    if (item.isImage) {
+      const img = el.querySelector('img');
+      item.shown = URL.createObjectURL(file);
+      img.onload = () => { if (!item.failed) el.classList.add('picture'); };
+      img.src = item.shown;        // one the browser can't draw stays a name
+    }
+    pendingFiles.push(item);
+    filePreviews.appendChild(el);
+    filePreviews.classList.add('visible');
+    waitingFiles.push(item);
+  }
 
-  fileInput.addEventListener('change', async () => {
-    const file = fileInput.files[0];
-    if (!file) return;
-
-    fileName.textContent = file.name;
+  async function uploadFile(item) {
+    const file = item.file;
+    const fileBar = item.el.querySelector('.file-preview-bar');
+    const fileStatus = item.el.querySelector('.file-preview-status');
+    // The reason, not just "error": too big, out of space, not what its name
+    // says. In full on hover, since the bar is narrow. It isn't sent.
+    const failed = why => {
+      item.failed = true;
+      item.el.classList.remove('picture');
+      fileStatus.textContent = fileStatus.title = why;
+      fileBar.style.background = 'var(--err-soft)';
+      fileBar.style.width = '100%';
+    };
     fileStatus.textContent = 'uploading…';
-    fileStatus.title = '';
-    fileBar.style.background = '';
-    fileBar.style.width = '0%';
-    filePreview.classList.add('visible');
-    uploading = true;
-    sendBtn.disabled = true;
-
-    requestAnimationFrame(() => { fileBar.style.width = '80%'; });
-
+    requestAnimationFrame(() => { if (!item.path && !item.failed) fileBar.style.width = '80%'; });
     try {
       const form = new FormData();
       form.append('file', file);
@@ -3312,30 +3353,47 @@
       const data = await res.json();
 
       if (data.error) {
-        // The reason, not just "error": too big, out of space, not what its
-        // name says. In full on hover, since the bar is narrow.
-        fileStatus.textContent = String(data.error);
-        fileStatus.title = String(data.error);
-        fileBar.style.background = 'var(--err-soft)';
-        fileBar.style.width = '100%';
-        pendingFile = null;
+        failed(String(data.error));
       } else {
         fileBar.style.width = '100%';
         fileStatus.textContent = 'ready';
-        pendingFile = { name: file.name, path: data.path, isImage: file.type.startsWith('image/') };
+        item.path = data.path;
       }
     } catch {
-      fileStatus.textContent = 'failed';
-      pendingFile = null;
+      failed('failed');
     }
+    item.el.classList.remove('uploading');
+  }
 
-    uploading = false;
+  function uploadNext() {
+    while (uploadsRunning < UPLOADS_AT_ONCE && waitingFiles.length) {
+      const item = waitingFiles.shift();
+      if (item.gone) continue;
+      uploadsRunning++;
+      uploadFile(item).finally(() => { uploadsRunning--; uploadNext(); });
+    }
+    const was = uploading;
+    uploading = uploadsRunning > 0;
     // Back to whatever the turn says: a file picked while the agent is
     // working must not mark the page idle. That let a second message go out
     // mid-turn, and had the poller start following this page's own turn as
     // if it had come from somewhere else.
-    sendBtn.disabled = false;
-    if (!isStandalone) inputEl.focus();
+    sendBtn.disabled = uploading;
+    if (was && !uploading && !isStandalone) inputEl.focus();
+  }
+
+  uploadBtn.addEventListener('click', () => fileInput.click());
+
+  fileInput.addEventListener('change', () => {
+    const picked = [...fileInput.files];
+    fileInput.value = '';          // the same one can be picked again
+    const room = Math.max(0, MAX_FILES - pendingFiles.length);
+    picked.slice(0, room).forEach(addFile);
+    if (picked.length > room) {
+      const left = picked.length - room;
+      addSystemNote(`A message can have ${MAX_FILES} files, so ${left === 1 ? 'one was' : left + ' were'} left out.`);
+    }
+    uploadNext();
   });
 
   // ── Send ────────────────────────────────────────────────
@@ -3419,11 +3477,12 @@
 
   async function sendMessage() {
     const text = inputEl.value.trim();
-    if (!text && !pendingFile) return;
     if (uploading) return;
+    const files = pendingFiles.filter(f => f.path);      // not one that failed
+    if (!text && !files.length) return;
     // "/btw …": a side question, answered beside the chat and never added to
     // it, whether or not a turn is running.
-    if (!pendingFile && /^\/btw(\s|$)/i.test(text)) {
+    if (!files.length && /^\/btw(\s|$)/i.test(text)) {
       inputEl.value = '';
       inputEl.style.height = 'auto';
       askSide(text.replace(/^\/btw\s*/i, ''));
@@ -3431,10 +3490,10 @@
     }
     // One turn at a time: a message sent while one runs goes into it, at its
     // next step, rather than starting a second stream into the same thread.
-    // A file waits for the turn to end (it stays attached).
+    // Files wait for the turn to end (they stay attached).
     if (turnRunning) {
-      if (pendingFile) {
-        addSystemNote('The file goes with your next message, once this step of the work is done.');
+      if (files.length) {
+        addSystemNote((files.length > 1 ? 'The files go' : 'The file goes') + ' with your next message, once this step of the work is done.');
         return;
       }
       inputEl.value = '';
@@ -3461,11 +3520,9 @@
     }
 
     let agentMessage = text;
-    let displayImageUrl = null;
-    if (pendingFile) {
-      const tag = `[File uploaded: "${pendingFile.name}" → ${pendingFile.path}]`;
-      agentMessage = text ? `${tag}\n\n${text}` : tag;
-      if (pendingFile.isImage) displayImageUrl = pendingFile.path;
+    if (files.length) {
+      const tags = files.map(f => `[File uploaded: "${f.name}" → ${f.path}]`).join('\n');
+      agentMessage = text ? `${tags}\n\n${text}` : tags;
     }
 
     inputEl.value = '';
@@ -3479,7 +3536,7 @@
     // vanished into the void while the agent is working. This is rendered
     // optimistically; renderConversation() will replace it (and recompute
     // token counts) once the real response comes back.
-    addMessage('user', text, displayImageUrl);
+    addMessage('user', text, files.filter(f => f.isImage).map(f => f.path));
 
     await streamTurn(fetch('/chat', {
       method: 'POST',
@@ -3900,7 +3957,10 @@
             } else {
               const routine = routineTitle(evt.message);
               addSystemNote(routine || LIVE_FROM[evt.source] || 'From a connected app');
-              if (!routine) addMessage('user', evt.message || '');
+              if (!routine) {
+                const { text, imageUrls } = extractFileTags(evt.message || '');
+                addMessage('user', text, imageUrls);
+              }
             }
             work.think();
 

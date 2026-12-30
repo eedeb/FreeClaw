@@ -14,6 +14,7 @@ into the turn in flight: not its usage, its tool run, its approvals.
 import logging
 import os
 
+import src.this_request as this_request
 import src.session as sessions
 
 logger = logging.getLogger(__name__)
@@ -50,7 +51,7 @@ def _text(m):
     c = m.get("content")
     if isinstance(c, list):
         c = " ".join(p.get("text", "") for p in c if isinstance(p, dict))
-    return str(c or "")
+    return this_request.words(str(c or ""))
 
 
 def transcript(messages):
