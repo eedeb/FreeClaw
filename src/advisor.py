@@ -50,6 +50,7 @@ import re
 import threading
 import time
 
+import src.this_request as this_request
 from src.logging_setup import get_logger
 
 logger = get_logger(__name__)
@@ -374,9 +375,8 @@ def digest(messages, reply=None, trouble=None, question=None, tools=None, latest
     """The turn as the advisor reads it. `tools`: tool_lines(), the tools the
     agent had. `latest`: (call id, result) of the step that just ended, when
     it isn't among the messages yet."""
-    start = next((i for i in range(len(messages) - 1, 0, -1)
-                  if messages[i].get("role") == "user" and not messages[i].get("auto")), 0)
-    request = _content(messages[start]) if start else ""
+    start = this_request.start_of_turn(messages)
+    request = this_request.request(messages, start)
     results = {m.get("tool_call_id"): _content(m) for m in messages[start:] if m.get("role") == "tool"}
     if latest:
         results[latest[0]] = str(latest[1] or "")
