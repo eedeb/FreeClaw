@@ -68,7 +68,12 @@ FAIL_TRIGGER = 3        # failed tool results in a turn that call it in
 STEP_TRIGGER = 25       # tool calls in a turn that call it in
 STEP_FIRST, STEP_EVERY = 15, 10     # with Jev: the calls after which it's asked whether the turn is stuck
 LOOK_FIRST, LOOK_EVERY = 5, 4       # and sooner, with nothing wrong to see: a turn can be busy and get nowhere
+LOOK_SLOW, LOOK_SLOW_SECONDS = 3, 60   # or from the third, a minute after the last look: slow steps are few
 LOOK = "a look at how the turn is going"
+ASTRAY = ("it has been looking in places that might mention the answer, and hasn't gone to the thing itself that the "
+          "request is about. Name that thing and the quickest way to look at it or ask it from where the agent is now, "
+          "what it is and what it says before anything else. A narrower or wider search is the same thing again, so it "
+          "isn't a fix. If what they want can't be had from there, the agent should say so, and where it would be")
 CHECKUP_EVERY = 20 * 3600
 STATE_FILE = ".advisor.json"
 
@@ -91,7 +96,24 @@ REDO_NOTE = ("(They haven't been given the reply above. Write the whole answer a
              "without mentioning this check.)")
 CHECKUP_PREFIX = "[Advisor memory check-up, not typed by the user]"
 CHECKUP_KIND = "advisor_checkup"
+# Web and iPhone find the advice in a tool's result by this line: keep it as it is.
 MID_TURN_PREFIX = "[Advisor, a second model checking this turn — not the user]"
+# Said before it. With the line alone, advice was passed over with a long
+# search already in mind: followed 0 of 5 times on a real turn (2026-12-30).
+DO_NEXT = ("(From the system you run in, not part of the output above: a second model that checks your work has read "
+           "this turn. Do this next, before anything else you had planned.)")
+# And when it did one step of it and went back to searching: the same advice,
+# with no second look at the advisor's price, REMIND_MAX times at most.
+REMIND_AFTER, REMIND_MAX = 2, 2
+REMINDER = ("(From the system you run in, not part of the output above: you're searching around it again, and this still "
+            "stands. Finish it, or answer with what you know, before any more searching.)")
+
+
+def on_result(advice):
+    """Advice as it goes at the end of the tool result the agent reads next."""
+    if advice.get("again"):
+        return f"\n\n{REMINDER}\n{advice['advice']}"
+    return f"\n\n{DO_NEXT}\n{MID_TURN_PREFIX}\n{advice['advice']}"
 
 
 def enabled():
@@ -299,7 +321,14 @@ def note_tool(sess, name, result, held_back=None):
     if (state["steps"] >= STEP_FIRST and (state["steps"] - STEP_FIRST) % STEP_EVERY == 0) if judged \
             else state["steps"] == STEP_TRIGGER:
         return f"the turn passed {state['steps']} tool calls"
-    if judged and state["steps"] >= LOOK_FIRST and (state["steps"] - LOOK_FIRST) % LOOK_EVERY == 0:
+    pointed = state.get("pointed")
+    if judged and pointed and pointed["left"] and state["steps"] - pointed["at"] >= REMIND_AFTER:
+        return LOOK
+    now = time.monotonic()
+    looked = state.setdefault("looked", now)
+    if judged and ((state["steps"] >= LOOK_FIRST and (state["steps"] - LOOK_FIRST) % LOOK_EVERY == 0)
+                   or (state["steps"] >= LOOK_SLOW and now - looked >= LOOK_SLOW_SECONDS)):
+        state["looked"] = now
         return LOOK
     return None
 
@@ -549,9 +578,17 @@ def _review(sess, user, kind, messages, reply=None, trouble=None, question=None,
 def mid_turn(sess, user, messages, trouble, latest=None):
     """Advice to put on the tool result the agent reads next, or None.
     `latest` is (call id, that result): it isn't among `messages` yet."""
+    state = _turn(sess)
+    pointed = state.get("pointed")
+    if trouble == LOOK and pointed and pointed["left"]:
+        import src.jev as jev
+        pointed.update(at=state["steps"], left=pointed["left"] - 1)
+        if not jev.stuck(digest(messages, latest=latest)):       # searches that keep finding nothing read as "stuck"
+            return None
+        return {"kind": "trouble", "verdict": "fix", "advice": pointed["advice"], "again": True}
     if not can_call(sess, user):
         return None
-    state = _turn(sess)
+    stuck = None
     if not state["loop"]:
         import src.jev as jev
         stuck = jev.stuck(digest(messages, latest=latest))
@@ -563,14 +600,15 @@ def mid_turn(sess, user, messages, trouble, latest=None):
                 state["moving"] = not stuck
             if not stuck:
                 return None
-            why = ("it has been looking in places that might mention the answer, and hasn't gone to the thing "
-                   "itself that the request is about" if stuck == "astray"
+            why = (ASTRAY if stuck == "astray"
                    else "different tries at the same thing keep ending the same way")
             trouble = why + ("" if trouble == LOOK else f" ({trouble})")
     out = _review(sess, user, "trouble", messages, trouble=trouble, latest=latest,
                   stuck=_turn(sess)["loop"] or _turn(sess)["fails"] >= FAIL_TRIGGER)
     if not out or out["verdict"] != "fix":
         return None
+    if stuck == "astray":
+        state["pointed"] = {"advice": out["advice"], "at": state["steps"], "left": REMIND_MAX}
     return out
 
 

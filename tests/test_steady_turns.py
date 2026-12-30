@@ -146,8 +146,41 @@ class TestStuck(Base):
 
     def test_a_busy_turn_going_the_long_way_is_told_early(self):
         asked, questions, _ = self.turn(["ok"] * 12, ["", "astray"])
-        self.assertEqual((len(asked), len(questions)), (1, 2))
+        self.assertEqual((len(asked), len(questions)), (1, 3))
         self.assertIn("hasn't gone to the thing itself", asked[0])
+
+    def test_advice_it_strays_from_is_said_again_without_another_look(self):
+        messages = [{"role": "system", "content": "s"}, {"role": "user", "content": "read the meter"}]
+        calls, said = [], []
+        verdicts = iter(["astray", "stuck", "", "astray"])
+        with mock.patch.dict(os.environ, {"FC_ADVISOR": "1"}), \
+                mock.patch.object(self.jev, "enabled", lambda: True), \
+                mock.patch.object(self.jev, "stuck", lambda t: next(verdicts)), \
+                mock.patch.object(self.advisor, "allowed", lambda u: True), \
+                mock.patch.object(self.advisor, "call", lambda *a, **k: calls.append(a) or {
+                    "verdict": "fix", "advice": "Read the meter itself.", "kind": "trouble", "ms": 1}):
+            for n in range(1, 10):
+                why = self.advisor.note_tool(self.sess, "run", "ok")
+                out = why and self.advisor.mid_turn(self.sess, "ann", messages, why, latest=("c", "ok"))
+                if out:
+                    said.append((n, bool(out.get("again")), self.advisor.on_result(out)))
+        self.assertEqual([x[:2] for x in said], [(5, False), (7, True)])
+        self.assertEqual(len(calls), 1)
+        self.assertIn(self.advisor.MID_TURN_PREFIX + "\nRead the meter itself.", said[0][2])   # what the apps look for
+        self.assertNotIn(self.advisor.MID_TURN_PREFIX, said[1][2])                             # so it's shown once
+        self.assertIn("Read the meter itself.", said[1][2])
+
+    def test_slow_steps_bring_a_look_sooner(self):
+        clock = [0.0]
+        with mock.patch.dict(os.environ, {"FC_ADVISOR": "1"}), \
+                mock.patch.object(self.jev, "enabled", lambda: True), \
+                mock.patch.object(self.advisor.time, "monotonic", lambda: clock[0]):
+            why = []
+            for _ in range(5):
+                why.append(self.advisor.note_tool(self.sess, "run", "ok"))
+                clock[0] += 40
+        look = self.advisor.LOOK
+        self.assertEqual(why, [None, None, look, None, look])
 
     def test_an_early_look_with_no_answer_brings_nobody(self):
         messages = [{"role": "system", "content": "s"}, {"role": "user", "content": "do it"}]
@@ -162,12 +195,18 @@ class TestStuck(Base):
     def test_what_jev_reads_and_says_about_a_turn_under_way(self):
         seen = []
 
-        def says(stuck, long_way, there):
+        def says(stuck, long_way, there, direct=None, hunting=None):
+            answers = {"stuck": stuck, "long_way": long_way, "there": there, "direct": direct, "hunting": hunting}
             return lambda state, questions, **k: seen.append(state) or {
-                "stuck": {"noul": stuck}, "long_way": {"noul": long_way}, "there": {"noul": there}}
+                k: {"noul": v} for k, v in answers.items() if v is not None}
         with mock.patch.object(self.jev, "enabled", lambda: True):
             for scores, want in (((0.9, 0.9, 0.1), "stuck"), ((0.1, 0.9, 0.1), "astray"),
-                                 ((0.1, 0.9, 0.9), ""), ((0.1, 0.5, 0.1), "")):
+                                 ((0.1, 0.9, 0.9), ""), ((0.1, 0.5, 0.1), ""),
+                                 # at the right computer, hunting there for word of the thing
+                                 ((0.1, 0.6, 0.9, 0.2, 0.9), "astray"),
+                                 ((0.1, 0.6, 0.9, 0.9, 0.9), ""),     # it has touched the thing
+                                 ((0.1, 0.3, 0.9, 0.2, 0.9), ""),     # searching is the job
+                                 ((0.1, 0.6, 0.9, 0.2, 0.3), "")):
                 with mock.patch.object(self.jev, "ask", says(*scores)):
                     self.assertEqual(self.jev.stuck("REQUEST:\nfind the key\n" + "x" * 30000 + " the newest step"), want)
             with mock.patch.object(self.jev, "ask", lambda *a, **k: None):
