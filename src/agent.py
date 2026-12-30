@@ -469,6 +469,15 @@ def _cache_tags(call_kwargs):
     return out, name
 
 
+def mark_turn_effort(sess, effort):
+    """Note on the message that started this turn that it's thinking at `effort`,
+    so later requests say so where this one did (responses_api.EFFORT_MARK)."""
+    messages = getattr(sess, "messages", None) or []
+    at = responses_api._turn_start(messages)
+    if at is not None and effort and effort != responses_api.REASONING_EFFORT:
+        messages[at][responses_api.EFFORT_MARK] = effort
+
+
 def _send(client, api, call_kwargs):
     """Issue one request over whichever wire protocol this provider speaks.
 
@@ -481,6 +490,8 @@ def _send(client, api, call_kwargs):
         effort = thinking.effort_for(_sess(), call_kwargs)
         if effort:
             call_kwargs = {**call_kwargs, responses_api.EFFORT_KEY: effort}
+            if api == "responses":
+                mark_turn_effort(_sess(), effort)
     if api == "responses" and _openai_direct(client):
         tags, name = _cache_tags(call_kwargs)
         call_kwargs = {**call_kwargs, **tags}
@@ -853,11 +864,14 @@ def _cache_breakpoint_messages(messages):
 # and expanded into a user message of image_url parts by _prepare_kwargs. The
 # key itself must never go over the wire — the wire shape is the expansion.
 #
+# "effort" is what a turn that thought harder than usual ran at, on the message
+# that started it (mark_turn_effort).
+#
 # "ts" is when a user message was sent or a reply finished, so search_history
 # and the digest of older messages can say *when* something was said.
 _INTERNAL_MESSAGE_KEYS = ("provider", "usage", "reasoning", "reasoning_items",
                           "intent", "sourced", "images", "ts", "route", "auto", "auto_kind", "follow", "advisor",
-                          "steered")
+                          "steered", "effort")
 
 # Optional request extras that most OpenAI-compatible endpoints accept and some
 # reject outright:
@@ -5491,6 +5505,8 @@ def _lean_message(m, clip=True):
             return None
         if any(m.get(k) for k in _LEAN_STRIPPED_KEYS):
             m = {k: v for k, v in m.items() if k not in _LEAN_STRIPPED_KEYS}
+    elif m.get(responses_api.EFFORT_MARK):       # the work it was for isn't sent
+        m = {k: v for k, v in m.items() if k != responses_api.EFFORT_MARK}
     content = m.get("content")
     if clip and isinstance(content, str) and len(content) > LEAN_MESSAGE_CHAR_LIMIT:
         m = {**m, "content": content[:LEAN_MESSAGE_CHAR_LIMIT].rstrip() + _LEAN_CLIP_NOTE}
