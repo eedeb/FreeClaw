@@ -487,6 +487,13 @@ STUCK_CLIP, STUCK_HEAD = 9000, 1600
 # choose the words, 12 kept back, all right) and 65 points in runs that ended
 # well (none flagged).
 LONG_WAY_THRESHOLD, THERE_MAX = 0.8, 0.4
+# "There" is easily said of a turn that reached the right computer and then
+# searched its folders for word of the thing plugged into it. So also: it has
+# been hunting for mentions, and no step has touched the very thing, with less
+# asked of the long way. Measured 2026-12-30 on made-up turns (20 to choose the
+# words and bars, 22 kept back, all right) and 81 points in saved chats (1
+# flagged, by the first rule too).
+NEAR_LONG_WAY, DIRECT_MAX, HUNTING_MIN = 0.5, 0.4, 0.7
 
 
 def stuck(turn):
@@ -517,14 +524,29 @@ def stuck(turn):
             "type": "noul",
             "instructions": under_way +
                             "Has it yet gone to the thing the REQUEST is about itself (opened it, run it, asked "
-                            "it), or is it well on its way there?"}})
-    p, long_way, there = (_p(answers or {}, k) for k in ("stuck", "long_way", "there"))
+                            "it), or is it well on its way there?"},
+        "direct": {
+            "type": "noul",
+            "instructions": under_way +
+                            "The REQUEST names a particular thing (a device, a page, a program, a database, a file, "
+                            "an account). Has any step yet talked to, opened, listed or run that very thing? Being "
+                            "on the computer it's attached to, or reading files and pages about it, doesn't count."},
+        "hunting": {
+            "type": "noul",
+            "instructions": under_way +
+                            "Have its latest steps been hunting through files, folders, pages or old messages for "
+                            "something that mentions the thing the REQUEST is about, instead of using that thing "
+                            "directly?"}})
+    p, long_way, there, direct, hunting = (_p(answers or {}, k) for k in ("stuck", "long_way", "there", "direct", "hunting"))
     if p is None:
         return None
-    logger.info("Stuck check: %.2f, long way %s, there %s", p, long_way, there)
+    logger.info("Stuck check: %.2f, long way %s, there %s, direct %s, hunting %s", p, long_way, there, direct, hunting)
     if p >= STUCK_THRESHOLD:
         return "stuck"
     if long_way is not None and there is not None and long_way >= LONG_WAY_THRESHOLD and there <= THERE_MAX:
+        return "astray"
+    if None not in (long_way, direct, hunting) and (
+            long_way >= NEAR_LONG_WAY and direct <= DIRECT_MAX and hunting >= HUNTING_MIN):
         return "astray"
     return ""
 

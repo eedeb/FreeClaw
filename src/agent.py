@@ -7416,8 +7416,9 @@ def agent_stream(user_input=None, system_input=None, tool_input=None, tool_id=No
                 advice = advisor.mid_turn(sess, _tools_user(), agent_messages, trouble,
                                           latest=(tc["id"], result))
                 if advice:
-                    result += f"\n\n{advisor.MID_TURN_PREFIX}\n{advice['advice']}"
-                    yield {"type": "advisor", "kind": advice["kind"], "advice": advice["advice"]}
+                    result += advisor.on_result(advice)
+                    if not advice.get("again"):
+                        yield {"type": "advisor", "kind": advice["kind"], "advice": advice["advice"]}
             if i < last:
                 yield {"type": "tool_result", "name": command_name, "result": result}
                 _append_tool_response(tc["id"], command_name, result)
