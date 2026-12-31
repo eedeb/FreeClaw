@@ -24,6 +24,7 @@ import src.browser_handoff as browser_handoff
 import src.browser_setup as browser_setup
 import src.cancellation as cancellation
 import src.dev_server as dev_server
+import src.page_view as page_view
 import src.fast_browser as fast_browser
 import src.jev as jev
 import src.last_look as last_look
@@ -4600,33 +4601,22 @@ def _some_lines(text, args_dict):
     return "".join(lines[first:last]) + ("" if last >= len(lines) else f"[of {len(lines)} lines]")
 
 
-# What a link to a stored file shows in the browser; the rest it downloads
-# (Flask/main.py: INLINE_TYPES, send_user_file).
-_OPENS = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".ico", ".svg", ".mp4", ".m4v", ".webm", ".mov", ".ogv",
-          ".mp3", ".wav", ".m4a", ".aac", ".ogg", ".oga", ".opus", ".flac")
-
-
 def _link_note(static_dir, filename):
-    """What a link to a file just made does when they press it. A page's only
-    downloads it, so there the way to one that opens comes first."""
-    ext = os.path.splitext(filename)[1].lower()
-    link = _static_url(static_dir, filename)
-    if ext in _OPENS:
-        return "The user can open it at " + link
-    if ext in (".html", ".htm") and _has_preview():
-        folder = os.path.dirname(filename)
-        if folder.startswith("projects/"):
-            return f"To give the user a link that opens this page, use preview_site on {folder}."
-        return ("The user can download it at " + link + " (that link doesn't open it as a page: for one that does, "
-                "make it in a folder of its own in projects/ and use preview_site)")
-    return "The user can download it at " + link
+    """How they get to a file just made. A web page's own link is no page: it
+    opens the code or downloads it, depending on where it's pressed."""
+    if not page_view.is_page(filename):
+        return "The user can open it at " + _static_url(static_dir, filename)
+    share = (" It works in this chat only: for a link to open anywhere or give to others, publish it with preview_site."
+             if filename.startswith("projects/") and _has_preview() else "")
+    return (f"The user can open it as a page, privately, with a link to its path in your reply: [its name]({filename})."
+            + share)
 
 
 def _has_preview():
     try:
         return any(native_tools.is_workspace(e.get("server")) and e.get("tool") == "preview"
                    for e in registry_for(_tools_user()).values())
-    except Exception:                                    # noqa: BLE001: then there's just the file
+    except Exception:                                    # noqa: BLE001: then there's just the page
         return False
 
 

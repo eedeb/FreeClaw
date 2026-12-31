@@ -1,7 +1,7 @@
 """What the checks are shown, and what the agent is told of what it didn't see:
 a long reply judged by both its ends, a finished answer looked at rather than
-nudged, what a step wrote, results with their middle cut out, and links that
-only download.
+nudged, what a step wrote, results with their middle cut out, and how a page
+is linked.
 
     python -m unittest tests.test_whole_records
 """
@@ -93,18 +93,17 @@ class Checks(Looked):
         msgs[-1]["content"] = "row\n" * 50
         self.assertEqual(self.agent._unread(msgs), "")
 
-    def test_links_say_what_they_do(self):
+    def test_a_page_is_linked_by_its_path(self):
         a = self.agent
         with mock.patch.object(a, "_static_url", lambda d, f: "LINK"):
             with mock.patch.object(a, "_has_preview", lambda: True):
                 page = a._link_note("/x/", "projects/board/index.html")
-                self.assertIn("preview_site on projects/board", page)
+                self.assertIn("(projects/board/index.html)", page)
+                self.assertIn("preview_site", page)
                 self.assertNotIn("LINK", page)
-                self.assertIn("doesn't open", a._link_note("/x/", "board.html"))
             with mock.patch.object(a, "_has_preview", lambda: False):
-                self.assertEqual(a._link_note("/x/", "projects/b/index.html"), "The user can download it at LINK")
-            self.assertEqual(a._link_note("/x/", "a.png"), "The user can open it at LINK")
-            self.assertEqual(a._link_note("/x/", "a.csv"), "The user can download it at LINK")
+                self.assertNotIn("preview_site", a._link_note("/x/", "projects/b/index.html"))
+            self.assertEqual(a._link_note("/x/", "a.csv"), "The user can open it at LINK")
 
 
 for _name in [n for n in dir(Looked) if n.startswith("test_") and n not in Checks.__dict__]:

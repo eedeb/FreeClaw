@@ -4533,6 +4533,16 @@
     return 'files/' + path.replace(/\/+$/, '');
   }
 
+  // A web page the agent made opens as the page, in a tab of its own
+  // (src/page_view.py); its code is in Files.
+  function ctxIsPage(name) { return /\.html?$/i.test(name); }
+  function ctxOpenPage(name) {
+    if (!currentUser) return false;
+    window.open('/api/users/' + encodeURIComponent(currentUser) + '/page/'
+                + name.split('/').map(encodeURIComponent).join('/'), '_blank', 'noopener');
+    return true;
+  }
+
   async function ctxReveal(name) {
     const dir = parentDir(name);
     openApp('files');
@@ -4560,6 +4570,7 @@
     const name = ctxLinkedPath(a.getAttribute('href'));
     if (!name) return;
     e.preventDefault();
+    if (ctxIsPage(name) && ctxOpenPage(name)) return;
     ctxReveal(name);
   });
 

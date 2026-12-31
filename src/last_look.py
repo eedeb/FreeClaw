@@ -45,7 +45,10 @@ REPLY_CLIP = 8000
 MEMORY_CLIP = 3000
 EARLIER, EARLIER_CLIP = 6, 500
 BEFORE, BEFORE_CLIP = 25, 160
-RESULT_CLIP, RESULTS_TOTAL = 2500, 16000     # the newest results in full first, older ones by their start
+# The newest results in full first, older ones by their start. At 2,500 each
+# the look saw a fifth of the tables an answer was worked out from, and passed
+# one that had left an overdue invoice out (2026-12-31).
+RESULT_CLIP, RESULTS_TOTAL = 13000, 45000
 RESULT_START = 200
 ARG_CLIP = 300
 # What a step was given is often the work itself (the emails it wrote, the
@@ -56,12 +59,14 @@ STEPS_SHOWN = 40
 FILES, FILE_CLIP, FILES_TOTAL = 5, 5000, 12000
 SENT, GOT = 6, 6           # pictures: the person's, and the last of the work
 SIDE = 1024
+WHOLE = 0.6                # how sure Jev is that the answer takes in a whole set
 
 SYSTEM_PROMPT = """You are the last look before an AI agent hands its work to the person who asked for it. You had no part in making it. You see what they asked, what they gave, what the agent found and did, and what it is about to hand over: its reply, the files it made, pictures of them. Find what is wrong with it for them.
 
 Go through it in this order:
 1. What did they ask for, in all its parts, including limits they set (a length, a number, a format, a date, a tone, something to leave out)? Is each one there?
 2. Hold each thing handed over against what it came from. A picture of the work against the picture or description it was made from, one matching pair at a time: what is at its left, right, top and bottom, which way round, how many, what the writing says. A figure, name, date, price or quote against the source it was taken from. Work every sum and each step of a solution out for yourself, and write down what you got. A claim about what was done or tested against the step that did it.
+   When it answers for a whole set, go down the set in the results yourself: every entry that belongs is there, and none that another result rules out.
 3. Look at it as they will first meet it: the first screen, the opening line, the file as it opens. Is anything hidden, cut off, broken, empty, backwards, repeated or left as a placeholder?
 4. Was it tried at all? A page, program, picture or document built for them that no step opened, ran or pictured needs that first: say what to open. A step that ran it and reported a sensible result has tried it, and a few lines shown in the reply can be checked by reading them.
 
@@ -350,6 +355,8 @@ def after_reply(sess, messages, reply, follow):
     started = time.monotonic()
     try:
         text, pics, hard = brief(sess, messages, reply, state["found"])
+        # Going down a whole set for what was left out takes thinking.
+        hard = hard or float((follow or {}).get("whole") or 0) >= WHOLE
         try:
             problems = parse(_ask(sess, text, pics, hard))
         except Exception:                                # noqa: BLE001
