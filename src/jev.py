@@ -607,6 +607,12 @@ def follow_through(request, actions, reply, review=False):
         "instructions": "To be right, does the answer to the REQUEST have to take in every one of a set of things "
                         "that has to be gone through (each order, message, file, listing, entry), rather than "
                         "find one thing, read one page, or make or do something?"}
+    questions["hands_over"] = {
+        "type": "noul",
+        "instructions": "Does the REPLY hand over something made, done or worked out for the REQUEST (an answer from "
+                        "what was looked up or read, a figure, a piece of writing, a message, a plan, a file, code, a "
+                        "page, a picture, a change, something set up), rather than small talk, thanks, a question "
+                        "back, or a quick fact anyone knows?"}
     if review:
         questions["review"] = {
             "type": "noul",
@@ -632,6 +638,9 @@ def follow_through(request, actions, reply, review=False):
     out["empty"] = round(_p(answers, "empty") or 0.0, 2)
     out["own"] = round(_p(answers, "own") or 0.0, 2)
     out["whole"] = round(_p(answers, "whole") or 0.0, 2)
+    hands_over = _p(answers, "hands_over")
+    if hands_over is not None:
+        out["hands_over"] = round(hands_over, 2)
     if gave_up(out):
         out["gave_up"] = True
     if review:
