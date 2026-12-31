@@ -40,7 +40,7 @@ class TestRoutineRuns(unittest.TestCase):
             _jev_turn_tools=lambda groups, picked, s: [fn("read_file")],
             _run_tool=lambda name, args, *x, **k: a.ran.append(name) or result)
 
-        def stream(user_input=None, ping=False):
+        def stream(user_input=None, ping=False, auto_kind=None):
             a.seen = (a.rr.current(), agent._follow_through("x"),
                       [t["function"]["name"] for t in agent._jev_turn_tools(
                           [("search", "", [fn("web_search")]), ("mcp:home", "", [fn("lights")])], [], sess)])
@@ -54,6 +54,18 @@ class TestRoutineRuns(unittest.TestCase):
                                                    {"key": "bills", "cat": "Home"}, {"key": "x", "cat": "Work"}])
         self.routines = routines
         self.assertEqual(self.rr.install(agent, routines, log=lambda m: None), [])
+
+    def test_a_helper_and_its_report_are_no_scheduled_run(self):
+        self.make()
+        list(self.agent.agent_stream(user_input="PING [due x]: check", ping=True))
+        self.assertEqual(self.out.count("ok"), 20)
+        self.out.clear()
+        list(self.agent.agent_stream(user_input="SUB-AGENT RESULT: x", ping=True, auto_kind="subagent"))
+        self.assertEqual(self.out.count("ok"), 25)
+        self.out.clear()
+        self.sess.depth = 1
+        list(self.agent.agent_stream(user_input="[Task] Routine: Morning briefing.", ping=True))
+        self.assertEqual(self.out.count("ok"), 25)
 
     def test_routines_merged(self):
         self.make()
@@ -95,7 +107,7 @@ class TestRoutineRuns(unittest.TestCase):
         with open(os.path.join(self.dir, "context.md"), "w") as f:
             f.write("## About\n- Lives in Lancaster\n")
 
-        def stream(user_input=None, ping=False):
+        def stream(user_input=None, ping=False, auto_kind=None):
             with open(os.path.join(self.dir, "context.md"), "w") as f:
                 f.write("## About\n- Lives in Lancaster, PA\n- Works at the YMCA\n")
             self.messages.append({"role": "assistant", "content": "Done."})
