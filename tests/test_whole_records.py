@@ -66,6 +66,20 @@ class Checks(Looked):
         self.assertNotIn("draft-to-59@", file)
         self.assertIn("[cut:", file)
 
+    def test_the_look_knows_what_earlier_messages_read(self):
+        msgs = [{"role": "system", "content": "s"}, {"role": "user", "content": "read them"},
+                {"role": "assistant", "content": "", "tool_calls": [
+                    {"id": "1", "function": {"name": "read_file", "arguments": '{"filename": "quotes.csv"}'}}]},
+                {"role": "tool", "tool_call_id": "1", "content": "rows"},
+                {"role": "user", "content": "now a page"}]
+        self.assertIn("quotes.csv", self.look.before(msgs, 4))
+        self.assertEqual(self.look.before(msgs, 1), "")
+
+    def test_a_reply_is_sent_back_three_times_at_most(self):
+        msgs = [{"role": "user", "content": "go"}] + [{"role": "user", "auto": True, "content": "check"}] * 3
+        with mock.patch.object(self.agent, "_whole_check", side_effect=AssertionError):
+            self.assertIsNone(self.agent._reply_verdict(None, msgs, "Done.", PARTWAY))
+
     def test_results_that_came_back_cut_are_named(self):
         cut = dev.Trimmer(head=10, tail=10)
         cut.feed("row\n" * 50)

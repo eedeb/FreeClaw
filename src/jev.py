@@ -605,9 +605,13 @@ def follow_through(request, actions, reply, review=False):
     }
     questions["empty"] = {
         "type": "noul",
-        "instructions": "Does the REPLY say, in any words, that it doesn't know, couldn't tell, couldn't find "
-                        "or didn't manage what the REQUEST asked for, or that there is none when the "
-                        "REQUEST says there is?"}
+        # On 23 replies (2026-12-31): 0.99 for every one that came back without
+        # it; 0.24 at most for finished answers that also named a limit, which
+        # the plainer question before it scored as high as 0.97.
+        "instructions": "Does the REPLY come back without the main thing the REQUEST asked for: it says, in any "
+                        "words, that it doesn't know, couldn't tell, couldn't find or didn't manage it, or that "
+                        "there is none when the REQUEST says there is? No when it gives what was asked and only "
+                        "mentions something further it couldn't check, or a limit of it."}
     questions["own"] = {
         "type": "noul",
         "instructions": "The REPLY asks the person for something. Is it something the assistant could find out "

@@ -44,6 +44,7 @@ REQUEST_CLIP = 4000
 REPLY_CLIP = 8000
 MEMORY_CLIP = 3000
 EARLIER, EARLIER_CLIP = 6, 500
+BEFORE, BEFORE_CLIP = 25, 160
 RESULT_CLIP, RESULTS_TOTAL = 2500, 16000     # the newest results in full first, older ones by their start
 RESULT_START = 200
 ARG_CLIP = 300
@@ -66,7 +67,7 @@ Go through it in this order:
 
 "fix" when, told of it, they would want it done over: it is wrong, missing, broken, or would lead them to do the wrong thing. "ok" for everything else: your own taste, a loose word for the right thing, wording that could be nicer, extra things nobody asked for, small detail lost in the copies you see, a limit the reply already tells them about plainly. Making it again costs them money and time, so good enough work passes. Don't guess: name only a fault you can point to here. You see part of the work: a file only named, a result cut short ("[cut: …]"), or one you'd have liked to see isn't a fault, and the agent saw more. It also knows this person from its memory and earlier talk, shown in part: a detail from there isn't made up.
 
-For each problem say what is wrong, where, and what it should be instead, so the agent can fix it without asking. Worst first, five at most, a line each.
+For each problem say what is wrong, where, and the smallest change that puts it right, so the agent can fix it without asking. Something they should have been told is put right by telling them, in the reply, never by taking away or undoing work they asked for. Worst first, five at most, a line each.
 
 When the work has been looked at before, you are told what was found then. Check that those are put right, and that nothing broke in doing it; raise something new only if it is serious.
 
@@ -76,8 +77,9 @@ Answer with JSON only:
 
 NOTE = ("Someone who had no part in the work looked over what you are about to hand over, against what was asked and "
         "what it came from, and found this:\n{problems}\n\nCheck each against the work itself. Fix the ones that are "
-        "right, at their cause, and look at the result the way they will before you answer. Leave what's right alone, "
-        "and don't do again anything already sent, bought, booked or posted. One you can't fix, say plainly.")
+        "right, at their cause, with the smallest change that does it: something they weren't told goes in the "
+        "answer, and what they asked for stays. Then look at the result the way they will before you answer. Leave "
+        "what's right alone, and don't do again anything already sent, bought, booked or posted. One you can't fix, say plainly.")
 
 
 def enabled():
@@ -218,6 +220,13 @@ def steps(messages, start):
     return "\n".join(reversed(lines)) or "(no tool calls)"
 
 
+def before(messages, start):
+    """The steps of the messages before this one, by name: what they turned up
+    is still in the agent's view, and not in this one."""
+    calls = [c.get("function") or {} for m in messages[1:start] for c in m.get("tool_calls") or ()]
+    return "\n".join(f"{fn.get('name')}({advisor._clip(fn.get('arguments'), BEFORE_CLIP)})" for fn in calls[-BEFORE:])
+
+
 def earlier(messages, start):
     """The talk that led up to the request, a line each."""
     said = [(m["role"], advisor._content(m)) for m in messages[1:start]
@@ -272,9 +281,13 @@ def brief(sess, messages, reply, found=()):
     parts = [f"TODAY: {time.strftime('%A, %B %d, %Y')}"]
     if memory.strip():
         parts.append("WHAT THE AGENT REMEMBERS ABOUT THEM:\n" + memory)
-    before = earlier(messages, start)
-    if before:
-        parts.append("EARLIER IN THE CONVERSATION:\n" + before)
+    talk = earlier(messages, start)
+    if talk:
+        parts.append("EARLIER IN THE CONVERSATION:\n" + talk)
+    done = before(messages, start)
+    if done:
+        parts.append("STEPS IT TOOK FOR THOSE EARLIER MESSAGES (it still has what they returned; you don't, so work "
+                     "that rests on them isn't unchecked):\n" + done)
     parts += ["THEY ASKED:\n" + (asked[:REQUEST_CLIP] or "(nothing)"),
               "WHAT THE AGENT DID:\n" + steps(messages, start),
               "FILES HANDED OVER OR MADE, AS THEY ARE NOW:\n" + ("\n".join(texts) or "(none)")]

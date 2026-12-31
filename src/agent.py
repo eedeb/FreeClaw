@@ -6368,6 +6368,7 @@ WHOLE_NOTE = (
     "different names. Then answer. If something can't be checked, say which, and don't call the result "
     "complete.")
 UNREAD_SHOWN = 4
+SENT_BACK_MAX = 3
 
 
 def _unread(messages):
@@ -6411,7 +6412,11 @@ def _reply_verdict(sess, messages, reply, follow):
     whole set, then at the work itself (src/last_look.py), then the advisor's.
     A reply that gives up goes to the advisor first: whether anything is left
     to try comes before whether what there is is right. After a no, neither
-    their work nor another way round is asked for."""
+    their work nor another way round is asked for. A reply is sent back
+    SENT_BACK_MAX times a turn at most, by all of them together."""
+    if sum(1 for m in messages[this_request.start_of_turn(messages):] if m.get("auto")) >= SENT_BACK_MAX:
+        return None
+
     def looked():
         return None if _was_refused(messages) else last_look.after_reply(sess, messages, reply, follow)
 
