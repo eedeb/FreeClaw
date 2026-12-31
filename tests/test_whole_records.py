@@ -106,6 +106,31 @@ class Checks(Looked):
             self.assertEqual(a._link_note("/x/", "a.csv"), "The user can open it at LINK")
 
 
+class PagesMadeOtherWays(unittest.TestCase):
+    """The way to a private page is said by every tool that makes or tests one."""
+    def setUp(self):
+        import tempfile
+        import src.dev_server as dev_server
+        self.dev, self.root = dev_server, os.path.realpath(tempfile.mkdtemp())
+        self.tools = dev_server.Tools.__new__(dev_server.Tools)
+
+    def patch(self, *files):
+        body = "".join(f"*** Add File: {f}\n+<p>hi</p>\n" for f in files)
+        return self.tools.t_patch(self.root, {"patch": f"*** Begin Patch\n{body}*** End Patch"})
+
+    def test_a_patch_that_adds_a_page(self):
+        self.assertIn("(projects/board/index.html)", self.patch("projects/board/index.html"))
+        self.assertNotIn("privately", self.patch("projects/board/notes.md"))
+
+    def test_a_page_that_passes_its_test(self):
+        self.patch("projects/b/index.html")
+        for head, said in (("Checked projects/b/index.html (1.0s): no errors", True),
+                           ("Checked projects/b/index.html (1.0s): 2 errors", False)):
+            with mock.patch.object(self.dev.dev_check, "check", lambda *a: (head + "\nTitle: B", None)):
+                out = self.tools.t_check(self.root, {"path": "projects/b"})
+            self.assertEqual("(projects/b/index.html)" in out, said)
+
+
 class Titles(unittest.TestCase):
     def test_a_chat_is_named_by_what_was_said(self):
         import src.users as users
