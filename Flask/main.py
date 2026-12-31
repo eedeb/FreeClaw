@@ -39,7 +39,7 @@ import src.telemetry as telemetry
 from src.users import (
     STATIC_DIR, safe_username, user_dir, conv_files_dir,
     user_ping_path, list_users, user_exists, create_user,
-    load_conversation, save_conversation, derive_title, ensure_conversation,
+    load_conversation, save_conversation, derive_title, spoken, ensure_conversation,
     activate_session, read_user_context, write_user_context, write_file_atomic,
 )
 from src.logging_setup import get_logger
@@ -849,7 +849,7 @@ def _summary(messages, title=None):
     cut = lambda t: t if len(t) <= _PREVIEW_CHARS else t[:_PREVIEW_CHARS - 1].rstrip() + '…'  # noqa: E731
     first = cut(said[0]) if said else ''
     if not title or title == 'New chat':
-        title = first[:60] or 'Empty conversation'
+        title = (cut(spoken(said[0])) if said else '')[:60] or 'Empty conversation'
     return {'title': title, 'first': first, 'last': cut(said[-1]) if said else '',
             'messages': sum(1 for m in messages if m.get('role') in ('user', 'assistant')
                             and (m.get('role') == 'user' or m.get('content')))}

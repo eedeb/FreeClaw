@@ -106,6 +106,17 @@ class Checks(Looked):
             self.assertEqual(a._link_note("/x/", "a.csv"), "The user can open it at LINK")
 
 
+class Titles(unittest.TestCase):
+    def test_a_chat_is_named_by_what_was_said(self):
+        import src.users as users
+        tag = '[File uploaded: "books.zip" \u2192 static/bob__Talon/files/ab12.zip]'
+        title = lambda text: users.derive_title([{"role": "user", "content": text}])  # noqa: E731
+        self.assertEqual(title(tag + "\n\nFind where I'm losing money."), "Find where I'm losing money.")
+        self.assertEqual(title(tag), "books.zip")
+        self.assertEqual(title("Hello"), "Hello")
+        self.assertEqual(title(""), "New chat")
+
+
 for _name in [n for n in dir(Looked) if n.startswith("test_") and n not in Checks.__dict__]:
     setattr(Checks, _name, None)                           # those run in their own file
 

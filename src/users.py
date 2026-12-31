@@ -14,6 +14,7 @@ import src.agent as agent
 import src.agent_names as agent_names
 import src.approvals as approvals
 import src.session as sessions
+import src.this_request as this_request
 from src.logging_setup import get_logger
 
 try:
@@ -366,13 +367,20 @@ def save_conversation(name, messages, title=None):
     return data["updated_at"]
 
 
+def spoken(text):
+    """What a message says, for a title: the words sent with files, or the
+    files' names when nothing was said, never the tag that says where they are."""
+    files, rest = this_request.uploads(text)
+    return " ".join(rest.split()) or ", ".join(name for name, _path in files)
+
+
 def derive_title(messages):
     for m in messages:
         if m.get("role") == "user":
             text = m.get("content")
             if isinstance(text, list):
                 text = " ".join(b.get("text", "") for b in text if isinstance(b, dict))
-            text = (text or "").strip()
+            text = spoken((text or "").strip())
             if text:
                 return text[:60]
     return "New chat"
