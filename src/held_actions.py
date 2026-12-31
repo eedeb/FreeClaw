@@ -188,8 +188,7 @@ CARD_JS = r"""<script>
       const r = await act('go');
       remove();
       if (r.message && typeof inputEl !== 'undefined' && typeof sendMessage === 'function') {
-        inputEl.value = r.message;
-        sendMessage();
+        sendMessage(r.message);
       }
     };
     no.onclick = async () => { go.disabled = no.disabled = true; await act('dismiss'); remove(); };

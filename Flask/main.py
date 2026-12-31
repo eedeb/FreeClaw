@@ -1431,17 +1431,26 @@ def api_turn_live():
     turn = live_turns.current(name) if name else None
     if turn is None:
         return ('', 204)
-    so_far, seen = turn.snapshot()
+    # A page that shows approval cards says so, and the turn can ask it from
+    # here on, whoever started it.
+    sess = sessions.existing(name) if request.args.get('answers') == '1' else None
 
     def relay():
-        yield f"data: {json.dumps(turn.start_event())}\n\n"
-        for event in so_far:
-            yield f"data: {json.dumps(event)}\n\n"
-        for event in turn.follow(seen):
-            # A comment line on quiet stretches: keeps proxies from closing
-            # the stream, and finds out a watcher who left.
-            yield ": keep-alive\n\n" if event is None else f"data: {json.dumps(event)}\n\n"
-        yield f"data: {json.dumps({'type': 'live_end'})}\n\n"
+        if sess is not None:
+            approvals.attend(sess)
+        try:
+            so_far, seen = turn.snapshot()
+            yield f"data: {json.dumps(turn.start_event())}\n\n"
+            for event in so_far:
+                yield f"data: {json.dumps(event)}\n\n"
+            for event in turn.follow(seen):
+                # A comment line on quiet stretches: keeps proxies from closing
+                # the stream, and finds out a watcher who left.
+                yield ": keep-alive\n\n" if event is None else f"data: {json.dumps(event)}\n\n"
+            yield f"data: {json.dumps({'type': 'live_end'})}\n\n"
+        finally:
+            if sess is not None:
+                approvals.leave(sess, name, lambda: live_turns.current(name) is turn)
 
     return Response(relay(), mimetype='text/event-stream',
                     headers={'Cache-Control': 'no-cache', 'X-Accel-Buffering': 'no'})
@@ -1624,9 +1633,14 @@ def chat():
         with app_context:
             run_turn()
 
-    threading.Thread(target=run_turn_in_app, name=f"turn:{name}", daemon=True).start()
+    turn_thread = threading.Thread(target=run_turn_in_app, name=f"turn:{name}", daemon=True)
+    turn_thread.start()
+
+    watched = sessions.for_user(name)
 
     def relay():
+        ended = False
+        approvals.attend(watched)
         try:
             while True:
                 try:
@@ -1636,19 +1650,19 @@ def chat():
                     yield ": keep-alive\n\n"
                     continue
                 if event is finished:
+                    ended = True
                     return
                 yield f"data: {json.dumps(event)}\n\n"
         except GeneratorExit:
-            # The client hung up. The turn carries on and saves itself; from
-            # here nobody can answer an approval prompt, so any waiting one is
-            # refused and later ones are refused at once rather than each
-            # sitting out the full timeout — as for a scheduled ping.
+            # The client hung up. The turn carries on and saves itself. Unless
+            # a page joins it again (/api/turn/live), nobody can answer an
+            # approval prompt, so any waiting one is refused and later ones
+            # are refused at once rather than each sitting out the full
+            # timeout, as for a scheduled ping.
             logger.info("Client left mid-turn for user=%s; the turn carries on", name)
-            sess = sessions.existing(name)
-            if sess is not None:
-                sess.approval_interactive = False
-            approvals.abandon_all(name)
             raise
+        finally:
+            approvals.leave(watched, name, None if ended else turn_thread.is_alive)
 
     return Response(
         relay(),

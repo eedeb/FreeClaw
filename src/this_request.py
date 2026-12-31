@@ -54,7 +54,11 @@ def _line(text, n):
 
 
 def _theirs(m):
-    return m.get("role") == "user" and not m.get("auto")
+    """Not one FreeClaw wrote: a note, or a sub-agent's report (auto_kind). A
+    turn that takes a report is still about what the person asked; held to the
+    sub-agent's own task instead, a finished job was sent back to do that task
+    again (2026-12-31)."""
+    return m.get("role") == "user" and not m.get("auto") and not m.get("auto_kind")
 
 
 def start_of_turn(messages):
