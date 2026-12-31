@@ -128,6 +128,14 @@ STYLE_CRITERIA = {
     "balanced": "Everyday help and conversation: summaries, explanations, advice.",
     "creative": "Stories, poems, jokes, names, brainstorming, banter — variety is wanted.",
 }
+# Whether the request is taken apart before it's answered (src/one_at_a_time.py).
+BROAD_KEY = "broad"
+BROAD = {
+    "type": "noul",
+    "instructions": "Is the CURRENT REQUEST to go through something (records, messages, orders, accounts, a document, a "
+                    "piece of work) for what is wrong, lost, missed, owed to them, wasted, risky or worth improving, "
+                    "where such a thing could come about in several different ways, each found by a check of its own? "
+                    "No when it asks for one plain fact or list, a reason, or something made, fixed, sent or done."}
 STYLE_TEMPERATURE = {"exact": 0.2, "balanced": 0.5, "creative": 1.0}
 
 
@@ -277,6 +285,7 @@ def _questions(cands, units, sections, servers=()):
         "style": {"type": "choice",
                   "instructions": "How exact does the answer to the CURRENT REQUEST have to be?",
                   "criteria": dict(STYLE_CRITERIA)},
+        BROAD_KEY: BROAD,
     }
     for gid, _about in servers:
         qs[_server_qid(gid)] = {
@@ -350,8 +359,10 @@ class Route:
     [(index, "text"|"raw")] oldest first; `sections` memory section names."""
 
     def __init__(self, tag, style, tools, messages, sections, ms, questions, servers=None,
-                 local=False):
+                 local=False, broad=None):
         self.tag, self.style = tag, style
+        # How sure Jev is that the request gives an aim and not what to look for.
+        self.broad = broad
         # Routed without a Jev call (_local_route).
         self.local = local
         # {server group: Jev's probability it's needed} for the servers that went.
@@ -431,7 +442,8 @@ def route(user_input, messages, end, tools, sections, servers=()):
 
     chosen_sections = [name for n, (name, _b) in enumerate(sections)
                        if (_p(answers, f"sec_{n}") or 0) >= SECTION_THRESHOLD]
-    return Route(tag, style, picked_tools, picked, chosen_sections, ms, questions, chosen)
+    return Route(tag, style, picked_tools, picked, chosen_sections, ms, questions, chosen,
+                 broad=_p(answers, BROAD_KEY))
 
 
 # ── follow-through: did the reply actually finish the job? ───

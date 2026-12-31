@@ -2705,9 +2705,10 @@
       tool() { tools++; },
       count: () => tools,
       // A reply the advisor sent back, and what it said: kept here, off the chat.
-      replaced(draft, advice) {
+      // `part`: not a draft but one part of a broad request (src/one_at_a_time.py), by its name.
+      replaced(draft, advice, part) {
         checked = true;
-        if (draft) addOpenNote(DRAFT_NOTE, draft, body);
+        if (draft) addOpenNote(part ? '✓ ' + part[0].toUpperCase() + part.slice(1) : DRAFT_NOTE, draft, body);
         if (advice) addOpenNote('Advisor suggested a fix', advice, body);
       },
       label: () => tools ? `Used ${tools} tool${tools === 1 ? '' : 's'}` : checked ? 'Checked the answer' : '',
@@ -2816,6 +2817,8 @@
       tool(name, args, mcp) { folder.tool(); wake(false); say(workingOn(name, args, mcp)); },
       check() { wake(true); say('Checking the answer'); },
       redo(draft, advice) { folder.replaced(draft, advice); wake(true); say('Improving the answer'); },
+      // One part done; on to the next (src/one_at_a_time.py).
+      part(name, answer, next) { folder.replaced(answer, '', name); wake(true); say(next); },
       // Nothing runs until they answer the card below it.
       wait() { mark(false); el.classList.add('waiting'); say('Waiting for you'); },
       // The reply is being written, or the turn is over: a quiet line above it, or nothing.
@@ -2905,7 +2908,7 @@
       if (msg.role === 'system' || msg.role === 'tool') continue;
 
       const sentBack = i > 0 && !!(conversation[i - 1].follow && conversation[i - 1].follow.hidden);
-      if (msg.role === 'user' && !(sentBack && ['advisor', 'last_look'].includes(msg.auto_kind))) endSteps();
+      if (msg.role === 'user' && !(sentBack && ['advisor', 'last_look'].includes(msg.auto_kind)) && msg.auto_kind !== 'part') endSteps();
       const ownText = msg.role === 'user' && typeof msg.content === 'string' ? msg.content : '';
       const kind = msg.role === 'user' ? autoKindOf(msg, ownText) : null;
       if (msg.role === 'user' && !kind) {
@@ -2913,7 +2916,9 @@
         routine = routineTitle(ownText);
         if (routine) continue;
       }
-      if (kind) {
+      if (kind === 'part') {
+        // The next question of a broad request (src/one_at_a_time.py): its answer has its name.
+      } else if (kind) {
         // Sent by FreeClaw on its own — a sub-agent's report, the advisor,
         // a follow-through nudge — not the user's words. Opens to the text.
         const [title, body] = autoNote(kind, ownText);
@@ -2978,7 +2983,7 @@
           continue;
         }
         if (text.trim() && msg.follow && msg.follow.hidden) {   // the advisor sent it back
-          stepsHere(); steps.replaced(text, '');
+          stepsHere(); steps.replaced(text, '', msg.follow.part);
           continue;
         }
         if (text && text.trim() && !(msg.follow && msg.follow.hidden)) {   // hidden: src/advisor_hide.py
@@ -3736,7 +3741,8 @@
             finishReasoning();
             const draft = evt.draft || liveText;
             dropLiveBubble();
-            work.redo(draft, evt.advice);
+            if (evt.kind === 'part') work.part(evt.part, draft, evt.advice);
+            else work.redo(draft, evt.advice);
 
           } else if (evt.type === 'follow_through' || (evt.type === 'advisor' && evt.resume)) {
             // The reply so far stays; the agent carries on below it.

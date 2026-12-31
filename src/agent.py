@@ -28,6 +28,7 @@ import src.page_view as page_view
 import src.fast_browser as fast_browser
 import src.jev as jev
 import src.last_look as last_look
+import src.one_at_a_time as one_at_a_time
 import src.mcp_catalog as mcp_catalog
 import src.mcp_client as mcp_client
 import src.native_tools as native_tools
@@ -6392,6 +6393,9 @@ def _whole_check(sess, follow):
             or len(sess.turn_tool_names) < WHOLE_MIN_STEPS
             or advisor.spoken(sess) or _was_refused(sess.messages)):
         return None
+    # Asked one question at a time, each was over the whole set already.
+    if one_at_a_time.split(sess):
+        return None
     sess.whole_checked = True
     advisor.went_over(sess)
     return {"verdict": "fix", "kind": "whole", "advice": WHOLE_NOTE + _unread(sess.messages),
@@ -6405,7 +6409,8 @@ def _reply_verdict(sess, messages, reply, follow):
     to try comes before whether what there is is right. After a no, neither
     their work nor another way round is asked for. A reply is sent back
     SENT_BACK_MAX times a turn at most, by all of them together."""
-    if sum(1 for m in messages[this_request.start_of_turn(messages):] if m.get("auto")) >= SENT_BACK_MAX:
+    if sum(1 for m in messages[this_request.start_of_turn(messages):] if m.get("auto")
+           and m.get("auto_kind") != one_at_a_time.KIND) >= SENT_BACK_MAX:
         return None
 
     def looked():
@@ -6832,6 +6837,14 @@ def agent_stream(user_input=None, system_input=None, tool_input=None, tool_id=No
                 check_tools, opened, digest_items, sess)
             # Whether the last message's context was re-sent, and why.
             sess.turn_route["reuse"] = reuse
+            # A broad request goes one question at a time (src/one_at_a_time.py):
+            # this, right after it, is how that starts.
+            first = None if ping or auto_kind else one_at_a_time.begin(sess, route)
+            if first:
+                sess.turn_route["broad"] = route.broad
+                agent_messages.append({"role": "user", "content": first, "auto": True, "auto_kind": one_at_a_time.KIND,
+                                       "ts": datetime.now().strftime(PING_TIME_FORMAT)})
+                eco_messages = [*eco_messages, agent_messages[-1]]
             yield {"type": "route", "route": sess.turn_route}
         else:
             # Normalised to an index either way (1 is "everything after the system
@@ -7032,7 +7045,8 @@ def agent_stream(user_input=None, system_input=None, tool_input=None, tool_id=No
         # A reply that may be checked waits here until it has been
         # (advisor.holds_reply, last_look.holds_reply); text said beside a tool
         # call goes out with it.
-        check_first = advisor.holds_reply(sess, _tools_user(), jev.enabled()) or last_look.holds_reply(sess)
+        check_first = (advisor.holds_reply(sess, _tools_user(), jev.enabled())
+                       or last_look.holds_reply(sess) or one_at_a_time.working(sess))
         unsent = ""
         reasoning_buffer = ""
         reasoning_items = []
@@ -7617,6 +7631,21 @@ def agent_stream(user_input=None, system_input=None, tool_input=None, tool_id=No
         if closing_offer:
             yield {"type": "token", "text": offer_hold.release()}
         yield from _take_steering(sess)
+        yield from _next_step(resume=True)
+        return
+    # One part of a broad request (src/one_at_a_time.py): kept with the steps,
+    # and the next one asked.
+    part = None
+    if one_at_a_time.working(sess) and sess.turn_prefix and not cancellation.is_stopped():
+        yield {"type": "checking"}
+        part = one_at_a_time.after_reply(sess, agent_messages, buffer)
+    if part and not cancellation.is_stopped():
+        final_msg["follow"] = {"hidden": True, "part": part["part"]}
+        agent_messages.append({"role": "user", "content": part["note"], "auto": True,
+                               "auto_kind": one_at_a_time.KIND,
+                               "ts": datetime.now().strftime(PING_TIME_FORMAT)})
+        yield {"type": "advisor", "kind": one_at_a_time.KIND, "advice": part["title"], "resume": True,
+               "hide": True, "draft": buffer, "part": part["part"]}
         yield from _next_step(resume=True)
         return
     # One look at whether the reply finished the job (_follow_through), read
