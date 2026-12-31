@@ -228,6 +228,46 @@ def begin_turn(user, interactive):
     sess.approval_interactive = bool(interactive)
 
 
+# ── who is there to answer ───────────────────────────────────
+#
+# A turn can be asked about for as long as somebody has it on their screen:
+# the page that sent the message, or one that joined it since (a reload, a
+# phone coming back from sleep, a scheduled run opened partway). The turn used
+# to belong to the first page only, so a page that had reconnected was on
+# screen while every step was held "for when you're back" (2026-12-31).
+
+LEFT_GRACE = 20.0           # seconds a page has to come back before its question is dropped
+_watch_lock = threading.Lock()
+
+
+def attend(sess):
+    """A page that can answer has joined `sess`'s turn."""
+    with _watch_lock:
+        sess.approval_watchers = getattr(sess, "approval_watchers", 0) + 1
+        sess.approval_interactive = True
+
+
+def leave(sess, user, still_running=None):
+    """That page has gone. Once the last one is, and none has come back within
+    LEFT_GRACE, nobody can answer: a waiting prompt is refused, and so are
+    later ones, at once. `still_running()` says whether its turn is the one
+    running then; one that has ended has nothing to take back."""
+    with _watch_lock:
+        sess.approval_watchers = max(getattr(sess, "approval_watchers", 0) - 1, 0)
+        if sess.approval_watchers or still_running is None:
+            return
+
+    def gone():
+        with _watch_lock:
+            if getattr(sess, "approval_watchers", 0) or not still_running():
+                return
+            sess.approval_interactive = False
+        abandon_all(user)
+    timer = threading.Timer(LEFT_GRACE, gone)
+    timer.daemon = True
+    timer.start()
+
+
 def current_user():
     return sessions.current().approval_user
 

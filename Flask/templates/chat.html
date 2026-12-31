@@ -3483,10 +3483,23 @@
     }
   }
 
-  async function sendMessage() {
-    const text = inputEl.value.trim();
-    if (uploading) return;
-    const files = pendingFiles.filter(f => f.path);      // not one that failed
+  // Messages typed into a turn that takes none (a scheduled run's): each goes
+  // on its own once the turn is over. Kept here and not in the message box,
+  // where the next thing typed or a second one waiting wrote over the first.
+  const waitingSends = [];
+  setInterval(() => {
+    if (!waitingSends.length || pageBusy()) return;
+    const next = waitingSends.shift();
+    next.bubble.remove();
+    sendMessage(next.text);
+  }, 200);
+
+  // `given`: this text, leaving the message box and its files as they are.
+  async function sendMessage(given) {
+    const own = typeof given !== 'string';
+    const text = (own ? inputEl.value : given).trim();
+    if (uploading && own) return;
+    const files = own ? pendingFiles.filter(f => f.path) : [];      // not one that failed
     if (!text && !files.length) return;
     // "/btw …": a side question, answered beside the chat and never added to
     // it, whether or not a turn is running.
@@ -3504,8 +3517,10 @@
         addSystemNote((files.length > 1 ? 'The files go' : 'The file goes') + ' with your next message, once this step of the work is done.');
         return;
       }
-      inputEl.value = '';
-      inputEl.style.height = 'auto';
+      if (own) {
+        inputEl.value = '';
+        inputEl.style.height = 'auto';
+      }
       const bubble = addMessage('user', text, null, { steered: true });
       bubble.classList.add('steer-pending');
       // The working dots belong after it.
@@ -3518,12 +3533,8 @@
                                           body: JSON.stringify({ message: text }) });
       } catch (_) {}
       if (res && res.ok) return;
-      // The turn ended as it was sent: send it as a message of its own.
-      bubble.remove();
-      inputEl.value = text;
-      const wait = setInterval(() => {
-        if (!turnRunning) { clearInterval(wait); sendMessage(); }
-      }, 200);
+      // The turn ended as it was sent, or takes none: a message of its own.
+      waitingSends.push({ text, bubble });
       return;
     }
 
@@ -3533,11 +3544,15 @@
       agentMessage = text ? `${tags}\n\n${text}` : tags;
     }
 
-    inputEl.value = '';
-    inputEl.style.height = 'auto';
+    if (own) {
+      inputEl.value = '';
+      inputEl.style.height = 'auto';
+    }
     setBusy(true);
-    inputEl.blur();
-    clearFile();
+    if (own) {
+      inputEl.blur();
+      clearFile();
+    }
 
     lastAsk = text;
     // Show the user's message immediately so it doesn't feel like it
@@ -4045,7 +4060,7 @@
     watchingLive = true;
     setBusy(true);
     try {
-      await streamTurn(fetch('/api/turn/live'), true);
+      await streamTurn(fetch('/api/turn/live?answers=1'), true);
     } finally {
       watchingLive = false;
     }

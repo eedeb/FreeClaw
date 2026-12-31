@@ -36,6 +36,7 @@ import src.cancellation as cancellation
 import src.live_turns as live_turns
 import src.mcp_client as mcp_client
 import src.session as sessions
+import src.steering as steering
 from src.logging_setup import get_logger
 import src.users as users
 from src.users import (activate_session, conv_files_dir, create_user, list_users,
@@ -61,6 +62,11 @@ RESULT_PREFIX = "SUB-AGENT RESULT"
 # And is marked with this (auto_kind), so the chat shows it as a note that
 # opens to the result, not as the person's own message.
 RESULT_KIND = "subagent"
+# It can come back long after the main agent did that part itself or changed
+# course, and a report read as a new request had it start over.
+MOVED_ON = ("\n\n[This is news about work already under way, not a new request. Check it against where things stand now: "
+            "use what still helps, leave alone what is already done, and if nothing is left to do, just say what they "
+            "need to know.]")
 
 # How a user's name is shown, to the person and to the agents. A hosted
 # install replaces it to leave out the account prefix.
@@ -194,6 +200,7 @@ def _run(parent, child, task, history, workspace):
             approvals.begin_turn(child, False)
             agent.set_static_dir(workspace)
             agent.reset(subagent=True)
+            sess.cut_short = ""
             agent.set_messages(agent.get_messages()[:1] + history)
             cancellation.begin_turn(sess)
             message = f"[Task from the main agent] {task}"
@@ -220,6 +227,10 @@ def _run(parent, child, task, history, workspace):
                     message = FOLLOW_UP_PREFIX + "\n\n".join(waiting)
             finally:
                 cancellation.end_turn(sess)
+            # A host that ends a turn early says why (sess.cut_short): the main
+            # agent must not take what's there for the finished thing.
+            if outcome == "finished" and getattr(sess, "cut_short", ""):
+                outcome = f"stopped before it was done ({sess.cut_short})"
             reply = next((m.get("content") for m in reversed(sess.messages)
                           if m.get("role") == "assistant" and isinstance(m.get("content"), str)
                           and m.get("content").strip()), "")
@@ -301,21 +312,34 @@ def _deliver(parent, child, task, outcome, reply):
     if not reply:
         reply = "(It reported nothing. Treat the task as not done.)"
     message = f"{RESULT_PREFIX} from \"{display_name(child)}\", which {outcome}. Its task: {task}\n\n{reply}"
+    message += MOVED_ON
     sess = sessions.for_user(parent)
     with sess.lock, sessions.use(sess):
         try:
             activate_session(parent)
             cancellation.begin_turn(sess)
+            # Like a turn from the chat: what the person types while it works
+            # is read at its next step, and a page that joins it can approve.
+            steering.start(sess)
             with live_turns.turn(parent, message, "subagent") as live:
                 for _event in live.watch(agent.agent_stream(user_input=message, ping=True,
                                                             auto_kind=RESULT_KIND)):
                     pass
+                while late := steering.close(sess):
+                    cancellation.begin_turn(sess)
+                    for item in late:
+                        live.publish({"type": "steer", "text": item["text"], "late": True})
+                    for _event in live.watch(agent.agent_stream(user_input=steering.joined(late))):
+                        pass
                 save_conversation(parent, agent.get_messages())
             logger.info("Delivered sub-agent %s's result to %s", child, parent)
         except Exception:
             logger.exception("Couldn't deliver sub-agent %s's result to %s", child, parent)
         finally:
             cancellation.end_turn(sess)
+            left = steering.shut(sess)
+            if left:
+                logger.warning("A sub-agent's report turn for %s ended with %d message(s) unanswered", parent, len(left))
 
 
 def _delete(child):
