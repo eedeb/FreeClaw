@@ -50,5 +50,38 @@ class TestMessages(unittest.TestCase):
         self.assertIn("Nothing to send", subagents.message(self.parent, "1", "  "))
 
 
+
+class TestOnlyWhenAsked(unittest.TestCase):
+    def say(self, *texts, **kw):
+        return [{"role": "assistant" if i % 2 else "user", "content": t, **kw} for i, t in enumerate(texts)]
+
+    def test_by_the_words_when_nobody_can_be_asked(self):
+        with mock.patch.object(subagents.jev, "ask", lambda *a, **k: None):
+            self.assertTrue(subagents.asked_for(self.say("Use sub-agents for this")))
+            self.assertFalse(subagents.asked_for(self.say("Rewrite the firmware and test it")))
+            self.assertFalse(subagents.asked_for(self.say("SUB-AGENT RESULT: x", auto_kind="subagent")))
+            self.assertFalse(subagents.asked_for([]))
+
+    def test_jev_decides_and_sees_what_a_yes_answers(self):
+        seen = []
+        with mock.patch.object(subagents.jev, "ask", lambda s, q, **k: seen.append(s) or {"asked": {"noul": 0.9}}):
+            self.assertTrue(subagents.asked_for(self.say("Plan it", "Want me to split it between two helpers?", "yes")))
+        self.assertIn("two helpers", seen[0]["messages"])
+
+    def test_not_asked_is_not_started(self):
+        import src.agent as agent
+        started = []
+        sess = types.SimpleNamespace(depth=0, messages=self.say("Fix it"), turn_tool_names=[])
+        with mock.patch.object(agent, "_sess", lambda: sess), \
+                mock.patch.object(agent, "_subagent_launcher", lambda p, t: started.append(t) or "Started"), \
+                mock.patch.object(agent.cancellation, "is_stopped", lambda *a: False):
+            with mock.patch.object(subagents, "asked_for", lambda m: False):
+                self.assertEqual(agent._run_subagent("part one"), subagents.NOT_ASKED)
+                self.assertFalse(hasattr(sess, "handed_over"))
+            with mock.patch.object(subagents, "asked_for", lambda m: True):
+                self.assertEqual(agent._run_subagent("part one"), "Started")
+        self.assertEqual(started, ["part one"])
+
+
 if __name__ == "__main__":
     unittest.main()

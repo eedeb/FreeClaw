@@ -153,8 +153,12 @@ def install(agent, routines=None, log=None):
 
     @functools.wraps(upstream)
     def agent_stream(user_input=None, *a, **kw):
-        title = routine_of(user_input) if (kw.get("ping") and user_input) else ""
-        if not title and not kw.get("ping"):
+        title = (routine_of(user_input) if kw.get("ping") and user_input and not kw.get("auto_kind")
+                 and not getattr(agent._sess(), "depth", 0) else "")
+        # A sub-agent's turn and the one that takes its report come in as pings too, and
+        # are no scheduled run: at 20 calls, five helpers in a row gave up on a job
+        # before writing any of it (2026-12-31).
+        if not title and (not kw.get("ping") or kw.get("auto_kind") or getattr(agent._sess(), "depth", 0)):
             return upstream(user_input, *a, **kw)
         return _run(title, upstream(user_input, *a, **kw))
 
