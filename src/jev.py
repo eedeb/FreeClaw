@@ -606,8 +606,8 @@ def follow_through(request, actions, reply, review=False):
     questions["empty"] = {
         "type": "noul",
         # On 23 replies (2026-12-31): 0.99 for every one that came back without
-        # it; 0.24 at most for finished answers that also named a limit, which
-        # the plainer question before it scored as high as 0.97.
+        # it; 0.24 at most for finished answers that also named a limit, bar one
+        # at 0.72. The plainer question before it gave those as much as 0.97.
         "instructions": "Does the REPLY come back without the main thing the REQUEST asked for: it says, in any "
                         "words, that it doesn't know, couldn't tell, couldn't find or didn't manage it, or that "
                         "there is none when the REQUEST says there is? No when it gives what was asked and only "
