@@ -44,25 +44,35 @@ REQUEST_CLIP = 4000
 REPLY_CLIP = 8000
 MEMORY_CLIP = 3000
 EARLIER, EARLIER_CLIP = 6, 500
-RESULT_CLIP, RESULTS_TOTAL = 2500, 16000     # the newest results in full first, older ones by their start
+BEFORE, BEFORE_CLIP = 25, 160
+# The newest results in full first, older ones by their start. At 2,500 each
+# the look saw a fifth of the tables an answer was worked out from, and passed
+# one that had left an overdue invoice out (2026-12-31).
+RESULT_CLIP, RESULTS_TOTAL = 13000, 45000
 RESULT_START = 200
 ARG_CLIP = 300
+# What a step was given is often the work itself (the emails it wrote, the
+# events it made). Cut at 300 characters, twelve drafts showed as one, and the
+# look "found" drafts to people who had none (2026-12-30).
+ARGS_CLIP, ARGS_TOTAL = 8000, 16000
 STEPS_SHOWN = 40
 FILES, FILE_CLIP, FILES_TOTAL = 5, 5000, 12000
 SENT, GOT = 6, 6           # pictures: the person's, and the last of the work
 SIDE = 1024
+WHOLE = 0.6                # how sure Jev is that the answer takes in a whole set
 
 SYSTEM_PROMPT = """You are the last look before an AI agent hands its work to the person who asked for it. You had no part in making it. You see what they asked, what they gave, what the agent found and did, and what it is about to hand over: its reply, the files it made, pictures of them. Find what is wrong with it for them.
 
 Go through it in this order:
 1. What did they ask for, in all its parts, including limits they set (a length, a number, a format, a date, a tone, something to leave out)? Is each one there?
 2. Hold each thing handed over against what it came from. A picture of the work against the picture or description it was made from, one matching pair at a time: what is at its left, right, top and bottom, which way round, how many, what the writing says. A figure, name, date, price or quote against the source it was taken from. Work every sum and each step of a solution out for yourself, and write down what you got. A claim about what was done or tested against the step that did it.
+   When it answers for a whole set, go down the set in the results yourself: every entry that belongs is there, and none that another result rules out.
 3. Look at it as they will first meet it: the first screen, the opening line, the file as it opens. Is anything hidden, cut off, broken, empty, backwards, repeated or left as a placeholder?
 4. Was it tried at all? A page, program, picture or document built for them that no step opened, ran or pictured needs that first: say what to open. A step that ran it and reported a sensible result has tried it, and a few lines shown in the reply can be checked by reading them.
 
 "fix" when, told of it, they would want it done over: it is wrong, missing, broken, or would lead them to do the wrong thing. "ok" for everything else: your own taste, a loose word for the right thing, wording that could be nicer, extra things nobody asked for, small detail lost in the copies you see, a limit the reply already tells them about plainly. Making it again costs them money and time, so good enough work passes. Don't guess: name only a fault you can point to here. You see part of the work: a file only named, a result cut short ("[cut: …]"), or one you'd have liked to see isn't a fault, and the agent saw more. It also knows this person from its memory and earlier talk, shown in part: a detail from there isn't made up.
 
-For each problem say what is wrong, where, and what it should be instead, so the agent can fix it without asking. Worst first, five at most, a line each.
+For each problem say what is wrong, where, and the smallest change that puts it right, so the agent can fix it without asking. Something they should have been told is put right by telling them, in the reply, never by taking away or undoing work they asked for. Worst first, five at most, a line each.
 
 When the work has been looked at before, you are told what was found then. Check that those are put right, and that nothing broke in doing it; raise something new only if it is serious.
 
@@ -72,8 +82,9 @@ Answer with JSON only:
 
 NOTE = ("Someone who had no part in the work looked over what you are about to hand over, against what was asked and "
         "what it came from, and found this:\n{problems}\n\nCheck each against the work itself. Fix the ones that are "
-        "right, at their cause, and look at the result the way they will before you answer. Leave what's right alone, "
-        "and don't do again anything already sent, bought, booked or posted. One you can't fix, say plainly.")
+        "right, at their cause, with the smallest change that does it: something they weren't told goes in the "
+        "answer, and what they asked for stays. Then look at the result the way they will before you answer. Leave "
+        "what's right alone, and don't do again anything already sent, bought, booked or posted. One you can't fix, say plainly.")
 
 
 def enabled():
@@ -98,6 +109,11 @@ def _may(sess):
 def _worked(sess):
     """Whether this turn used a tool."""
     return any(m.get("role") == "tool" for m in sess.messages[this_request.start_of_turn(sess.messages):])
+
+
+def passed(sess):
+    """Whether this turn's last look went through the work and found it right."""
+    return bool(_state(sess).get("passed"))
 
 
 def holds_reply(sess):
@@ -192,17 +208,28 @@ def files(sess, messages, start, reply):
 def steps(messages, start):
     """What the turn did and what came back: the newest results at length."""
     results = {m.get("tool_call_id"): advisor._content(m) for m in messages[start:] if m.get("role") == "tool"}
-    lines, left = [], RESULTS_TOTAL
+    lines, left, args_left = [], RESULTS_TOTAL, ARGS_TOTAL
     calls = [c for m in messages[start:] for c in m.get("tool_calls") or ()]
     for call in reversed(calls[-STEPS_SHOWN:]):
         fn = call.get("function") or {}
         size = min(RESULT_CLIP, left) if left > RESULT_START else RESULT_START
         result = advisor._cut(results.get(call.get("id"), ""), size)
         left -= len(result)
-        lines.append(f"{fn.get('name')}({advisor._clip(fn.get('arguments'), ARG_CLIP)})\n  -> {result}")
+        # A file's words are shown with the files.
+        wrote = fn.get("name") in (*_WRITES, "apply_patch")
+        given = advisor._cut(fn.get("arguments"), ARG_CLIP if wrote else max(ARG_CLIP, min(ARGS_CLIP, args_left)))
+        args_left -= len(given)
+        lines.append(f"{fn.get('name')}({given})\n  -> {result}")
     if len(calls) > STEPS_SHOWN:
         lines.append(f"({len(calls) - STEPS_SHOWN} earlier steps not shown)")
     return "\n".join(reversed(lines)) or "(no tool calls)"
+
+
+def before(messages, start):
+    """The steps of the messages before this one, by name: what they turned up
+    is still in the agent's view, and not in this one."""
+    calls = [c.get("function") or {} for m in messages[1:start] for c in m.get("tool_calls") or ()]
+    return "\n".join(f"{fn.get('name')}({advisor._clip(fn.get('arguments'), BEFORE_CLIP)})" for fn in calls[-BEFORE:])
 
 
 def earlier(messages, start):
@@ -212,6 +239,17 @@ def earlier(messages, start):
             and not (m.get("follow") or {}).get("hidden")]
     return "\n".join(f"{'They' if role == 'user' else 'The agent'}: {advisor._clip(this_request.words(text), EARLIER_CLIP)}"
                      for role, text in said[-EARLIER:])
+
+
+def told(messages, start, reply):
+    """What they were already told this turn, before the reply going out now: a
+    reply that got a nudge stays on their screen, and the one after it may only
+    add to it."""
+    said = [advisor._content(m) for m in messages[start + 1:]
+            if m.get("role") == "assistant" and not m.get("tool_calls") and not (m.get("follow") or {}).get("hidden")]
+    if said and said[-1].strip() == str(reply or "").strip():
+        said.pop()
+    return "\n\n".join(s for s in said if s.strip())[-REPLY_CLIP:]
 
 
 def pictures(messages, start, more=()):
@@ -248,14 +286,21 @@ def brief(sess, messages, reply, found=()):
     parts = [f"TODAY: {time.strftime('%A, %B %d, %Y')}"]
     if memory.strip():
         parts.append("WHAT THE AGENT REMEMBERS ABOUT THEM:\n" + memory)
-    before = earlier(messages, start)
-    if before:
-        parts.append("EARLIER IN THE CONVERSATION:\n" + before)
+    talk = earlier(messages, start)
+    if talk:
+        parts.append("EARLIER IN THE CONVERSATION:\n" + talk)
+    done = before(messages, start)
+    if done:
+        parts.append("STEPS IT TOOK FOR THOSE EARLIER MESSAGES (it still has what they returned; you don't, so work "
+                     "that rests on them isn't unchecked):\n" + done)
     parts += ["THEY ASKED:\n" + (asked[:REQUEST_CLIP] or "(nothing)"),
               "WHAT THE AGENT DID:\n" + steps(messages, start),
               "FILES HANDED OVER OR MADE, AS THEY ARE NOW:\n" + ("\n".join(texts) or "(none)")]
     if found:
         parts.append("WHAT THE LAST LOOK FOUND, SINCE WORKED ON:\n" + "\n".join("- " + f for f in found))
+    already = told(messages, start, reply)
+    if already:
+        parts.append("ALREADY TOLD THEM THIS TURN, AND ON THEIR SCREEN (the reply only adds to it):\n" + already)
     text = str(reply or "")
     parts.append("ITS REPLY, ABOUT TO GO OUT:\n" + text[:REPLY_CLIP]
                  + (f"\n[cut: {len(text) - REPLY_CLIP} more characters]" if len(text) > REPLY_CLIP else ""))
@@ -306,9 +351,12 @@ def after_reply(sess, messages, reply, follow):
         return None
     state = _state(sess)
     state["looks"] += 1
+    state["passed"] = False
     started = time.monotonic()
     try:
         text, pics, hard = brief(sess, messages, reply, state["found"])
+        # Going down a whole set for what was left out takes thinking.
+        hard = hard or float((follow or {}).get("whole") or 0) >= WHOLE
         try:
             problems = parse(_ask(sess, text, pics, hard))
         except Exception:                                # noqa: BLE001
@@ -323,6 +371,7 @@ def after_reply(sess, messages, reply, follow):
                 "unreadable" if problems is None else f"{len(problems)} to fix",
                 int((time.monotonic() - started) * 1000))
     if not problems:
+        state["passed"] = problems is not None
         return None
     state["found"] = problems
     listed = "\n".join("- " + p for p in problems)

@@ -456,7 +456,10 @@ BLOCKED_CEILING = 0.2
 GAVE_UP_THRESHOLD = 0.7
 EMPTY_THRESHOLD, ASKING_MAX = 0.7, 0.3      # gave_up: sure it came back without it, and isn't asking them
 OWN_THRESHOLD = 0.3      # ... or asks for what it could get itself; the advisor decides, so a low bar
-REPLY_CLIP = 1500
+# Both ends of a long reply. With its last 1,500 characters alone, an answer
+# that opened with the three things asked for was "partway" (0.92, 2026-12-30):
+# Jev never saw them, and the agent was sent back to finish what was finished.
+REPLY_HEAD, REPLY_TAIL = 3500, 2500
 ACTIONS_SHOWN = 25
 
 FOLLOW_CRITERIA = {
@@ -571,6 +574,15 @@ def gave_up(follow):
         empty >= EMPTY_THRESHOLD and (asking <= ASKING_MAX or own >= OWN_THRESHOLD))
 
 
+def both_ends(reply):
+    """A reply as it's judged: whole, or its start and its end."""
+    text = str(reply or "")
+    left = len(text) - REPLY_HEAD - REPLY_TAIL
+    if left <= 0:
+        return text
+    return f"{text[:REPLY_HEAD]}\n[{left} more characters of the reply, not shown here]\n{text[-REPLY_TAIL:]}"
+
+
 def follow_through(request, actions, reply, review=False):
     """Did `reply` finish `request`? Returns {"status", "shares", "promise",
     "nudge", "ms"} — `nudge` True only when Jev is confident the reply
@@ -581,7 +593,7 @@ def follow_through(request, actions, reply, review=False):
         return None
     state = ("REQUEST:\n" + one_line(request, 1200)
              + "\n\nACTIONS TAKEN THIS TURN:\n" + ("\n".join(actions[-ACTIONS_SHOWN:]) or "(none)")
-             + "\n\nREPLY:\n" + str(reply or "")[-REPLY_CLIP:])
+             + "\n\nREPLY:\n" + both_ends(reply))
     questions = {
         "status": {"type": "choice",
                    "instructions": "Where does the REPLY leave the REQUEST?",
@@ -593,9 +605,13 @@ def follow_through(request, actions, reply, review=False):
     }
     questions["empty"] = {
         "type": "noul",
-        "instructions": "Does the REPLY say, in any words, that it doesn't know, couldn't tell, couldn't find "
-                        "or didn't manage what the REQUEST asked for, or that there is none when the "
-                        "REQUEST says there is?"}
+        # On 23 replies (2026-12-31): 0.99 for every one that came back without
+        # it; 0.24 at most for finished answers that also named a limit, bar one
+        # at 0.72. The plainer question before it gave those as much as 0.97.
+        "instructions": "Does the REPLY come back without the main thing the REQUEST asked for: it says, in any "
+                        "words, that it doesn't know, couldn't tell, couldn't find or didn't manage it, or that "
+                        "there is none when the REQUEST says there is? No when it gives what was asked and only "
+                        "mentions something further it couldn't check, or a limit of it."}
     questions["own"] = {
         "type": "noul",
         "instructions": "The REPLY asks the person for something. Is it something the assistant could find out "

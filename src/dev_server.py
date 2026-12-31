@@ -85,8 +85,11 @@ WRITE_MAX_BYTES = 1_000_000
 # run: what's kept of the combined output — the start (where the usage error
 # or the first traceback is) and the end (where the result or the last
 # traceback is).
-OUTPUT_HEAD = 3000
-OUTPUT_TAIL = 3000
+# 3,000 each until 2026-12-30: a small business's records came back with the
+# middle gone, five times over, and what was in it never reached the answer.
+OUTPUT_HEAD = 6000
+OUTPUT_TAIL = 6000
+CUT_MARK = "characters cut from the middle"      # how a result that isn't whole can be told (src/agent.py)
 
 # run: seconds. The default sits under mcp_client's 60s read timeout for a call
 # that names no wait of its own; a call that passes `timeout` gets that long
@@ -368,7 +371,7 @@ class Trimmer:
         self.head_cap, self.tail_cap = head, tail
         self.head = ""
         self._tail = ""
-        self.cut = 0
+        self.cut = self.cut_lines = 0
 
     def feed(self, chunk):
         room = self.head_cap - len(self.head)
@@ -379,6 +382,7 @@ class Trimmer:
             self._tail += rest
             if len(self._tail) > self.tail_cap:
                 self.cut += len(self._tail) - self.tail_cap
+                self.cut_lines += self._tail[:-self.tail_cap].count("\n")
                 self._tail = self._tail[-self.tail_cap:]
         return live
 
@@ -387,7 +391,8 @@ class Trimmer:
         tail."""
         if not self._tail:
             return ""
-        note = f"\n[… {self.cut:,} characters cut …]\n" if self.cut else ""
+        note = (f"\n[… {self.cut:,} {CUT_MARK}, {self.cut_lines:,} lines: not shown here. "
+                "To see them, print that part by itself …]\n") if self.cut else ""
         return note + self._tail
 
     def text(self):

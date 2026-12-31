@@ -144,7 +144,7 @@ class TestFileTools(WithCatalogue):
             ("write", {"path": "projects/app/b.py", "content": "x"})])
 
     def test_everything_else_stays_here(self):
-        self.assertIn("accessible", agent._run_tool("create_file", {"filename": "notes.md", "contents": "1\n2\n3\n4\n"}))
+        self.assertIn("can open it at", agent._run_tool("create_file", {"filename": "notes.md", "contents": "1\n2\n3\n4\n"}))
         self.assertEqual(agent._run_tool("read_file", {"filename": "notes.md"}), "1\n2\n3\n4\n")
         self.assertEqual(agent._run_tool("read_file", {"filename": "notes.md", "start": 2, "lines": 2}),
                          "2\n3\n[of 4 lines]")
