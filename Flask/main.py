@@ -4079,11 +4079,17 @@ def _deliver_pings(name, due):
                     # Read here, with the user bound, so a host that gives
                     # each account a clock of its own compares like with like.
                     fired = datetime.now().strftime(agent.PING_TIME_FORMAT)
+                    # To the minute: one set "in 5 minutes" is kept to the second.
+                    due_at = agent.parse_ping_time(stamp)
+                    if due_at is not None:
+                        stamp = due_at.strftime(agent.PING_TIME_FORMAT)
                     when = (f"due {stamp}, fired {fired}" if stamp != fired
                             else f"due {stamp}")
                     if repeat:
                         when += f", repeats {repeat}"
                     elif (not isinstance(action, watches.JustHappened)
+                          and not agent.ping_is_fresh(user_ping_path(name),
+                                                      action.removeprefix(PING_RETRY_MARKER))
                           and not action.removeprefix(PING_RETRY_MARKER).startswith("Routine: ")):
                         # Written hours or days ago, and acted on as written: "leave by
                         # 5:40", from an appointment that ends at 5:45. In the header,
@@ -4301,7 +4307,8 @@ def _ping_scheduler_loop():
             _fire_due_pings()
         except Exception:
             logger.exception("Ping scheduler pass crashed")
-        time.sleep(PING_POLL_SECONDS)
+        agent.ping_wake.wait(PING_POLL_SECONDS)
+        agent.ping_wake.clear()
 
 
 def _watch_loop():

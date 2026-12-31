@@ -38,6 +38,48 @@ class TestSchedulerPass(unittest.TestCase):
             f.write(f"{when} - say hello\n")
         return user
 
+    def fired(self, user):
+        seen = []
+
+        def fake_stream(user_input=None, ping=False, **kw):
+            seen.append(user_input)
+            yield {"type": "token", "text": "ok"}
+
+        with mock.patch.object(self.main, "list_users", lambda: [user]), \
+                mock.patch.object(self.agent, "agent_stream", fake_stream):
+            self.main._fire_due_pings(wait=True)
+        return seen
+
+    def test_one_written_just_before_is_not_second_guessed(self):
+        old, new = self.make_user(), self.make_user()
+        self.assertIn("you wrote this earlier", self.fired(old)[0])
+        open(self.main.user_ping_path(new), "w").close()
+        folder = os.path.dirname(self.main.user_ping_path(new)) + os.sep
+        now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        self.assertTrue(self.agent.schedule_ping(folder, now, "say hello").startswith("Scheduled for"))
+        asked = self.fired(new)[0]
+        self.assertNotIn("you wrote this earlier", asked)
+        self.assertRegex(asked, r"due \d{4}-\d\d-\d\d \d\d:\d\d[\],]")
+
+    def test_a_time_from_now_is_kept_to_the_second(self):
+        user = self.make_user()
+        open(self.main.user_ping_path(user), "w").close()
+        with self.main.sessions.use(self.main.sessions.for_user(user)):
+            self.agent._sess().static_dir = os.path.dirname(self.main.user_ping_path(user)) + os.sep
+            before = datetime.now()
+            said = self.agent._run_tool("add_ping", {"in_minutes": 1, "action": "say hello"})
+            self.assertRegex(said, r"in (59|60) seconds")
+            for bad in (0, -3, "soon"):
+                self.assertIn("nothing was scheduled",
+                              self.agent._run_tool("add_ping", {"in_minutes": bad, "action": "x"}))
+        line = self.agent.read_ping_lines(self.main.user_ping_path(user))[0]
+        away = self.agent.parse_ping_time(line.partition(" - ")[0]) - before
+        self.assertTrue(59 <= away.total_seconds() <= 61, away)
+        self.agent.ping_wake.clear()
+        self.agent._wake_scheduler_at(datetime.now(), datetime.now())
+        self.assertTrue(self.agent.ping_wake.wait(3))
+        self.agent.ping_wake.clear()
+
     def test_a_busy_user_does_not_hold_up_the_others(self):
         busy, free = self.make_user(), self.make_user()
         ran = []
