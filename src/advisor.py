@@ -87,6 +87,8 @@ ACTIONS_SHOWN = 40
 MEMORY_CLIP = 24000
 TOOL_RESULT_CLIP = 6000
 QUESTION_CLIP = 1000
+PICTURES = 4            # pictures of the turn it's shown: this many the person sent, this many of the last ones a tool returned
+PICTURE_SIDE = 768      # at this longest side: enough to see what's wrong, a few hundred tokens each
 TOOL_LINE_CLIP = 110    # each of the agent's tools in the digest: its name and this much of its description
 TOOL_NAME_CLIP = 40     # the same for a reply that gives up: enough to know the tool by, and half the check's cost
 TOOLS_SHOWN = 80
@@ -150,7 +152,9 @@ Say "fix" only for something the person would mind if they knew:
 
 Everything else is "fine", even when you would have done it differently: wording, order, length and tone, the same note kept twice, an offer it added, steps it could have saved, a check that would only have been nice to have, a reply that is right but could say more. The agent answers again from scratch when you say "fix", and that costs the person money, so a small gain isn't worth it. If your advice would end in "no correction needed", the verdict is "fine".
 
-What you see is cut short, and the agent read all of it. "[cut: ...]" marks a result with more in it: a detail of the reply that isn't in the part you see is not a mistake, and neither is anything it may know from before (its own name and addresses, what the person told it). Pictures it looked at aren't shown to you at all. Check with a tool, or let it stand.
+What you see is cut short, and the agent read all of it. "[cut: ...]" marks a result with more in it: a detail of the reply that isn't in the part you see is not a mistake, and neither is anything it may know from before (its own name and addresses, what the person told it). Check with a tool, or let it stand.
+
+Small copies of the turn's pictures may follow the digest: what the person sent, and the last ones its tools returned. They count for more than what the agent says about them. Look at each: does it show what the reply claims, and would the person be happy to be handed what it shows? Something blocked, empty, cut off, unreadable or in the wrong place is worth a "fix", and so is a claim about a part no picture shows and nothing else checked. Small print and fine detail may be lost in the copy; that is not a mistake. A picture it looked at that isn't here isn't one either.
 
 When it is "fix", name the problem and the smallest thing the agent can do about it with its own tools (or what to tell the person instead), in one to three short lines. Don't restate the work, don't add new tasks, and don't ask for anything the person didn't want.
 
@@ -434,6 +438,44 @@ def digest(messages, reply=None, trouble=None, question=None, tools=None, latest
     return "\n\n".join(parts)
 
 
+def _small(url):
+    """A data: URL's picture at PICTURE_SIDE, or None when it can't be read."""
+    import base64
+    import io
+    try:
+        from PIL import Image
+        with Image.open(io.BytesIO(base64.b64decode(url.split(",", 1)[1]))) as im:
+            im.draft("RGB", (PICTURE_SIDE, PICTURE_SIDE))
+            im = im.convert("RGB")
+            im.thumbnail((PICTURE_SIDE, PICTURE_SIDE))
+            out = io.BytesIO()
+            im.save(out, "JPEG", quality=80)
+    except Exception:                                    # noqa: BLE001: a look without it is still a look
+        return None
+    return "data:image/jpeg;base64," + base64.b64encode(out.getvalue()).decode("ascii")
+
+
+def pictures(messages):
+    """The turn's pictures as parts of the advisor's message, each after a line
+    saying where it came from; [] when it had none."""
+    start = this_request.start_of_turn(messages)
+    calls = {c.get("id"): c.get("function") or {} for m in messages[start:] for c in m.get("tool_calls") or ()}
+    sent = [("The person sent this:", url) for url in (messages[start].get("images") or ())] if messages else []
+    got = []
+    for m in messages[start + 1:]:
+        if m.get("role") != "tool":
+            continue
+        fn = calls.get(m.get("tool_call_id"), {})
+        where = f"{fn.get('name') or m.get('name') or 'A tool'}({_clip(fn.get('arguments'), ARG_CLIP)}) returned this:"
+        got += [(where, url) for url in m.get("images") or ()]
+    parts = []
+    for where, url in sent[:PICTURES] + got[-PICTURES:]:
+        small = _small(url) if isinstance(url, str) and url.startswith("data:") else None
+        if small:
+            parts += [{"type": "text", "text": where}, {"type": "image_url", "image_url": {"url": small}}]
+    return parts
+
+
 # ── one advisor call ────────────────────────────────────────
 
 def _run_advisor_tool(name, args):
@@ -516,11 +558,11 @@ def parse(text):
     return {"verdict": "fix", "advice": text[:2000]}
 
 
-def call(user, kind, content, system=SYSTEM_PROMPT, tools=True):
-    """Ask the advisor about `content`. Returns {"verdict", "advice", "ms"}
+def call(user, kind, content, system=SYSTEM_PROMPT, tools=True, shown=()):
+    """Ask the advisor about `content`, with the pictures `shown` (pictures()) after it. Returns {"verdict", "advice", "ms"}
     or None when it couldn't answer. Never raises."""
     started = time.monotonic()
-    messages = [{"role": "system", "content": system}, {"role": "user", "content": content}]
+    messages = [{"role": "system", "content": system}, {"role": "user", "content": [{"type": "text", "text": content}, *shown] if shown else content}]
     try:
         text, calls, items, usage = _request(messages, TOOLS if tools else None, TOOLS if tools else None)
         _spent(user, kind, usage)
@@ -542,6 +584,9 @@ def call(user, kind, content, system=SYSTEM_PROMPT, tools=True):
             text, _calls, _items, usage = _request(messages, None, TOOLS)
             _spent(user, kind, usage)
     except Exception:
+        if shown:                                # it may be a model that takes no pictures
+            logger.warning("The advisor couldn't answer with pictures; asking without")
+            return call(user, kind, content, system=system, tools=tools)
         logger.exception("The advisor couldn't answer")
         return None
     out = parse(text)
@@ -567,8 +612,10 @@ def _review(sess, user, kind, messages, reply=None, trouble=None, question=None,
     state["calls"] += 1
     if trouble:
         state["trouble_seen"] = True
+    shown = pictures(messages)
     out = call(user, kind, digest(messages, reply=reply, trouble=trouble, question=question,
-                                  tools=tool_lines(sess, clip) if stuck else None, latest=latest), system=system)
+                                  tools=tool_lines(sess, clip) if stuck else None, latest=latest), system=system,
+               **({"shown": shown} if shown else {}))
     if out:
         state["results"].append(out)
         logger.info("Advisor (%s): %s in %sms", kind, out["verdict"], out["ms"])

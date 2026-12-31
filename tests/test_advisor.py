@@ -499,5 +499,63 @@ class TestPieces(Base):
         self.assertFalse(advisor.checkup_due("u", files, now=time.time() + 60))
 
 
+class Pictures(Base):
+    """2026-12-30: a page whose opening view was a blank wall passed as fine."""
+
+    @staticmethod
+    def shot(n, size=(1280, 800)):
+        import base64
+        import io
+        from PIL import Image
+        b = io.BytesIO()
+        Image.new("RGB", size, (n * 20, 80, 90)).save(b, "PNG")
+        return "data:image/png;base64," + base64.b64encode(b.getvalue()).decode()
+
+    def turn(self, shots=1, sent=0):
+        msgs = [{"role": "system", "content": "s"},
+                {"role": "user", "content": "old", "ts": "1", "images": [self.shot(9)]},
+                {"role": "assistant", "content": "ok"},
+                {"role": "user", "content": "build it", "ts": "2", "images": [self.shot(n) for n in range(sent)]}]
+        for i in range(shots):
+            msgs += [{"role": "assistant", "content": None, "tool_calls": [
+                         {"id": f"t{i}", "type": "function",
+                          "function": {"name": "test_page", "arguments": json.dumps({"path": f"p{i}.html"})}}]},
+                     {"role": "tool", "tool_call_id": f"t{i}", "content": "no errors", "images": [self.shot(i)]}]
+        return msgs
+
+    def test_only_this_turns_pictures_and_small(self):
+        import base64
+        import io
+        from PIL import Image
+        parts = self.advisor.pictures(self.turn(shots=6, sent=6))
+        words = [p["text"] for p in parts if p["type"] == "text"]
+        self.assertEqual(len(parts), 16)
+        self.assertEqual(sum("The person sent" in w for w in words), 4)
+        self.assertIn("p5.html", words[-1])
+        self.assertNotIn("p1.html", " ".join(words))
+        url = parts[-1]["image_url"]["url"]
+        self.assertEqual(Image.open(io.BytesIO(base64.b64decode(url.split(",")[1]))).size, (768, 480))
+        self.assertEqual(self.advisor.pictures(self.turn(shots=0)), [])
+        self.assertEqual(self.advisor.pictures([]), [])
+
+    def test_they_reach_the_model_and_a_blind_one_still_answers(self):
+        import src.responses_api as ra
+        sent = []
+
+        def fake(messages, tools, offered=None):
+            sent.append(ra.build_request({"model": "m", "messages": messages, "tools": tools}))
+            if len(sent) == 1:
+                raise RuntimeError("no pictures here")
+            return '{"verdict": "fine"}', [], None, None
+
+        sess = self.sessions.Session()
+        with mock.patch.object(self.advisor, "_request", fake), \
+                self.assertLogs("src.advisor", "WARNING"):
+            out = self.advisor._review(sess, "u", "reply", self.turn(), reply="Done")
+        self.assertEqual(out["verdict"], "fine")
+        self.assertIn("input_image", json.dumps(sent[0]))
+        self.assertNotIn("input_image", json.dumps(sent[1]))
+
+
 if __name__ == "__main__":
     unittest.main()
