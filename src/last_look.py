@@ -27,6 +27,7 @@ import time
 
 import src.advisor as advisor
 import src.jev as jev
+import src.one_at_a_time as one_at_a_time
 import src.session as sessions
 import src.this_request as this_request
 from src.logging_setup import get_logger
@@ -301,6 +302,10 @@ def brief(sess, messages, reply, found=()):
     already = told(messages, start, reply)
     if already:
         parts.append("ALREADY TOLD THEM THIS TURN, AND ON THEIR SCREEN (the reply only adds to it):\n" + already)
+    answers = one_at_a_time.found(sess)
+    if answers:
+        parts.append("WHAT IT FOUND, ONE QUESTION AT A TIME (they haven't seen this: something here that matters to "
+                     "what they asked and isn't in the reply is missing from it):\n" + answers)
     text = str(reply or "")
     parts.append("ITS REPLY, ABOUT TO GO OUT:\n" + text[:REPLY_CLIP]
                  + (f"\n[cut: {len(text) - REPLY_CLIP} more characters]" if len(text) > REPLY_CLIP else ""))
@@ -326,7 +331,7 @@ def parse(text):
             if str(p or "").strip()][:5]
 
 
-def _ask(sess, text, pics, hard):
+def _ask(sess, text, pics, hard, system=SYSTEM_PROMPT):
     """The request, from a Session of its own (as src/remember.py's is), so it
     has none of the conversation, its cache or its settings."""
     import src.agent as agent
@@ -338,7 +343,7 @@ def _ask(sess, text, pics, hard):
     with sessions.use(side):
         stream, _provider = agent._create_completion(
             model=agent.DEFAULT_MODEL, temperature=0, top_p=1, tools=None, stream=True,
-            messages=[{"role": "system", "content": SYSTEM_PROMPT},
+            messages=[{"role": "system", "content": system},
                       {"role": "user", "content": [{"type": "text", "text": text}, *pics] if pics else text}],
             **({responses_api.EFFORT_KEY: "high"} if hard else {}))
         return _collect(stream)
