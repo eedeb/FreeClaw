@@ -550,7 +550,7 @@ class Pictures(Base):
 
         sess = self.sessions.Session()
         with mock.patch.object(self.advisor, "_request", fake), \
-                self.assertLogs("src.advisor", "WARNING"):
+                self.assertLogs(self.advisor.logger, "WARNING"):
             out = self.advisor._review(sess, "u", "reply", self.turn(), reply="Done")
         self.assertEqual(out["verdict"], "fine")
         self.assertIn("input_image", json.dumps(sent[0]))
