@@ -47,6 +47,10 @@ EARLIER, EARLIER_CLIP = 6, 500
 RESULT_CLIP, RESULTS_TOTAL = 2500, 16000     # the newest results in full first, older ones by their start
 RESULT_START = 200
 ARG_CLIP = 300
+# What a step was given is often the work itself (the emails it wrote, the
+# events it made). Cut at 300 characters, twelve drafts showed as one, and the
+# look "found" drafts to people who had none (2026-12-30).
+ARGS_CLIP, ARGS_TOTAL = 8000, 16000
 STEPS_SHOWN = 40
 FILES, FILE_CLIP, FILES_TOTAL = 5, 5000, 12000
 SENT, GOT = 6, 6           # pictures: the person's, and the last of the work
@@ -98,6 +102,11 @@ def _may(sess):
 def _worked(sess):
     """Whether this turn used a tool."""
     return any(m.get("role") == "tool" for m in sess.messages[this_request.start_of_turn(sess.messages):])
+
+
+def passed(sess):
+    """Whether this turn's last look went through the work and found it right."""
+    return bool(_state(sess).get("passed"))
 
 
 def holds_reply(sess):
@@ -192,14 +201,18 @@ def files(sess, messages, start, reply):
 def steps(messages, start):
     """What the turn did and what came back: the newest results at length."""
     results = {m.get("tool_call_id"): advisor._content(m) for m in messages[start:] if m.get("role") == "tool"}
-    lines, left = [], RESULTS_TOTAL
+    lines, left, args_left = [], RESULTS_TOTAL, ARGS_TOTAL
     calls = [c for m in messages[start:] for c in m.get("tool_calls") or ()]
     for call in reversed(calls[-STEPS_SHOWN:]):
         fn = call.get("function") or {}
         size = min(RESULT_CLIP, left) if left > RESULT_START else RESULT_START
         result = advisor._cut(results.get(call.get("id"), ""), size)
         left -= len(result)
-        lines.append(f"{fn.get('name')}({advisor._clip(fn.get('arguments'), ARG_CLIP)})\n  -> {result}")
+        # A file's words are shown with the files.
+        wrote = fn.get("name") in (*_WRITES, "apply_patch")
+        given = advisor._cut(fn.get("arguments"), ARG_CLIP if wrote else max(ARG_CLIP, min(ARGS_CLIP, args_left)))
+        args_left -= len(given)
+        lines.append(f"{fn.get('name')}({given})\n  -> {result}")
     if len(calls) > STEPS_SHOWN:
         lines.append(f"({len(calls) - STEPS_SHOWN} earlier steps not shown)")
     return "\n".join(reversed(lines)) or "(no tool calls)"
@@ -212,6 +225,17 @@ def earlier(messages, start):
             and not (m.get("follow") or {}).get("hidden")]
     return "\n".join(f"{'They' if role == 'user' else 'The agent'}: {advisor._clip(this_request.words(text), EARLIER_CLIP)}"
                      for role, text in said[-EARLIER:])
+
+
+def told(messages, start, reply):
+    """What they were already told this turn, before the reply going out now: a
+    reply that got a nudge stays on their screen, and the one after it may only
+    add to it."""
+    said = [advisor._content(m) for m in messages[start + 1:]
+            if m.get("role") == "assistant" and not m.get("tool_calls") and not (m.get("follow") or {}).get("hidden")]
+    if said and said[-1].strip() == str(reply or "").strip():
+        said.pop()
+    return "\n\n".join(s for s in said if s.strip())[-REPLY_CLIP:]
 
 
 def pictures(messages, start, more=()):
@@ -256,6 +280,9 @@ def brief(sess, messages, reply, found=()):
               "FILES HANDED OVER OR MADE, AS THEY ARE NOW:\n" + ("\n".join(texts) or "(none)")]
     if found:
         parts.append("WHAT THE LAST LOOK FOUND, SINCE WORKED ON:\n" + "\n".join("- " + f for f in found))
+    already = told(messages, start, reply)
+    if already:
+        parts.append("ALREADY TOLD THEM THIS TURN, AND ON THEIR SCREEN (the reply only adds to it):\n" + already)
     text = str(reply or "")
     parts.append("ITS REPLY, ABOUT TO GO OUT:\n" + text[:REPLY_CLIP]
                  + (f"\n[cut: {len(text) - REPLY_CLIP} more characters]" if len(text) > REPLY_CLIP else ""))
@@ -306,6 +333,7 @@ def after_reply(sess, messages, reply, follow):
         return None
     state = _state(sess)
     state["looks"] += 1
+    state["passed"] = False
     started = time.monotonic()
     try:
         text, pics, hard = brief(sess, messages, reply, state["found"])
@@ -323,6 +351,7 @@ def after_reply(sess, messages, reply, follow):
                 "unreadable" if problems is None else f"{len(problems)} to fix",
                 int((time.monotonic() - started) * 1000))
     if not problems:
+        state["passed"] = problems is not None
         return None
     state["found"] = problems
     listed = "\n".join("- " + p for p in problems)

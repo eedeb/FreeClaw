@@ -353,7 +353,7 @@ class TestRun(Workspace):
         self.assertLess(len(out), dev.OUTPUT_HEAD + dev.OUTPUT_TAIL + 200)
         self.assertIn("line 0\n", out)
         self.assertIn("line 19999", out)
-        self.assertRegex(out, r"\[… [\d,]+ characters cut …\]")
+        self.assertRegex(out, r"\[… [\d,]+ characters cut from the middle, [\d,]+ lines")
 
     def test_timeout(self):
         out = self.call("run", command="sleep 5", timeout=1)
@@ -366,7 +366,8 @@ class TestRun(Workspace):
         t = dev.Trimmer(head=5, tail=4)
         live = "".join(t.feed(c) for c in ("abc", "defgh", "ijklmnop"))
         self.assertEqual(live, "abcde")
-        self.assertEqual(t.text(), "abcde\n[… 7 characters cut …]\nmnop")
+        self.assertEqual(t.text(), "abcde\n[… 7 characters cut from the middle, 0 lines: not shown here. "
+                                   "To see them, print that part by itself …]\nmnop")
         short = dev.Trimmer(head=10, tail=10)
         short.feed("hello")
         self.assertEqual(short.text(), "hello")

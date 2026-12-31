@@ -4600,6 +4600,36 @@ def _some_lines(text, args_dict):
     return "".join(lines[first:last]) + ("" if last >= len(lines) else f"[of {len(lines)} lines]")
 
 
+# What a link to a stored file shows in the browser; the rest it downloads
+# (Flask/main.py: INLINE_TYPES, send_user_file).
+_OPENS = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".ico", ".svg", ".mp4", ".m4v", ".webm", ".mov", ".ogv",
+          ".mp3", ".wav", ".m4a", ".aac", ".ogg", ".oga", ".opus", ".flac")
+
+
+def _link_note(static_dir, filename):
+    """What a link to a file just made does when they press it. A page's only
+    downloads it, so there the way to one that opens comes first."""
+    ext = os.path.splitext(filename)[1].lower()
+    link = _static_url(static_dir, filename)
+    if ext in _OPENS:
+        return "The user can open it at " + link
+    if ext in (".html", ".htm") and _has_preview():
+        folder = os.path.dirname(filename)
+        if folder.startswith("projects/"):
+            return f"To give the user a link that opens this page, use preview_site on {folder}."
+        return ("The user can download it at " + link + " (that link doesn't open it as a page: for one that does, "
+                "make it in a folder of its own in projects/ and use preview_site)")
+    return "The user can download it at " + link
+
+
+def _has_preview():
+    try:
+        return any(native_tools.is_workspace(e.get("server")) and e.get("tool") == "preview"
+                   for e in registry_for(_tools_user()).values())
+    except Exception:                                    # noqa: BLE001: then there's just the file
+        return False
+
+
 def _code_file_call(command_name, args_dict, filename):
     """A file tool's call on a file in projects/, done by the Developer
     server's version of it (src/native_tools.py), or None to do it here."""
@@ -4928,7 +4958,7 @@ def _run_tool(command_name, args_dict, bash_approved=False):
         code = _code_file_call(command_name, {**args_dict, "contents": contents}, filename)
         if code is not None:
             made = os.path.isfile(static_dir + filename) and str(code).startswith(("Created", "Overwrote"))
-            return code + ("\nThe user can open it at " + _static_url(static_dir, filename) if made else "")
+            return code + ("\n" + _link_note(static_dir, filename) if made else "")
         path = static_dir + filename
         os.makedirs(os.path.dirname(path), exist_ok=True)
         # "w" truncates, which on context.md would silently destroy every fact
@@ -4942,7 +4972,7 @@ def _run_tool(command_name, args_dict, bash_approved=False):
             return "Appended to context.md. Existing memory was kept — use edit_file to change or remove a line."
         with open(path, "w", encoding="utf-8") as f:
             f.write(contents)
-        return "Your file is accessible at "+_static_url(static_dir, filename)
+        return "Saved. " + _link_note(static_dir, filename)
 
     if command_name == 'delete_file':
         filename, error = _filename_arg(args_dict, root=static_dir)
@@ -5026,7 +5056,7 @@ def _run_tool(command_name, args_dict, bash_approved=False):
         os.makedirs(os.path.dirname(static_dir + filename), exist_ok=True)
         with open(static_dir+filename, "w", encoding="utf-8") as f:
             f.write(args_dict.get('contents') or '')
-        return "Your site is live at "+_static_url(static_dir, filename)
+        return "Saved. " + _link_note(static_dir, filename)
 
     if command_name == 'open_url':
         # Actually opening the tab happens client-side — the frontend
@@ -6334,8 +6364,31 @@ WHOLE_NOTE = (
     "you read above. Which entries could still change the answer that you only saw in a list, or passed "
     "over? Open those now. Check each thing you're about to claim, and each one you ruled out, against "
     "its own record and any rule or date that applies to it; before saying something is missing or never "
-    "happened, look in each place it could have been recorded. Then answer. If something can't be "
-    "checked, say which, and don't call the result complete.")
+    "happened, look in each place it could have been recorded. The same thing can be in two of them under "
+    "different names. Then answer. If something can't be checked, say which, and don't call the result "
+    "complete.")
+UNREAD_SHOWN = 4
+
+
+def _unread(messages):
+    """A line on this turn's results that came back with their middle cut out,
+    which the agent can't be expected to notice it never saw; "" for none."""
+    start = this_request.start_of_turn(messages)
+    calls = {c.get("id"): c.get("function") or {} for m in messages[start:] for c in m.get("tool_calls") or ()}
+    cut = []
+    for m in messages[start:]:
+        text = str(m.get("content") or "") if m.get("role") == "tool" else ""
+        found = _CUT_RE.search(text)
+        if found:
+            fn = calls.get(m.get("tool_call_id"), {})
+            cut.append(f"- {fn.get('name')}({jev.one_line(fn.get('arguments') or '', 160)}): {found.group(1)}")
+    if not cut:
+        return ""
+    return ("\n\nThese came back without their middle, so there are entries in them you have never seen. Unless you've "
+            "read that part since, read it now, a piece at a time:\n" + "\n".join(cut[-UNREAD_SHOWN:]))
+
+
+_CUT_RE = re.compile(r"\[… ([\d,]+ " + re.escape(dev_server.CUT_MARK) + r", [\d,]+ lines)")
 
 
 def _whole_check(sess, follow):
@@ -6349,7 +6402,7 @@ def _whole_check(sess, follow):
         return None
     sess.whole_checked = True
     advisor.went_over(sess)
-    return {"verdict": "fix", "kind": "whole", "advice": WHOLE_NOTE,
+    return {"verdict": "fix", "kind": "whole", "advice": WHOLE_NOTE + _unread(sess.messages),
             "shown": "Going back over the whole set before answering."}
 
 
@@ -6375,6 +6428,26 @@ def _reply_verdict(sess, messages, reply, follow):
         if cancellation.is_stopped():
             break
     return None
+
+
+def _look_before_nudge(sess, reply, follow):
+    """Whether a reply Jev calls unfinished gets its looks instead of the
+    nudge: it hands over work, and announces nothing it hasn't done. The looks
+    say what is missing, if anything is, and have the answer written once. The
+    nudge only asks, and a finished answer replied to it with "nothing remains
+    undone", which was then what the looks were at (2026-12-30)."""
+    return bool(follow and follow["nudge"] and follow.get("kind") != "gave_up"
+                and float(follow.get("promise") or 0) < jev.PROMISE_THRESHOLD
+                and float(follow.get("hands_over") or 0) >= last_look.HANDS_OVER
+                and last_look.due(sess, reply, follow) and not _was_refused(sess.messages))
+
+
+def _asked_again(messages):
+    """The request, for the end of a note that has the answer written again:
+    otherwise the last thing the agent read is the note, and it answers that."""
+    start = this_request.start_of_turn(messages)
+    asked = jev.one_line(this_request.words(advisor._content(messages[start])), 600) if start else ""
+    return f"\n\nWhat they asked, which your answer is to: {asked}" if asked else ""
 
 
 def _was_refused(messages):
@@ -7557,6 +7630,12 @@ def agent_stream(user_input=None, system_input=None, tool_input=None, tool_id=No
         yield {"type": "checking"}
     judged = buffer[:len(buffer) - len(closing_offer)].rstrip() if closing_offer else buffer
     follow = _follow_through(judged)
+    verdict = None
+    looked = _look_before_nudge(sess, buffer, follow)
+    if looked:
+        verdict = _reply_verdict(sess, agent_messages, buffer, follow)
+        if (verdict and verdict["verdict"] == "fix") or last_look.passed(sess):
+            follow = {**follow, "nudge": False}
     if follow:
         final_msg["follow"] = follow
         if sess.turn_route is not None:
@@ -7590,8 +7669,7 @@ def agent_stream(user_input=None, system_input=None, tool_input=None, tool_id=No
     # look (src/last_look.py), and the advisor's (src/advisor.py) when the reply
     # check flagged the turn or it had trouble. What they find comes back as a note and the
     # turn carries on, as a follow-through nudge does.
-    verdict = None
-    if not cancellation.is_stopped() and sess.turn_prefix:
+    if not looked and not cancellation.is_stopped() and sess.turn_prefix:
         verdict = _reply_verdict(sess, agent_messages, buffer, follow)
     if advisor.results(sess):
         final_msg["advisor"] = advisor.results(sess)
@@ -7607,7 +7685,7 @@ def agent_stream(user_input=None, system_input=None, tool_input=None, tool_id=No
         note = f"{prefix} {verdict['advice']}"
         if replaced:
             final_msg["follow"] = {**(final_msg.get("follow") or {}), "hidden": True}
-            note += "\n\n" + advisor.REDO_NOTE
+            note += "\n\n" + advisor.REDO_NOTE + _asked_again(agent_messages)
         agent_messages.append({"role": "user", "content": note,
                                "auto": True, **({"auto_kind": auto_kind} if auto_kind else {}),
                                "ts": datetime.now().strftime(PING_TIME_FORMAT)})

@@ -94,8 +94,9 @@ TOOL_NAME_CLIP = 40     # the same for a reply that gives up: enough to know the
 TOOLS_SHOWN = 80
 
 NOTE_PREFIX = "[Advisor check, not typed by the user]"
-REDO_NOTE = ("(They haven't been given the reply above. Write the whole answer again, complete on its own, "
-             "without mentioning this check.)")
+REDO_NOTE = ("(They haven't been given the reply above. They know nothing of it, or of this check. Write the whole "
+             "answer for them again, complete on its own: what they asked for first, in plain words, no longer than "
+             "it needs to be, and nothing about what was checked, changed or found to be fine.)")
 CHECKUP_PREFIX = "[Advisor memory check-up, not typed by the user]"
 CHECKUP_KIND = "advisor_checkup"
 # Web and iPhone find the advice in a tool's result by this line: keep it as it is.
