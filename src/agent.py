@@ -3188,7 +3188,8 @@ def build_file_tools():
                 "parameters": {
                     "type": "object",
                     "properties": {
-                        "date_time": { "type": "string", "description": "'YYYY-MM-DD HH:MM'. Resolve relative times against the clock in your prompt, never guess. For a repeat, the first occurrence." },
+                        "date_time": { "type": "string", "description": "'YYYY-MM-DD HH:MM', resolved against the clock in your prompt, never guessed. For a repeat, the first occurrence. For a time from now ('in 20 minutes'), give in_minutes instead." },
+                        "in_minutes": { "type": "number", "description": "Minutes from now, counted to the second. Instead of date_time." },
                         # "Self-contained" is the part that matters. The action
                         # is all the model has when the ping fires, often days
                         # later with this conversation long out of view, and
@@ -3197,7 +3198,7 @@ def build_file_tools():
                         "repeat": { "type": "string", "enum": ["hourly", "daily", "weekly"], "description": "Omit unless they asked for something recurring — most pings are one-off." },
                         "check": { "type": "string", "description": "For watching something that isn't a web page (watch_page does those): a command (as for run) run first when it fires. You're woken, with its output, only if it prints something." },
                     },
-                    "required": ["date_time", "action"]
+                    "required": ["action"]
                 }
             }
         },
@@ -4456,8 +4457,8 @@ def schedule_ping(static_dir, date_time, action, repeat=None):
     when = parse_ping_time(date_time)
     if when is None:
         return (f"Error: couldn't parse '{date_time}' as a time — nothing was "
-                f"scheduled. Use 'YYYY-MM-DD HH:MM' (call get_time first for "
-                f"anything relative like 'in 20 minutes').")
+                f"scheduled. Use 'YYYY-MM-DD HH:MM', or in_minutes for "
+                f"anything relative like 'in 20 minutes'.")
     now = datetime.now()
     # A time already gone would fire on the scheduler's next pass — seconds
     # from now, not when the user asked. Nearly always a wrong day or year
@@ -4477,6 +4478,8 @@ def schedule_ping(static_dir, date_time, action, repeat=None):
         # scheduler sorts the same way when it rewrites a fired repeat, so
         # the file stays ordered however it was last touched.
         write_ping_lines(path, existing + [line])
+        _note_written(path, action)
+    _wake_scheduler_at(when, now)
     # The resolved time, weekday and distance, so the confirmation the user
     # gets is the time that will actually fire — and a wrong one shows up
     # here, where the model can still fix it.
@@ -4546,12 +4549,52 @@ def run_ping_check(user, command):
     return True, f"The check (`{command}`) ran and {status}:\n{printed[:PING_CHECK_SHOWN]}"
 
 
+# When each ping was written, so one fired soon after isn't treated as words
+# from long ago (Flask/main.py _deliver_pings). By its action, which a retry
+# or a moved time keeps. Only in memory: one written before a restart counts
+# as old, which costs a second look and loses nothing.
+PING_FRESH = 2 * 3600
+_ping_written = {}
+
+
+def _note_written(path, action):
+    now = time.time()
+    for key in [k for k, at in list(_ping_written.items()) if now - at > PING_FRESH]:
+        _ping_written.pop(key, None)
+    _ping_written[(os.path.realpath(path), action.strip())] = now
+
+
+def ping_is_fresh(path, action):
+    """Whether this ping was written within the last PING_FRESH seconds."""
+    at = _ping_written.get((os.path.realpath(path), action.strip()))
+    return at is not None and time.time() - at <= PING_FRESH
+
+
+# Set when a ping due before the scheduler's next look or two comes up, so it
+# fires on its second rather than up to a poll later.
+ping_wake = threading.Event()
+PING_WAKE_WITHIN = 600
+
+
+def _wake_scheduler_at(when, now):
+    away = (when - now).total_seconds()
+    if away <= PING_WAKE_WITHIN:
+        timer = threading.Timer(max(0, away) + 0.2, ping_wake.set)
+        timer.daemon = True
+        timer.start()
+
+
 def _describe_when(when, now=None):
     """'Thursday 2026-10-01 08:00, in 14h 5m' — what add_ping hands back, so the
     model can repeat an exact time to the user and catch a wrong date before
     the user has to."""
     now = now or datetime.now()
     delta = when - now
+    if delta < timedelta(minutes=2):
+        # "in 0m" for forty seconds from now read as "at once".
+        seconds = round(delta.total_seconds())
+        return (f"{when.strftime('%A')} {when.strftime(PING_TIME_FORMAT)}, "
+                + (f"in {seconds} seconds" if seconds > 0 else "now"))
     minutes = max(0, int(delta.total_seconds() // 60))
     days, rem = divmod(minutes, 60 * 24)
     hours, mins = divmod(rem, 60)
@@ -5118,7 +5161,18 @@ def _run_tool(command_name, args_dict, bash_approved=False):
             if why:
                 return f"Error: {why} — nothing was scheduled."
             action = f"[check: {check}] {(action or '').strip()}"
-        return schedule_ping(static_dir, args_dict.get('date_time'), action, args_dict.get('repeat'))
+        when = args_dict.get('date_time')
+        if args_dict.get('in_minutes') not in (None, ""):
+            # "In one minute" from the clock's minute is anything from no time at
+            # all to a minute, and the next whole one up to two: seconds, then.
+            try:
+                away = timedelta(minutes=float(args_dict['in_minutes']))
+                if away <= timedelta(0):
+                    raise ValueError
+                when = (datetime.now() + away).strftime(PING_TIME_FORMAT + ":%S")
+            except (TypeError, ValueError, OverflowError):
+                return ("Error: in_minutes is a number of minutes from now, above 0 — nothing was scheduled.")
+        return schedule_ping(static_dir, when, action, args_dict.get('repeat'))
 
     if command_name == 'cancel_ping':
         return _remove_ping(static_dir, args_dict.get('match'))
