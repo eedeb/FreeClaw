@@ -60,6 +60,7 @@ STEPS_SHOWN = 40
 FILES, FILE_CLIP, FILES_TOTAL = 5, 5000, 12000
 SENT, GOT = 6, 6           # pictures: the person's, and the last of the work
 SIDE = 1024
+REPORT_CLIP = 2500         # of a sub-agent's report
 WHOLE = 0.6                # how sure Jev is that the answer takes in a whole set
 
 SYSTEM_PROMPT = """You are the last look before an AI agent hands its work to the person who asked for it. You had no part in making it. You see what they asked, what they gave, what the agent found and did, and what it is about to hand over: its reply, the files it made, pictures of them. Find what is wrong with it for them.
@@ -284,6 +285,8 @@ def brief(sess, messages, reply, found=()):
     except Exception:                                    # noqa: BLE001
         memory = ""
     asked = this_request.words(advisor._content(messages[start])) if start else ""
+    reports = [advisor._content(m)[:REPORT_CLIP] for m in messages[start + 1:]
+               if m.get("role") == "user" and m.get("auto_kind") and not m.get("auto")]
     parts = [f"TODAY: {time.strftime('%A, %B %d, %Y')}"]
     if memory.strip():
         parts.append("WHAT THE AGENT REMEMBERS ABOUT THEM:\n" + memory)
@@ -297,6 +300,9 @@ def brief(sess, messages, reply, found=()):
     parts += ["THEY ASKED:\n" + (asked[:REQUEST_CLIP] or "(nothing)"),
               "WHAT THE AGENT DID:\n" + steps(messages, start),
               "FILES HANDED OVER OR MADE, AS THEY ARE NOW:\n" + ("\n".join(texts) or "(none)")]
+    if reports:
+        parts.append("REPORTS FROM HELPERS IT GAVE PART OF THIS TO (their word, not yet a check of it):\n"
+                     + "\n\n".join(reports[-3:]))
     if found:
         parts.append("WHAT THE LAST LOOK FOUND, SINCE WORKED ON:\n" + "\n".join("- " + f for f in found))
     already = told(messages, start, reply)

@@ -108,6 +108,7 @@ JOB_MAX_SECONDS = int(os.environ.get("FC_DEV_JOB_MAX_SECONDS", str(6 * 3600)))
 JOB_MAX_RUNNING = int(os.environ.get("FC_DEV_JOB_MAX_RUNNING", "3"))
 JOB_OUTPUT_LINES = 2000
 JOB_WAIT_MAX = 300
+JOB_LOOKS = (0, 30, 90, 180)      # seconds each look in a row at a running job waits at least
 
 # Folders nobody wants listed or searched: version control, dependencies,
 # virtualenvs, caches and build output. A large node_modules alone would eat
@@ -914,6 +915,7 @@ class Jobs:
 
     def __init__(self, idle=None, longest=None):
         self.jobs = {}
+        self.looked = (None, 0)     # the job last looked at, and how many times in a row since
         self.next = 1
         self.idle = JOB_IDLE_SECONDS if idle is None else idle
         self.longest = JOB_MAX_SECONDS if longest is None else longest
@@ -953,6 +955,12 @@ class Jobs:
             wait = max(0, min(int(wait or 0), JOB_WAIT_MAX))
         except (TypeError, ValueError):
             wait = 0
+        # Looking again and again at a build that's still going costs a step of
+        # the agent's each time and shows nothing new, so each look in a row
+        # stays longer: a job that ends is reported the moment it does.
+        again = self.looked[1] + 1 if self.looked[0] == job.id else 0
+        self.looked = (job.id, again)
+        wait = max(wait, JOB_LOOKS[min(again, len(JOB_LOOKS) - 1)])
         deadline = time.monotonic() + wait
         while job.running() and time.monotonic() < deadline:
             job.touched = time.monotonic()
@@ -1259,6 +1267,8 @@ class Tools:
             raise ToolError(f"Unknown tool: {name}")
         # `run` normalizes in command_line, where the approval gate reads it.
         args = args if name == "run" else normalize(name, args)
+        if name != "check_job":
+            self.jobs.looked = (None, 0)
         return getattr(self, "t_" + name)(workspace(), args if isinstance(args, dict) else {})
 
     # ls
