@@ -50,10 +50,11 @@ LOOK_ROUND = (
     "time, then your answer. First, only what there is. Open every source they gave you or that could bear on this "
     "(each file, each connected app's messages or entries), far enough to know what it holds: its columns or kinds of "
     "entry with a few real ones, how many, the dates, and any notes or rules in it, read whole. Don't work anything "
-    "out yet. Then reply with a line for each: its name, where it is, what it holds.")
+    "out yet. Do all of this yourself, with no sub-agents: the parts already divide the work, and a helper would only "
+    "go over the same things again. Then reply with a line for each: its name, where it is, what it holds.")
 
 ASK = (
-    "Question {n} of {of}: {question}\n\nAnswer just this one, as if it were all they had asked. Go over every entry: "
+    "Question {n} of {of}: {question}\n\nAnswer just this one, as if it were all they had asked, yourself, with no sub-agents. Go over every entry: "
     "files with a program, and messages and pages in what they returned above, which is still there, so open again only "
     "what came back cut short or was never opened. An entry that is out of line, or left without its match, is either "
     "part of the answer or ruled out by something you can point to: take them one by one. The same thing can be under "
