@@ -37,6 +37,13 @@ def is_page(name):
     return str(name or "").lower().endswith(EXTS)
 
 
+def how_to_open(rel):
+    """What a tool says of a page it made or tested. Said by each of them: a
+    page made with one that didn't went online, customers' names and all, since
+    publishing was the only way to a link it had been told of (2026-12-31)."""
+    return f"The user can open it as a page, privately, with a link to its path in your reply: [its name]({rel})."
+
+
 def _attr(attrs, name):
     m = re.search(rf"""(?<![\w-]){name}\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>"']+))""", attrs, re.I)
     return html.unescape(next(g for g in m.groups() if g is not None)) if m else ""

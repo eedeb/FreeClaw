@@ -52,6 +52,7 @@ import src.dev_check as dev_check
 import src.dev_edit as dev_edit
 import src.dev_git as dev_git
 import src.dev_map as dev_map
+import src.page_view as page_view
 
 # ── limits ───────────────────────────────────────────────────
 #
@@ -1468,7 +1469,9 @@ class Tools:
             else:
                 _write_text(path, text)
                 notes.append(_notes(path, text, long_lines=False))
-        return "Patched: " + "; ".join(done) + "." + "".join(n for n in notes if n)
+        pages = [d[len("added "):] for d in done if d.startswith("added ") and page_view.is_page(d)]
+        return ("Patched: " + "; ".join(done) + "." + "".join(n for n in notes if n)
+                + (f"\n{page_view.how_to_open(pages[0])}" if len(pages) == 1 else ""))
 
     # search
 
@@ -1656,6 +1659,8 @@ class Tools:
                 data, mime, _size = _view_image(save)
                 return text + "\nThe saved image is attached: check it, fix the page and save again "\
                     "if anything is off.", data, mime
+        if not save and ": no errors" in text.split("\n", 1)[0]:
+            text += "\n" + page_view.how_to_open(rel_of(root, os.path.join(folder, page)))
         return text if png is None else (text, png)
 
     # preview

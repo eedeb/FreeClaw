@@ -2268,7 +2268,9 @@ DEVELOPER_INSTRUCTION = (
     "replacement; create_file is for new files. "
     "Check your work with run (path: the folder to run in). "
     "For a web page, test it with test_page (steps and eval let you play it and read its state) and "
-    "fix what it finds before you use preview_site and give the link. Changing an existing feature: "
+    "fix what it finds before you hand it over. A link to its path opens it for them alone; "
+    "preview_site puts it online for anyone with the link, which a page of private details (people, "
+    "money, records) only goes to when they ask. Changing an existing feature: "
     "outline the file first and read only around the lines it points to, not big slices.")
 
 # Added to the instructions while the Developer app's GitHub repos are on
@@ -4677,8 +4679,7 @@ def _link_note(static_dir, filename):
         return "The user can open it at " + _static_url(static_dir, filename)
     share = (" It works in this chat only: for a link to open anywhere or give to others, publish it with preview_site."
              if filename.startswith("projects/") and _has_preview() else "")
-    return (f"The user can open it as a page, privately, with a link to its path in your reply: [its name]({filename})."
-            + share)
+    return page_view.how_to_open(filename) + share
 
 
 def _has_preview():
