@@ -17,6 +17,13 @@ from tests.test_agent_stream import call, chunk  # noqa: E402
 FINE = {"status": "done", "shares": {"done": 1.0}, "nudge": False}
 
 
+def setUpModule():
+    # Every request of a turn is scripted here: no last look (tests/test_last_look.py).
+    env = mock.patch.dict(os.environ, {"FC_LAST_LOOK": "0"})
+    env.start()
+    unittest.addModuleCleanup(env.stop)
+
+
 class Turns(unittest.TestCase):
     def turn(self, answer, wrappers=0, follow=None, limit=None, **more):
         """One turn; `answer(n)` is what the nth request streams back.

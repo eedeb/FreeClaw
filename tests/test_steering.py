@@ -32,6 +32,13 @@ def call(index, call_id, name, arguments):
                                  function=types.SimpleNamespace(name=name, arguments=arguments))
 
 
+def setUpModule():
+    # Every request of a turn is scripted here: no last look (tests/test_last_look.py).
+    env = mock.patch.dict(os.environ, {"FC_LAST_LOOK": "0"})
+    env.start()
+    unittest.addModuleCleanup(env.stop)
+
+
 class TestQueue(unittest.TestCase):
     def test_only_while_a_turn_is_open(self):
         sess = sessions.Session(name="q")
