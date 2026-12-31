@@ -26,6 +26,7 @@ import src.cancellation as cancellation
 import src.dev_server as dev_server
 import src.fast_browser as fast_browser
 import src.jev as jev
+import src.last_look as last_look
 import src.mcp_catalog as mcp_catalog
 import src.mcp_client as mcp_client
 import src.native_tools as native_tools
@@ -5483,8 +5484,15 @@ def _history_for_request(messages, full_start, lean_start, picked=None):
     prefix and the provider's cache still matches."""
     if picked is not None:
         chosen = []
+        whole = {i for i, kind in picked if kind == "full"}
         for i, kind in picked:
             m = messages[i] if kind == "full" else _lean_message(messages[i], clip=False)
+            # The question goes as text, the work after it whole: the effort that
+            # work was done at is still said before it, as it was then. Without
+            # it nothing past the instructions matched the cache: 30,000 tokens
+            # written again on the message after a hard turn (2026-12-30).
+            if m is not None and m is not messages[i] and i + 1 in whole and messages[i].get(responses_api.EFFORT_MARK):
+                m = {**m, responses_api.EFFORT_MARK: messages[i][responses_api.EFFORT_MARK]}
             if m is not None:
                 chosen.append(m)
         return [messages[0], *chosen, *messages[full_start:]]
@@ -5518,17 +5526,31 @@ def _history_for_request(messages, full_start, lean_start, picked=None):
 # run is cut a third as often.
 _MAX_HISTORY_IMAGES = 8
 _KEEP_HISTORY_IMAGES = 3
+# A tool's go before the person's own: their photos are what the work is made
+# from, and there's no taking them again. Four wall photos were dropped while the
+# room was being built from them, for eight screenshots of it (2026-12-30). What
+# they sent goes only when it's theirs that add up (a call's camera and a shared
+# screen come in as theirs, one a message, and do).
+#
 # And in pictures, now that one message can bring ten: past the first number,
 # back to the second, though never the newest message's.
 _MAX_HISTORY_PICTURES = 24
 _KEEP_HISTORY_PICTURES = 12
 
 
+def _theirs_to_keep(m):
+    return m.get("role") == "user" and not m.get("auto")
+
+
 def _prune_history_images(messages):
     """Once more than _MAX_HISTORY_IMAGES messages have images attached, drop
     all but the most recent _KEEP_HISTORY_IMAGES; and the oldest too when it's
-    their pictures that add up."""
-    attached = [m for m in messages if m.get("images")]
+    their pictures that add up. The tools' and the person's are counted apart."""
+    for theirs in (False, True):
+        _prune_images([m for m in messages if m.get("images") and _theirs_to_keep(m) == theirs])
+
+
+def _prune_images(attached):
     keep = len(attached)
     if keep > _MAX_HISTORY_IMAGES:
         keep = _KEEP_HISTORY_IMAGES
@@ -6331,6 +6353,30 @@ def _whole_check(sess, follow):
             "shown": "Going back over the whole set before answering."}
 
 
+def _reply_verdict(sess, messages, reply, follow):
+    """The first look that sends the finished reply back, or None: over the
+    whole set, then at the work itself (src/last_look.py), then the advisor's.
+    A reply that gives up goes to the advisor first: whether anything is left
+    to try comes before whether what there is is right. After a no, neither
+    their work nor another way round is asked for."""
+    def looked():
+        return None if _was_refused(messages) else last_look.after_reply(sess, messages, reply, follow)
+
+    def advised():
+        return advisor.after_reply(sess, _tools_user(), messages, reply, follow)
+
+    looks = [lambda: _whole_check(sess, follow), looked, advised]
+    if advisor.gave_up(follow):
+        looks = [looks[0], advised, looked]
+    for look in looks:
+        verdict = look()
+        if verdict and verdict["verdict"] == "fix":
+            return verdict
+        if cancellation.is_stopped():
+            break
+    return None
+
+
 def _was_refused(messages):
     """Whether this turn ran into a no: the person's, or an approval's."""
     for m in reversed(messages):
@@ -6915,8 +6961,9 @@ def agent_stream(user_input=None, system_input=None, tool_input=None, tool_id=No
         buffer = ""
         offer_hold = _OfferHold()
         # A reply that may be checked waits here until it has been
-        # (advisor.holds_reply); text said beside a tool call goes out with it.
-        check_first = advisor.holds_reply(sess, _tools_user(), jev.enabled())
+        # (advisor.holds_reply, last_look.holds_reply); text said beside a tool
+        # call goes out with it.
+        check_first = advisor.holds_reply(sess, _tools_user(), jev.enabled()) or last_look.holds_reply(sess)
         unsent = ""
         reasoning_buffer = ""
         reasoning_items = []
@@ -7539,13 +7586,13 @@ def agent_stream(user_input=None, system_input=None, tool_input=None, tool_id=No
         yield {"type": "follow_through", "follow": follow}
         yield from _next_step(resume=True)
         return
-    # The advisor's look (src/advisor.py), when the reply check flagged the
-    # turn or it had trouble. Advice to act on comes back as a note and the
+    # The looks at what's about to be handed over (_reply_verdict): the last
+    # look (src/last_look.py), and the advisor's (src/advisor.py) when the reply
+    # check flagged the turn or it had trouble. What they find comes back as a note and the
     # turn carries on, as a follow-through nudge does.
     verdict = None
     if not cancellation.is_stopped() and sess.turn_prefix:
-        verdict = _whole_check(sess, follow) or advisor.after_reply(
-            sess, _tools_user(), agent_messages, buffer, follow)
+        verdict = _reply_verdict(sess, agent_messages, buffer, follow)
     if advisor.results(sess):
         final_msg["advisor"] = advisor.results(sess)
         if sess.turn_route is not None:
@@ -7555,13 +7602,14 @@ def agent_stream(user_input=None, system_input=None, tool_input=None, tool_id=No
         # draft is marked hidden, for the page to keep with the turn's steps.
         # Said aloud on a call it can't be taken back, so there it stays.
         replaced = not advisor.spoken(sess)
-        prefix = advisor.NOTE_PREFIX if verdict["kind"] != "whole" else WHOLE_PREFIX
+        prefix = {"whole": WHOLE_PREFIX, last_look.KIND: last_look.PREFIX}.get(verdict["kind"], advisor.NOTE_PREFIX)
+        auto_kind = {"whole": None, last_look.KIND: last_look.KIND}.get(verdict["kind"], "advisor")
         note = f"{prefix} {verdict['advice']}"
         if replaced:
             final_msg["follow"] = {**(final_msg.get("follow") or {}), "hidden": True}
             note += "\n\n" + advisor.REDO_NOTE
         agent_messages.append({"role": "user", "content": note,
-                               "auto": True, **({"auto_kind": "advisor"} if verdict["kind"] != "whole" else {}),
+                               "auto": True, **({"auto_kind": auto_kind} if auto_kind else {}),
                                "ts": datetime.now().strftime(PING_TIME_FORMAT)})
         logger.info("%s: the reply needs work; carrying on", verdict["kind"])
         yield {"type": "advisor", "kind": verdict["kind"], "advice": verdict.get("shown") or verdict["advice"],

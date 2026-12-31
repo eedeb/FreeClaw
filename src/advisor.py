@@ -438,16 +438,16 @@ def digest(messages, reply=None, trouble=None, question=None, tools=None, latest
     return "\n\n".join(parts)
 
 
-def _small(url):
-    """A data: URL's picture at PICTURE_SIDE, or None when it can't be read."""
+def _small(url, side=PICTURE_SIDE):
+    """A data: URL's picture at `side`, or None when it can't be read."""
     import base64
     import io
     try:
         from PIL import Image
         with Image.open(io.BytesIO(base64.b64decode(url.split(",", 1)[1]))) as im:
-            im.draft("RGB", (PICTURE_SIDE, PICTURE_SIDE))
+            im.draft("RGB", (side, side))
             im = im.convert("RGB")
-            im.thumbnail((PICTURE_SIDE, PICTURE_SIDE))
+            im.thumbnail((side, side))
             out = io.BytesIO()
             im.save(out, "JPEG", quality=80)
     except Exception:                                    # noqa: BLE001: a look without it is still a look

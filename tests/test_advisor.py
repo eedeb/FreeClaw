@@ -53,7 +53,7 @@ class Base(unittest.TestCase):
         cls.agent, cls.sessions, cls.advisor = agent, sessions, advisor
 
     def setUp(self):
-        self.env = mock.patch.dict(os.environ, {"FC_ADVISOR": "1"})
+        self.env = mock.patch.dict(os.environ, {"FC_ADVISOR": "1", "FC_LAST_LOOK": "0"})
         self.env.start()
         self.addCleanup(self.env.stop)
 
