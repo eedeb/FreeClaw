@@ -2248,7 +2248,7 @@ CAPABILITY_TOOLS = (
     ("watch_video", "watch and summarize videos"),
     ("run", "run any command or program, with the internet, and keep long jobs going"),
     ("run_bash_command", "run commands on their computer"),
-    ("spawn_subagent", "hand work to sub-agents in the background"),
+    ("spawn_subagent", "when they ask for it, hand work to sub-agents in the background"),
 )
 CAPABILITY_LINE_MAX = 140
 # A host adds its own lines: callables (user) -> [str], e.g. which apps are connected.
@@ -3578,13 +3578,12 @@ def set_subagent_launcher(launch):
 
 def _subagent_description():
     if _subagent_launcher is not None:
-        return ("Starts a sub-agent on one task, working in parallel while you carry on. It "
+        return ("Only when the person asks for sub-agents or helpers, or for something to be done in "
+                "parallel or in the background: otherwise do all of the work yourself, however long. "
+                "Starts a sub-agent on one task, working in parallel while you carry on. It "
                 "starts from this conversation, with your memory, files and browser logins; "
                 "`task` says what to do and what to report. Returns at once; the report comes "
-                "back later as a message starting \"SUB-AGENT RESULT\". Worth it for long work "
-                "that can go on beside yours (a separate part of a build, research across many "
-                "sources). Not for a check, a review or something to look up for your own work: "
-                "the report comes after you've moved on, and doing it yourself costs less. "
+                "back later as a message starting \"SUB-AGENT RESULT\". "
                 "To add to or change a running one's work, call this with `to` (its name); "
                 "stop: true stops it.")
     return ("Delegates one task to a sub-agent and returns its report. It can't see this "
@@ -3627,6 +3626,11 @@ def _run_subagent(task):
     if cancellation.is_stopped(parent):
         return "The sub-agent was not started: the turn was stopped by the user."
     if _subagent_launcher is not None:
+        import src.subagents as subagents
+        if not subagents.asked_for(parent.messages):
+            return subagents.NOT_ASKED
+        # This turn's (its own tool record): the follow-through check leaves it be.
+        parent.handed_over = parent.turn_tool_names
         return _subagent_launcher(parent, task)
 
     child = sessions.Session(name=f"{parent.name or 'agent'}:sub",
@@ -6587,7 +6591,7 @@ def _follow_through(reply):
         return None
     # A turn that handed work to a sub-agent has finished its part: the rest
     # comes back later as that sub-agent's result.
-    if _subagent_launcher is not None and SUBAGENT_TOOL_NAME in sess.turn_tool_names:
+    if _subagent_launcher is not None and getattr(sess, "handed_over", None) is sess.turn_tool_names:
         return None
     if (not jev.enabled() or cancellation.is_stopped() or not sess.turn_prefix
             or sess.turn_follow_ups >= FOLLOW_THROUGH_MAX or not text

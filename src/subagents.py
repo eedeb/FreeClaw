@@ -25,6 +25,7 @@ CLI — spawn_subagent runs the child inline the way it always did.
 
 import json
 import os
+import re
 import shutil
 import threading
 import time
@@ -33,6 +34,7 @@ import src.agent as agent
 import src.approvals as approvals
 import src.browser_profiles as browser_profiles
 import src.cancellation as cancellation
+import src.jev as jev
 import src.live_turns as live_turns
 import src.mcp_client as mcp_client
 import src.session as sessions
@@ -240,6 +242,48 @@ def _run(parent, child, task, history, workspace):
     finally:
         _delete(child)
     _deliver(parent, child, task, outcome, reply)
+
+
+# ── only when asked ──────────────────────────────────────────
+#
+# Left to choose, the agent handed the middle of its own work to sub-agents:
+# each read the whole conversation again at full price, it slept while it
+# waited for them, and the parts depended on each other anyway (2026-12-31).
+
+ASKED_AT = 0.5
+ASKED_BACK = 3              # of the person's messages
+NOT_ASKED = ("Not started: the person hasn't asked for sub-agents. This part is yours: carry on with it yourself now, "
+             "as part of your own work.")
+_ASKED_WORDS = re.compile(r"\b(?:sub-?\s?agents?|helpers?|in parallel|in the background|at the same time|side by side|"
+                          r"multiple agents|several agents|delegat\w+)\b", re.I)
+_ASKED = {
+    "type": "noul",
+    "instructions": "Do these messages ask the assistant to use sub-agents or helpers, or to do some of the work in "
+                    "parallel or in the background while it does something else? A big or long job is not by itself "
+                    "such a request, and neither is a program that is to run in the background. No if they said not to.",
+}
+
+
+def asked_for(messages):
+    """Whether the person asked for this kind of help lately."""
+    said, last = [], ""
+    for m in messages or ():
+        words = " ".join(str(m.get("content") if isinstance(m.get("content"), str) else "").split())
+        if m.get("role") == "assistant" and words:
+            last = words
+        elif m.get("role") == "user" and words and not m.get("auto") and not m.get("auto_kind"):
+            said.append((last, words[:1500]))
+    # "yes" means nothing without what it answers.
+    before = f"(The assistant had just said: …{said[-1][0][-300:]})\n" if said and said[-1][0] else ""
+    text = "\n".join("- " + words for _before, words in said[-ASKED_BACK:-1])
+    text = (text + "\n" + before + "- " + said[-1][1]).strip() if said else ""
+    try:
+        got = (jev.ask({"messages": text}, {"asked": _ASKED}) or {}).get("asked") or {}
+        if got.get("noul") is not None:
+            return float(got["noul"]) >= ASKED_AT
+    except Exception:                                    # noqa: BLE001: the words, then
+        logger.exception("Couldn't ask whether sub-agents were asked for")
+    return bool(_ASKED_WORDS.search("\n".join(words for _before, words in said[-ASKED_BACK:])))
 
 
 # ── talking to one that's running ────────────────────────────
