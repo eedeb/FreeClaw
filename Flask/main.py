@@ -34,11 +34,12 @@ import src.side_questions as side_questions
 import src.steering as steering
 import src.subagents as subagents
 import src.undo as undo
+import src.page_view as page_view
 import src.telemetry as telemetry
 from src.users import (
     STATIC_DIR, safe_username, user_dir, conv_files_dir,
     user_ping_path, list_users, user_exists, create_user,
-    load_conversation, save_conversation, derive_title, ensure_conversation,
+    load_conversation, save_conversation, derive_title, spoken, ensure_conversation,
     activate_session, read_user_context, write_user_context, write_file_atomic,
 )
 from src.logging_setup import get_logger
@@ -712,6 +713,33 @@ def api_move_user_file(name):
     return jsonify({'ok': True, 'name': _rel_to_user(name, target)})
 
 
+@app.route('/api/users/<name>/page/<path:relpath>')
+def api_user_page(name, relpath):
+    """A web page of theirs, opened as one, in a tab of its own
+    (src/page_view.py). Asks for the login, as the rest of their files do."""
+    name, err = _files_user(name)
+    if err:
+        return err
+
+    def read(rel):
+        path = _resolve_user_path(name, rel)
+        if path is None or not os.path.isfile(path) or os.path.getsize(path) > page_view.PAGE_MAX:
+            return None
+        with open(path, 'rb') as f:
+            return f.read()
+    data = read(relpath) if page_view.is_page(relpath) and relpath.startswith('files/') else None
+    if data is None:
+        return jsonify({'error': "There's no page here."}), 404
+    text = page_view.with_parts(data.decode('utf-8', 'replace'), relpath, read)
+    resp = Response(page_view.shell(name, relpath, text), mimetype='text/html')
+    resp.headers['X-Content-Type-Options'] = 'nosniff'
+    resp.headers['X-Frame-Options'] = 'DENY'
+    resp.headers['Cache-Control'] = 'no-store'
+    resp.headers['Referrer-Policy'] = 'no-referrer'
+    resp.headers['X-FC-Page'] = '1'
+    return resp
+
+
 @app.route('/api/users/<name>/files/<path:relpath>', methods=['GET', 'PUT', 'DELETE'])
 def api_user_file(name, relpath):
     """Open, save or delete one file in this user's folder.
@@ -821,7 +849,7 @@ def _summary(messages, title=None):
     cut = lambda t: t if len(t) <= _PREVIEW_CHARS else t[:_PREVIEW_CHARS - 1].rstrip() + '…'  # noqa: E731
     first = cut(said[0]) if said else ''
     if not title or title == 'New chat':
-        title = first[:60] or 'Empty conversation'
+        title = (cut(spoken(said[0])) if said else '')[:60] or 'Empty conversation'
     return {'title': title, 'first': first, 'last': cut(said[-1]) if said else '',
             'messages': sum(1 for m in messages if m.get('role') in ('user', 'assistant')
                             and (m.get('role') == 'user' or m.get('content')))}
@@ -3341,7 +3369,8 @@ def api_quick_setup():
 
 @app.after_request
 def _apply_theme(resp):
-    if resp.mimetype != 'text/html' or resp.direct_passthrough or resp.status_code >= 300:
+    # A page the agent made keeps its own look (src/page_view.py).
+    if resp.mimetype != 'text/html' or resp.direct_passthrough or resp.status_code >= 300 or 'X-FC-Page' in resp.headers:
         return resp
     if host_provides.provided('themes'):
         return resp
