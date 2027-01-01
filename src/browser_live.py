@@ -250,6 +250,9 @@ def publish(user, proc, kind, params):
                 _add(feed, "frame", data)
         elif kind == "cursor":
             _add(feed, "cursor", {k: params.get(k) for k in ("x", "y", "kind", "ms")})
+        elif kind == "fields":
+            # Where the field they're in, the sign-in form and a check are.
+            _add(feed, "fields", {k: params.get(k) for k in ("focus", "form", "check")})
         elif kind == "live":
             meta = {k: params[k] for k in ("url", "title", "action", "busy") if k in params}
             feed.meta.update(meta)
