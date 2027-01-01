@@ -1730,6 +1730,8 @@ def api_browser_agent_stream():
                     yield event({'t': 'live', **payload, 'live': True})
                 elif kind == 'control':
                     yield event({'t': 'control', **payload})
+                elif kind == 'fields':
+                    yield event({'t': 'fields', **payload})
                 elif kind == 'gone':
                     yield event({'t': 'live', 'live': False})
 
