@@ -140,14 +140,7 @@ info "Pulling updates from origin/main..."
 # folder that becomes a live user the moment somebody talks to it — so
 # `git checkout .` would reset their conversation. Same list as the upgrade
 # path in install-mac.sh, and the same reasoning as update.sh on Linux.
-#
-# models/ is named explicitly rather than left to the merge: it holds
-# run_model.py and the JSON weights src/agent.py imports at startup, and when
-# the merge is blocked `git reset --soft` moves HEAD without touching the
-# working tree — so the files would never land, and the next run would read
-# LOCAL == REMOTE and report "already up to date" forever while the server
-# crash-looped on the missing import.
-for path in src models mac Flask/main.py Flask/templates requirements.txt \
+for path in src mac Flask/main.py Flask/templates requirements.txt \
             VERSION update-mac.sh uninstall-mac.sh; do
     git checkout origin/main -- "$path" 2>/dev/null || true
 done
@@ -166,15 +159,6 @@ info "Syncing dependencies..."
     -r requirements.txt -r mac/requirements-mac.txt 2>&1 | indent || \
     warn "Some dependencies didn't install — see above; the update continues"
 success "Dependencies up to date"
-
-# The classifier tokenises with NLTK, which needs a word table pip doesn't
-# carry. Never fatal: models/run_model.py falls back to fetching it on first
-# use.
-if ! "$PY" -c "import nltk; nltk.data.find('tokenizers/punkt_tab')" &>/dev/null; then
-    info "Fetching the classifier's tokenizer data..."
-    "$PY" -c "import nltk; nltk.download('punkt_tab', quiet=True)" &>/dev/null \
-        || warn "Couldn't fetch it; Classy will retry on first use."
-fi
 
 chmod +x update-mac.sh uninstall-mac.sh 2>/dev/null || true
 

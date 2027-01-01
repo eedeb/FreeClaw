@@ -145,9 +145,9 @@ def install(agent, log=None):
     """generate_image among the file tools. Idempotent."""
     if getattr(agent, "_fc_image_gen", False):
         return []
-    build, run_tool = getattr(agent, "build_file_tools", None), getattr(agent, "_run_tool", None)
+    build, run_tool = getattr(agent, "build_file_tools", None), getattr(agent, "TOOL_HANDLERS", None)
     if build is None or run_tool is None:
-        return ["agent.build_file_tools / _run_tool"]
+        return ["agent.build_file_tools / TOOL_HANDLERS"]
     agent._fc_image_gen = True
 
     @functools.wraps(build)
@@ -157,10 +157,7 @@ def install(agent, log=None):
             return tools
         return list(tools) + [TOOL]
 
-    @functools.wraps(run_tool)
-    def _run_tool(command_name, args_dict, *a, **kw):
-        if command_name != TOOL_NAME:
-            return run_tool(command_name, args_dict, *a, **kw)
+    def handler(args_dict, _builtin):
         try:
             import src.approvals as approvals
             import src.mcp_client as mcp_client
@@ -172,5 +169,5 @@ def install(agent, log=None):
             return f"The image couldn't be made ({type(e).__name__})."
 
     agent.build_file_tools = build_file_tools
-    agent._run_tool = _run_tool
+    agent.TOOL_HANDLERS[TOOL_NAME] = handler
     return []

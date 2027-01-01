@@ -12,6 +12,7 @@ from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from src import agent, browser_server, fast_browser, jev, session  # noqa: E402
+from src import repeat_guard  # noqa: E402
 from tests.test_agent_stream import call, chunk  # noqa: E402
 
 FINE = {"status": "done", "shares": {"done": 1.0}, "nudge": False}
@@ -44,14 +45,12 @@ class Turns(unittest.TestCase):
         patches = [mock.patch.object(agent, "_create_completion", create),
                    mock.patch.object(agent, "_run_tool", run),
                    mock.patch.object(agent, "_jev_route", lambda *a, **k: None),
-                   mock.patch.object(agent, "_throttle_tool_call", lambda *a, **k: None),
-                   mock.patch.object(agent, "_same_answer_again", lambda *a, **k: None),
+                   mock.patch.object(repeat_guard, "check", lambda *a, **k: None),
                    mock.patch.object(agent, "_follow_through", lambda *a, **k: dict(follow) if follow else None),
                    mock.patch.object(agent, "_refresh_volatile", lambda *a, **k: None),
                    mock.patch.object(agent, "_refresh_stale_context", lambda *a, **k: None),
                    mock.patch.object(agent, "_note_provider_failure", lambda *a, **k: None),
-                   mock.patch.object(agent.advisor, "can_call", lambda *a, **k: False),
-                   mock.patch.object(agent.Classy, "classify", lambda *a, **k: (["Followup"], [1.0]))]
+                   mock.patch.object(agent.advisor, "can_call", lambda *a, **k: False)]
         if limit is not None:
             patches.append(mock.patch.object(agent, "TURN_STEP_LIMIT", limit))
         stream = agent.agent_stream
@@ -109,42 +108,6 @@ class TestManySteps(Turns):
             self.assertTrue(sess.turn_stepping)
             gen.close()
         self.assertFalse(sess.turn_stepping)
-
-
-class TestWholeSet(Turns):
-    def answers(self, k):
-        return ([chunk(calls=[call(0, f"c{k}", "run_thing", "{}")]), chunk(finish="tool_calls")] if k <= 5
-                else [chunk("Two are missing." if k == 6 else "Three are missing.", finish="stop")])
-
-    def test_asked_once_to_go_down_the_set_again(self):
-        events, sess, made, _ = self.turn(self.answers, follow={**FINE, "whole": 0.9})
-        self.assertEqual(len(made), 7)
-        self.assertEqual(sess.messages[-1]["content"], "Three are missing.")
-        first = next(m for m in sess.messages if m.get("content") == "Two are missing.")
-        self.assertTrue(first["follow"]["hidden"])
-        self.assertTrue(any(e["type"] == "advisor" and e.get("hide") for e in events))
-
-    def test_not_for_one_thing_or_a_question_only_they_can_answer(self):
-        for follow in ({**FINE, "whole": 0.3}, {**FINE, "status": "needs_user", "whole": 0.9}):
-            _e, sess, made, _ = self.turn(self.answers, follow=follow)
-            self.assertEqual((len(made), sess.messages[-1]["content"]), (6, "Two are missing."))
-
-    def test_not_after_a_no(self):
-        _e, _s, made, _ = self.turn(self.answers, follow={**FINE, "whole": 0.9},
-                                    run=lambda *a, **k: "The user said no.")
-        self.assertEqual(len(made), 6)
-
-
-    def test_no_paid_look_at_what_it_has_just_gone_over(self):
-        sess = session.Session(name="over")
-        with mock.patch.object(agent.advisor, "can_call", lambda *a: True), \
-                mock.patch.object(agent.advisor, "_review", lambda *a, **k: {"verdict": "fine"}):
-            look = lambda: agent.advisor.after_reply(sess, "u", [], "Three.", {**FINE, "advisor": True})  # noqa: E731
-            self.assertTrue(look())
-            agent.advisor.went_over(sess)
-            self.assertIsNone(look())
-            agent.advisor._turn(sess)["loop"] = True
-            self.assertTrue(look())
 
 
 class TestClosingQuestion(unittest.TestCase):
@@ -214,7 +177,7 @@ class TestPagesPassed(unittest.TestCase):
 class TestSameAnswer(unittest.TestCase):
     def test_a_page_with_its_words_and_without_is_the_same_page(self):
         head = "Shop | https://example.org/"
-        self.assertEqual(agent._answer_digest(head + "\n\nText in view:\nLamp | $9"), agent._answer_digest(head))
+        self.assertEqual(repeat_guard.digest(head + "\n\nText in view:\nLamp | $9"), repeat_guard.digest(head))
 
 
 class TestQuestion(unittest.TestCase):

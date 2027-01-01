@@ -156,7 +156,7 @@ class TestImagesAndSubagents(unittest.TestCase):
     def test_subagent_not_for_a_check(self):
         with mock.patch.object(agent, "_subagent_launcher", object()):
             text = agent._subagent_description()
-        self.assertIn("Not for a check", text)
+        self.assertIn("Only when the person asks", text)
 
 
 if __name__ == "__main__":

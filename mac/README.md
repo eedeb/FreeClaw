@@ -7,7 +7,7 @@ bar app that keeps the server running.
 ```
 github.com/eedeb/FreeClaw   →   ~/.freeclaw
                                   ├── python/        private interpreter + deps
-                                  ├── Flask/ src/ models/   the clone
+                                  ├── Flask/ src/    the clone
                                   ├── mac/tray.py    the menu bar app
                                   ├── logs/
                                   ├── .env               written on first install

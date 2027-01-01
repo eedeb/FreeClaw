@@ -57,15 +57,14 @@ choice recorded and carries everything, like one from before this existed.
 
 Not applied to: sub-agents (their own conversation), or anything that isn't a
 message the person typed (those never decide or grow the set). Needs Jev (with
-no key, routing is the built-in classifier's and every server is sent, as
-before). FC_TOOL_UNIVERSE=off turns it off.
+no key every server is sent). FC_TOOL_UNIVERSE=off turns it off.
 """
-import functools
 import json
 import os
 import threading
 import time
 
+import src.jev as jev
 from src.logging_setup import get_logger
 
 logger = get_logger(__name__)
@@ -142,7 +141,7 @@ def _read(sess):
     return state
 
 
-def _forget(sess):
+def forget(sess):
     """The conversation was reset: nothing is decided for the new one."""
     path = _path(sess)
     if path:
@@ -151,7 +150,7 @@ def _forget(sess):
         except OSError:
             pass
     try:
-        sess.fc_tu = (None, None)
+        sess.fc_tu, sess.rare_tools = (None, None), False
     except Exception:                                    # noqa: BLE001
         pass
 
@@ -172,222 +171,166 @@ def _write(sess, state):
         pass
 
 
-# ── the hook ─────────────────────────────────────────────────
+# ── a host's own part ────────────────────────────────────────
 
-def install(agent, jev, log=None):
-    """Wrap the agent's routing, load_tools and tool list. Returns what it
-    couldn't find. Idempotent."""
-    if getattr(agent, "_fc_tool_universe", False):
-        return []
-    log = log or logger.info
-    need = ("_tool_universe", "_jev_route", "_load_tools", "_jev_route_details", "registry_for",
-            "mcp_tools_for", "_tool_name", "_tools_user", "_sess", "agent_stream")
-    missing = [n for n in need if not hasattr(agent, n)]
-    if jev is None or not all(hasattr(jev, n) for n in ("ask", "_p", "_server_qid")):
-        missing.append("src.jev")
-    if missing:
-        return missing
-    agent._fc_tool_universe = True
+class Host:
+    """What a host adds to the choice (Talon: its connected apps, the Video app)."""
 
-    def servers_of(user):
-        """{"mcp:<server>": {tool names}} for the servers the person has on:
-        the grouping Jev is asked about (agent._jev_tool_groups)."""
-        registry = agent.registry_for(user)
-        browser = next((e["server"] for e in registry.values() if e["server"].get("needs_browser")), None)
-        out = {}
-        for t in agent.mcp_tools_for(user):
-            name = agent._tool_name(t)
-            entry = registry.get(name)
-            server = entry["server"] if entry else browser
-            if server is None:
-                continue
+    def allows(self, sess):
+        """Whether this conversation's list is Jev's to narrow."""
+        return True
+
+    def servers(self, user, servers, choosing):
+        """The [(group, what it's for)] Jev is asked about."""
+        return servers
+
+    def settled(self, user, route, every):
+        """After Jev's answer: what else goes with what it chose."""
+
+    def needs(self, gids):
+        """The groups these can't do without."""
+        return set()
+
+    def drops(self, gone):
+        """Tool names that go with the servers left out."""
+        return set()
+
+    def left(self, left):
+        return left
+
+
+host = Host()
+
+
+# ── the choice, made with the route (agent._jev_route) ───────
+
+def _agent():
+    import src.agent as agent
+    return agent
+
+
+def servers_of(user):
+    """{"mcp:<server>": {tool names}} for the servers the person has on: the
+    grouping Jev is asked about (agent._jev_tool_groups)."""
+    agent = _agent()
+    registry = agent.registry_for(user)
+    browser = next((e["server"] for e in registry.values() if e["server"].get("needs_browser")), None)
+    out = {}
+    for t in agent.mcp_tools_for(user):
+        name = agent._tool_name(t)
+        entry = registry.get(name)
+        server = entry["server"] if entry else browser
+        if server is not None:
             out.setdefault("mcp:" + (server.get("name") or "mcp"), set()).add(name)
-        return out
+    return out
 
-    ping_prefix = getattr(agent, "PING_PREFIX", None)
 
-    def typed(m):
-        """A message the person typed: a user message that was sent (it has a
-        ts, which an image a tool returned doesn't), not a scheduled task's or
-        one of the agent's own check-ups."""
-        if not isinstance(m, dict) or m.get("role") != "user" or not m.get("ts"):
-            return False
-        if m.get("auto") or m.get("auto_kind"):
-            return False
-        return not (ping_prefix and str(m.get("content") or "").startswith(ping_prefix))
+def _typed(m):
+    """A message the person typed: a user message that was sent (it has a ts,
+    which an image a tool returned doesn't), not a scheduled task's or one of
+    the agent's own check-ups."""
+    return bool(isinstance(m, dict) and m.get("role") == "user" and m.get("ts") and not m.get("auto")
+                and not m.get("auto_kind") and not str(m.get("content") or "").startswith(_agent().PING_PREFIX))
 
-    def applies(sess):
-        """Whether this conversation's tool list is Jev's to narrow: the main
-        conversation (not a sub-agent's), with Jev on."""
-        if getattr(sess, "depth", 0):
-            return False
-        return enabled() and bool(jev.api_key())
 
-    # A new conversation starts with nothing decided.
-    reset = agent.reset if hasattr(agent, "reset") else None
-    if callable(reset):
-        @functools.wraps(reset)
-        def _reset(*a, **k):
-            out = reset(*a, **k)
-            try:
-                sess = agent._sess()
-                if not getattr(sess, "depth", 0) and not k.get("subagent"):
-                    _forget(sess)
-            except Exception:                            # noqa: BLE001
-                pass
-            return out
-        agent.reset = _reset
+def applies(sess):
+    """Whether this conversation's tool list is Jev's to narrow: the main
+    conversation (not a sub-agent's), with Jev on."""
+    return not getattr(sess, "depth", 0) and enabled() and jev.enabled() and host.allows(sess)
 
-    # Which turns are the person's own typed messages (the only ones that
-    # decide or grow the set).
-    stream = agent.agent_stream
 
-    @functools.wraps(stream)
-    def agent_stream(*args, **kwargs):
-        user_input = kwargs.get("user_input", args[0] if args else None)
-        sess = agent._sess()
-        owner = user_input is not None
-        if owner:
-            sess.fc_tu_chat = not kwargs.get("ping") and not getattr(sess, "depth", 0)
-        try:
-            yield from stream(*args, **kwargs)
-        finally:
-            if owner:
-                sess.fc_tu_chat = False
-    agent.agent_stream = agent_stream
+def _first(sess):
+    """Nothing the person typed yet (a scheduled task may have run first)."""
+    return not any(_typed(m) for m in sess.messages[1:])
 
-    # Jev's answer for each server, kept for the route that's being made.
-    ask = jev.ask
 
-    @functools.wraps(ask)
-    def jev_ask(state, questions, *a, **k):
-        answers = ask(state, questions, *a, **k)
-        if isinstance(questions, dict) and "tag" in questions and "style" in questions:
-            try:
-                agent._sess().fc_tu_answers = answers
-            except Exception:                            # noqa: BLE001
-                pass
-        return answers
-    jev.ask = jev_ask
+def choosing(sess):
+    """Whether this typed message decides or adds to the set. Not in a long
+    conversation from before there was one: that carries everything."""
+    return applies(sess) and (_read(sess) is not None or _first(sess))
 
-    route = agent._jev_route
 
-    def _jev_route(user_input, sess):
-        if not getattr(sess, "fc_tu_chat", False) or not applies(sess):
-            return route(user_input, sess)
-        state = _read(sess)
-        # A new chat: nothing the person typed yet (a scheduled task may have
-        # run first; those run on the flex tier, a cache of their own).
-        first = not any(typed(m) for m in sess.messages[1:])
-        if state is None and not first:
-            return route(user_input, sess)       # a long conversation from before: everything
-        sess.fc_tu_answers = None
-        routed = route(user_input, sess)
-        sess.fc_tu_added = []
-        sess.fc_tu_first = False
-        if routed is None:                       # Jev didn't answer: decide on the next one
-            if first:
-                _write(sess, {"pending": True})
-            return routed
-        r = routed[0]
-        user = agent._tools_user()
-        try:
-            every = servers_of(user)
-        except Exception:                        # noqa: BLE001 — nothing narrowed when unsure
-            return routed
-        candidates = set(every)
-        if first or (state or {}).get("pending"):
-            if getattr(r, "local", False):       # a greeting: wait for one that says something
-                _write(sess, {"pending": True})
-                return routed
-            answers = getattr(sess, "fc_tu_answers", None) or {}
-            p = {}
-            for gid in candidates:
-                try:
-                    p[gid] = jev._p(answers, jev._server_qid(gid))
-                except Exception:                # noqa: BLE001
-                    p[gid] = None
-            chosen = set(getattr(r, "servers", None) or {})
-            kept = {g for g in candidates if g in chosen or p[g] is None or p[g] >= FIRST_THRESHOLD}
-            dropped = sorted(candidates - kept)
-            _write(sess, {"servers": sorted(kept), "dropped": dropped, "at": int(time.time()),
-                          "p": {g: (None if v is None else round(v, 2)) for g, v in p.items()}})
-            sess.fc_tu_first = True
-            log(f"tool universe: first message kept {sorted(kept)}, left out {dropped}")
-            return routed
-        kept = set(state["servers"])
-        # Only a server recorded as left out can join: one the person switched on
-        # after the first message was never left out.
-        add = sorted((set(getattr(r, "servers", None) or {}) & candidates) & set(state.get("dropped") or ()))
-        if add:
-            _write(sess, {**state, "servers": sorted(kept | set(add)),
-                          "dropped": [g for g in state.get("dropped", []) if g not in add]})
-            sess.fc_tu_added = add
-            log(f"tool universe: Jev added {add} (one cache rewrite)")
-        return routed
-    agent._jev_route = _jev_route
+def settle(sess, route):
+    """Record what Jev's `route` for a typed message decides or adds (None: no
+    answer, so the next message decides)."""
+    state, first = _read(sess), _first(sess)
+    sess.fc_tu_added, sess.fc_tu_first = [], False
+    if route is None:
+        if first:
+            _write(sess, {"pending": True})
+        return
+    user = _agent()._tools_user()
+    every = servers_of(user)
+    candidates = set(every) | set(route.chances)
+    chosen = route.servers
+    if first or (state or {}).get("pending"):
+        if route.local:                          # a greeting: wait for one that says something
+            _write(sess, {"pending": True})
+            return
+        p = {gid: route.chances.get(gid) for gid in candidates}
+        host.settled(user, route, every)
+        kept = {g for g in candidates if g in chosen or p[g] is None or p[g] >= FIRST_THRESHOLD}
+        kept |= host.needs(kept) & candidates
+        dropped = sorted(candidates - kept)
+        _write(sess, {"servers": sorted(kept), "dropped": dropped, "at": int(time.time()),
+                      "p": {g: (None if v is None else round(v, 2)) for g, v in p.items()}})
+        sess.fc_tu_first = True
+        logger.info("Tool universe: first message kept %s, left out %s", sorted(kept), dropped)
+        return
+    host.settled(user, route, every)
+    # Only a server recorded as left out can join: one the person switched on
+    # after the first message was never left out.
+    add = set(chosen) & candidates & set(state.get("dropped") or ())
+    if add:
+        join(sess, add | host.needs(add), "Jev added")
 
-    # The agent asked for a group it doesn't carry: it joins for good.
-    load = agent._load_tools
 
-    def _load_tools(args_dict):
-        sess = agent._sess()
-        before = set(getattr(sess, "turn_withheld", None) or {})
-        out = load(args_dict)
-        try:
-            state = _read(sess) if applies(sess) else None
-            if state and state.get("servers") is not None:
-                got = before - set(getattr(sess, "turn_withheld", None) or {})
-                add = sorted(g for g in got if g in (state.get("dropped") or ()))
-                if add:
-                    _write(sess, {**state, "servers": sorted(set(state["servers"]) | set(add)),
-                                  "dropped": [g for g in state.get("dropped", []) if g not in add]})
-                    sess.fc_tu_added = list(getattr(sess, "fc_tu_added", None) or []) + add
-                    log(f"tool universe: load_tools added {add} (one cache rewrite)")
-        except Exception:                        # noqa: BLE001 — the load itself already worked
-            pass
-        return out
-    agent._load_tools = _load_tools
+def join(sess, gids, why):
+    """Groups left out of the conversation that it carries from now on."""
+    state = _read(sess) if applies(sess) else None
+    add = sorted(g for g in gids if g in ((state or {}).get("dropped") or ()))
+    if not add:
+        return
+    _write(sess, {**state, "servers": sorted(set(state["servers"]) | set(add)),
+                  "dropped": [g for g in state["dropped"] if g not in add]})
+    sess.fc_tu_added = list(getattr(sess, "fc_tu_added", None) or []) + add
+    logger.info("Tool universe: %s %s (one cache rewrite)", why, add)
 
-    # The list every request of the conversation sends, less what it left out.
-    universe = agent._tool_universe
 
-    def _tool_universe(sess):
-        tools = universe(sess)
-        try:
-            if not applies(sess):
-                return tools
-            state = _read(sess)
-            if not state or state.get("servers") is None:
-                return tools
-            gone = set(state.get("dropped") or ())
-            if not gone:
-                return tools
-            drop = {name for gid, names in servers_of(agent._tools_user()).items()
-                    if gid in gone for name in names}
-        except Exception:                        # noqa: BLE001 — everything when unsure
+def rare_on(sess):
+    """Whether this conversation has asked for the rarely used tools (agent.RARE_TOOLS)."""
+    return bool(getattr(sess, "rare_tools", False) or (_read(sess) or {}).get("rare"))
+
+
+def rare_for_good(sess):
+    sess.rare_tools = True
+    state = _read(sess)
+    if state and not state.get("pending"):
+        _write(sess, {**state, "rare": True})
+
+
+def narrow(sess, tools):
+    """The list every request of the conversation sends, less what it left out."""
+    try:
+        state = _read(sess) if applies(sess) else None
+        gone = set((state or {}).get("dropped") or ())
+        if not gone or state.get("servers") is None:
             return tools
-        return [t for t in tools if agent._tool_name(t) not in drop] if drop else tools
-    agent._tool_universe = _tool_universe
+        drop = {name for gid, names in servers_of(_agent()._tools_user()).items() if gid in gone for name in names}
+        drop |= host.drops(gone)
+    except Exception:                            # noqa: BLE001: everything when unsure
+        return tools
+    return [t for t in tools if _agent()._tool_name(t) not in drop] if drop else tools
 
-    # What the chat's route panel shows for the turn.
-    details = agent._jev_route_details
 
-    def _jev_route_details(*args, **kwargs):
-        out = details(*args, **kwargs)
-        try:
-            sess = args[-1] if args else None
-            state = _read(sess) if sess is not None and applies(sess) else None
-            if isinstance(out, dict) and state and state.get("servers") is not None:
-                left = list(state.get("dropped", []))
-                out["universe"] = {"servers": state["servers"], "left_out": left,
-                                   "first": bool(getattr(sess, "fc_tu_first", False)),
-                                   "added": list(getattr(sess, "fc_tu_added", None) or [])}
-        except Exception:                        # noqa: BLE001
-            pass
-        return out
-    agent._jev_route_details = _jev_route_details
-    return []
+def shown(sess):
+    """{"universe": …} for the chat's route panel, or {}."""
+    state = _read(sess) if applies(sess) else None
+    if not state or state.get("servers") is None:
+        return {}
+    return {"universe": {"servers": state["servers"], "left_out": host.left(list(state.get("dropped") or [])),
+                         "first": bool(getattr(sess, "fc_tu_first", False)),
+                         "added": list(getattr(sess, "fc_tu_added", None) or [])}}
 
 
 # ── the switches on the left ─────────────────────────────────

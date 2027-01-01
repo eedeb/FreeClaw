@@ -18,7 +18,7 @@ set -eo pipefail
 #
 #      ~/.freeclaw
 #        ├── python/        private interpreter + deps
-#        ├── Flask/ src/ models/   the clone
+#        ├── Flask/ src/    the clone
 #        ├── mac/tray.py    the menu bar app
 #        ├── logs/
 #        ├── .env           merged, never clobbered
@@ -112,7 +112,7 @@ DEV_ONLY=(
 # somebody talks to it, so `git checkout .` would reset their conversation.
 # Same reasoning as update.sh on Linux and install.ps1 on Windows.
 UPGRADE_PATHS=(
-    "src" "models" "mac" "Flask/main.py" "Flask/templates"
+    "src" "mac" "Flask/main.py" "Flask/templates"
     "requirements.txt" "VERSION" "update-mac.sh" "uninstall-mac.sh"
 )
 
@@ -394,17 +394,6 @@ if ! "$PY" -m pip install --no-cache-dir --disable-pip-version-check -q \
     die "pip install failed — see the errors above."
 fi
 success "Dependencies installed"
-
-# models/run_model.py asks for this table on import, so an install that later
-# runs offline would lose the intent classifier on every turn. Never fatal:
-# run_model.py falls back to fetching it on first use.
-if "$PY" -c "import nltk; nltk.data.find('tokenizers/punkt_tab')" &>/dev/null; then
-    success "Classifier data already present"
-elif "$PY" -c "import nltk; nltk.download('punkt_tab', quiet=True)" &>/dev/null; then
-    success "Classifier data downloaded"
-else
-    warn "Couldn't fetch the NLTK data; Classy will retry on first use."
-fi
 
 section_gap
 divider

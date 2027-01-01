@@ -3298,7 +3298,7 @@ def api_set_jev():
         return jsonify({'error': "That doesn't look like a Jev key."}), 400
     if key:
         # Tried before it's saved, so a typo is caught here rather than as
-        # every turn quietly falling back to the classifier.
+        # every turn quietly going out with every tool.
         ok, message = jev.check_key(key)
         if not ok:
             return jsonify({'error': message}), 400
@@ -4072,7 +4072,7 @@ def _deliver_pings(name, due):
                     cancellation.begin_turn(sess)
                     # Injected as a user turn, so the model acts on it and the
                     # bubble shows in the UI, and flagged ping=True so it skips
-                    # the intent classifier (see agent._PING_SETTINGS). The
+                    # the router's shortcuts (see agent._PING_SETTINGS). The
                     # header says when it was due as well as when it fired: a
                     # server that was asleep delivers late, and "your 8:00
                     # reminder" at 11:40 should say so rather than pretend.

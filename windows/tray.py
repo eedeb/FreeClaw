@@ -163,8 +163,8 @@ FAILURE_BACKOFF_SECONDS = (2, 5, 10, 20, 30)
 HEALTHY_RUN_SECONDS = 60
 
 # How long to let the server bind its port before we stop calling it "starting".
-# The first run of a fresh install imports nltk and loads the classifier, which
-# is slower than every run after it.
+# The first run of a fresh install compiles everything, which is
+# slower than every run after it.
 STARTUP_GRACE_SECONDS = 45
 
 # On Windows a console child spawned from a parent that has no console gets a

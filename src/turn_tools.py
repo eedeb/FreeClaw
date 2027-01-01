@@ -1,4 +1,4 @@
-"""Tools every routed turn gets, and a per-turn bound on add_context.
+"""Tools every routed turn gets.
 
 (From Talon, FreeClaw's hosted version, where it has run since 2026-11-16.)
 
@@ -14,38 +14,11 @@ So the tools the prompt relies on go out on every turn, whatever Jev picks:
   * every file tool (read, list, create, edit, delete, add_ping, cancel_ping…)
   * every memory tool (search_context, search_history; add_context already is)
   * spawn_subagent
-
-And add_context refuses, as a normal tool result:
-  * a note whose words are mostly those of one already saved this turn
-  * any call past ADD_CONTEXT_TURN_LIMIT in one turn (refused ones count, so
-    a refusal can't become the loop)
-
-Being bounded here, add_context is let off the same-tool run
-(agent._throttle_tool_call, SAME_TOOL_RUN), which held a third different note
-in a row as a loop (The Boss, 2026-11-18: three notes on three subjects, the
-third held, the agent answered, then the follow-through check had it save the
-note anyway). An identical call is still held.
 """
 import functools
-import re
 
-ADD_CONTEXT_TURN_LIMIT = 12
-# Share of a new note's words (3+ letters) found in one note saved earlier
-# this turn at which it counts as the same note again.
-NEAR_DUPLICATE = 0.6
 KEEP_GROUPS = ("files", "memory")
 KEEP_NAMES = ("spawn_subagent",)
-
-
-def _words(text):
-    return {w for w in re.findall(r"[a-z0-9']+", str(text or "").lower()) if len(w) > 2}
-
-
-def _overlap(new, old):
-    a, b = _words(new), _words(old)
-    if not a or not b:
-        return 0.0
-    return len(a & b) / len(a)
 
 
 def keep_names(agent):
@@ -106,83 +79,9 @@ def keep_tools(agent):
     return True
 
 
-def _turn_state(sess):
-    """{"calls": add_context calls this turn, refused ones too, "notes":
-    [(header, note)] saved}. Keyed on the turn's tool record, which
-    Session.reset_tool_run replaces with a new list at the start of a turn."""
-    record = getattr(sess, "turn_tool_names", None)
-    held = getattr(sess, "_fb_turn_notes", None)
-    if held is None or held[0] is not record:
-        held = (record, {"calls": 0, "notes": []})
-        sess._fb_turn_notes = held
-    return held[1]
-
-
-def check_add_context(sess, args):
-    """None if this add_context may run, else the refusal. Counts the call."""
-    state = _turn_state(sess)
-    state["calls"] += 1
-    notes = state["notes"]
-    if state["calls"] > ADD_CONTEXT_TURN_LIMIT:
-        return (f"'add_context' was NOT run: this turn has already called it "
-                f"{ADD_CONTEXT_TURN_LIMIT} times, the most one turn can. Nothing was saved.")
-    entry = str((args or {}).get("string") or "")
-    for header, old in notes:
-        if _overlap(entry, old) >= NEAR_DUPLICATE:
-            return (f"'add_context' was NOT run: a note saved earlier this turn under "
-                    f"'{header}' already says much the same: \"{old}\". Nothing was saved.")
-    return None
-
-
-def guard_add_context(agent):
-    upstream = agent._run_tool
-
-    @functools.wraps(upstream)
-    def _run_tool(command_name, args_dict, bash_approved=False):
-        if command_name != "add_context":
-            return upstream(command_name, args_dict, bash_approved)
-        args = args_dict if isinstance(args_dict, dict) else {}
-        sess = agent._sess()
-        refused = check_add_context(sess, args)
-        if refused:
-            return refused
-        result = upstream(command_name, args_dict, bash_approved)
-        if isinstance(result, str) and result.startswith("Saved under"):
-            _turn_state(sess)["notes"].append((str(args.get("header") or ""),
-                                      " ".join(str(args.get("string") or "").split())))
-        return result
-    agent._run_tool = _run_tool
-    return True
-
-
-def free_add_context_runs(agent):
-    """Let different add_context calls in a row through FreeClaw's same-tool
-    run; check_add_context bounds them instead."""
-    upstream = getattr(agent, "_throttle_tool_call", None)
-    same_run = getattr(agent, "SAME_TOOL_RUN", None)
-    if not callable(upstream) or same_run is None:
-        return False
-
-    @functools.wraps(upstream)
-    def _throttle_tool_call(name, args_dict=None):
-        held = upstream(name, args_dict)
-        return None if (name == "add_context" and held == same_run) else held
-    agent._throttle_tool_call = _throttle_tool_call
-    return True
-
-
 def install(agent):
     """What couldn't be found. Idempotent."""
     if getattr(agent, "_fc_turn_tools", False):
         return []
     agent._fc_turn_tools = True
-    gone = []
-    if not free_add_context_runs(agent):
-        gone.append("_throttle_tool_call")
-    if not keep_tools(agent):
-        gone.append("_jev_turn_tools")
-    if not all(hasattr(agent, n) for n in ("_run_tool", "_sess")):
-        gone.append("_run_tool")
-    else:
-        guard_add_context(agent)
-    return gone
+    return [] if keep_tools(agent) else ["_jev_turn_tools"]

@@ -37,8 +37,7 @@ class TestNotes(unittest.TestCase):
                 mock.patch.object(agent, "_jev_route", lambda *a, **k: None), \
                 mock.patch.object(agent, "_follow_through", lambda *a, **k: None), \
                 mock.patch.object(agent, "_refresh_volatile", lambda *a, **k: None), \
-                mock.patch.object(agent, "_refresh_stale_context", lambda *a, **k: None), \
-                mock.patch.object(agent.Classy, "classify", lambda *a, **k: (["Followup"], [1.0])):
+                mock.patch.object(agent, "_refresh_stale_context", lambda *a, **k: None):
             list(agent.agent_stream(user_input="SUB-AGENT RESULT from \"x\", which finished.", **kw))
         return [m for m in sess.messages if m.get("role") == "user"]
 

@@ -256,20 +256,6 @@ _pip_install() {
 
 _pip_install "web & API libs" -r requirements.txt
 
-# The intent classifier (models/run_model.py) tokenises with NLTK, which needs
-# this word table at runtime. Fetched here so the first message doesn't stall on
-# a download, and so an install that later runs offline still classifies.
-#
-# Never fatal. run_model.py asks for the same table on import, so a machine that
-# can't reach the network now gets another chance later — and an optional
-# download must not take the whole install down with it.
-info "Downloading NLTK tokenizer data..."
-if venv/bin/python -c "import nltk; nltk.download('punkt_tab', quiet=True)" 2>/dev/null; then
-    success "NLTK tokenizer data installed"
-else
-    warn "Couldn't fetch NLTK data; Classy will retry on first use."
-fi
-
 # A system package rather than a wheel, and optional — see install_xvfb().
 install_xvfb
 
