@@ -2335,10 +2335,12 @@
   // watched page (PING), and mail to its own address (the host's control/mail.py).
   const WAKE_PING = /^PING \[[^\]]*\]: ?/;
   const WAKE_EMAIL = /^\[(A reply to your email|An email to)\b[^\n]*? from ([^<\n]*)<([^>\n]+)>[^\n]*\]\nSubject: ([^\n]*)\n/;
+  const WAKE_PHONE = /^\[From their iPhone: ([^\]\n]*)\]\n/;
   function autoKindOf(msg, text) {
     if (msg.auto_kind) return msg.auto_kind;
     if (WAKE_PING.test(text) && !routineTitle(text)) return 'ping';
     if (WAKE_EMAIL.test(text)) return 'email';
+    if (WAKE_PHONE.test(text)) return 'phone';
     if (msg.auto) return 'follow';
     if (text.startsWith('SUB-AGENT RESULT')) return 'subagent';
     if (text.startsWith('[Advisor memory check-up')) return 'advisor_checkup';
@@ -2365,6 +2367,10 @@
       if (page) return ['👀 Something new: ' + page[1], said];
       const line = said.replace(/^Routine: /, '').split('\n')[0];
       return ['⏰ ' + (line.length > 70 ? line.slice(0, 70).trim() + '…' : line), said];
+    }
+    if (kind === 'phone') {
+      const m = text.match(WAKE_PHONE);
+      return ['📱 Your iPhone: ' + m[1], text.slice(m[0].length).replace(/\n\[Carry on [\s\S]*$/, '')];
     }
     if (kind === 'email') {
       const m = text.match(WAKE_EMAIL);

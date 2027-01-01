@@ -410,6 +410,12 @@ INPUT_KINDS = frozenset(("click", "down", "move", "up", "text", "key", "scroll",
 # that goes for less than STUCK_GAP (a failed try reloading) is the same one.
 STUCK_AFTER = float(os.environ.get("FC_STUCK_CHECK_SECONDS", "30"))
 STUCK_EVERY = 3.0
+# How often the person's window is told what on the page they came for
+# (what_matters): this long after something they did, and this often anyway.
+FIELDS_SETTLE = 0.25
+FIELDS_EVERY = 1.5
+FIELDS_AGAIN = 6.0
+FRAME_SECONDS = 0.6
 STUCK_GAP = 10.0
 INPUT_GAP_MAX = 1.0
 
@@ -2663,6 +2669,116 @@ NO_CHECK = (
     "call request_captcha_help again for this page.")
 
 
+# What the person came to the page for, so a small screen can bring it up
+# close and put up the right keyboard: the field they're in, the sign-in form,
+# and a human check. Where things are and what kind a field is, never what's
+# been typed in it.
+_MATTERS_JS = r"""
+() => {
+  const W = innerWidth, H = innerHeight;
+  const box = (el) => { const r = el.getBoundingClientRect();
+    return { x: r.left, y: r.top, w: r.width, h: r.height }; };
+  const seen = (el) => { const r = el.getBoundingClientRect(), s = getComputedStyle(el);
+    return r.width > 20 && r.height > 8 && r.bottom > 0 && r.right > 0 && r.top < H && r.left < W
+      && s.visibility !== "hidden" && s.display !== "none" && Number(s.opacity) > 0.05; };
+  const words = (el) => [el.name, el.id, el.autocomplete, el.getAttribute("aria-label"), el.placeholder,
+    el.labels && el.labels[0] && el.labels[0].innerText].filter(Boolean).join(" ");
+  const TYPED = /^(text|email|password|tel|number|search|url|)$/;
+  const typeable = (el) => el && !el.disabled && !el.readOnly && (el.tagName === "TEXTAREA"
+    || el.isContentEditable || (el.tagName === "INPUT" && TYPED.test((el.getAttribute("type") || "").toLowerCase())));
+  const kind = (el) => {
+    const type = (el.getAttribute("type") || "").toLowerCase(), auto = (el.getAttribute("autocomplete") || "").toLowerCase();
+    const said = words(el);
+    if (type === "password") return "password";
+    if (auto.includes("one-time-code") || (/\b(otp|2fa|mfa|totp|passcode|verification|security code|one.?time)|(^|[^a-z])(code|pin)([^a-z]|$)/i.test(said)
+        && !/zip|postal|post.?code|promo|coupon|discount|country|area.?code/i.test(said))) return "code";
+    if (type === "email") return "email";
+    if (auto.includes("username") || (type !== "search" && /user.?name|user.?id|log.?in|e-?mail/i.test(said))) return "username";
+    return type === "tel" || type === "number" || type === "search" || type === "url" ? type : "text";
+  };
+  let on = document.activeElement;
+  while (on && on.shadowRoot && on.shadowRoot.activeElement) on = on.shadowRoot.activeElement;
+  let focus = null;
+  if (typeable(on) && seen(on)) {
+    const label = (el) => (el.getAttribute("aria-label") || el.placeholder
+      || (el.labels && el.labels[0] && el.labels[0].innerText) || "").replace(/\s+/g, " ").trim().slice(0, 40);
+    focus = { ...box(on), kind: kind(on), label: label(on),
+              filled: !!(on.value || (on.isContentEditable && on.textContent)) };
+  }
+  // The sign-in form: round the field they're in, else the first one that's for signing in.
+  const ways = ["password", "email", "username", "code"];
+  let field = focus && ways.includes(focus.kind) ? on : null;
+  if (!field) field = [...document.querySelectorAll("input")].find(el => typeable(el) && seen(el) && ways.includes(kind(el)));
+  let form = null;
+  if (field) {
+    const at = box(field);
+    form = { ...at };
+    for (let el = field.parentElement, n = 0; el && el !== document.body && n < 12; el = el.parentElement, n++) {
+      const r = box(el);
+      if (r.w > Math.max(620, at.w + 160) || r.h > H) break;
+      if (r.w >= form.w && r.h >= form.h) form = r;
+      if (el.tagName === "FORM") break;
+    }
+    form.field = at;
+  }
+  const checks = [...document.querySelectorAll(
+    'iframe[src*="captcha" i], iframe[id*="captcha" i], iframe[title*="challenge" i], iframe[src*="challenges.cloudflare.com"], '
+    + 'iframe[src*="arkoselabs" i], iframe[src*="funcaptcha" i], iframe[src*="geo.captcha-delivery" i], '
+    + '#px-captcha, .g-recaptcha, .h-captcha, .cf-turnstile, .geetest_panel_box, #captcha, [class*="captcha" i] img')]
+    .filter(el => seen(el) && el.getBoundingClientRect().width > 60 && el.getBoundingClientRect().height > 40
+      && !/invisible/.test(el.className + " " + (el.getAttribute("data-size") || ""))
+      && !el.closest(".grecaptcha-badge"));
+  // The puzzle rather than the tick box under it: the biggest.
+  const area = (el) => { const r = el.getBoundingClientRect(); return r.width * r.height; };
+  checks.sort((a, b) => area(b) - area(a));
+  return { focus, form, check: checks.length ? box(checks[0]) : null,
+           inner: !!(on && on.tagName === "IFRAME") };
+}
+"""
+
+
+def _moved(box, by):
+    """`box` of something in a frame, in the page's own coordinates."""
+    if not box or not by:
+        return box
+    out = {**box, "x": box["x"] + by["x"], "y": box["y"] + by["y"]}
+    if out.get("field"):
+        out["field"] = _moved(out["field"], by)
+    return out
+
+
+def _whole(box):
+    return {k: round(v) if isinstance(v, float) else _whole(v) if isinstance(v, dict) else v for k, v in box.items()}
+
+
+async def what_matters(page):
+    """{focus, form, check} for `page` (_MATTERS_JS), frames included: a
+    sign-in form is often in one (Apple's is). Each is a box in the page's
+    viewport, or None."""
+    found = await page.evaluate(_MATTERS_JS)
+    if (found["inner"] or not found["form"]) and not found["focus"]:
+        for frame in page.frames[1:9]:
+            try:
+                # A moment each: a frame that never loads never answers.
+                element = await asyncio.wait_for(frame.frame_element(), FRAME_SECONDS)
+                at = await asyncio.wait_for(element.bounding_box(), FRAME_SECONDS)
+                if not at or at["width"] < 200 or at["height"] < 60:
+                    continue
+                inside = await asyncio.wait_for(frame.evaluate(_MATTERS_JS), FRAME_SECONDS)
+            except Exception:                                # noqa: BLE001 — a frame on its way out
+                continue
+            if inside["focus"] or (inside["form"] and not found["form"]):
+                found["form"] = _moved(inside["form"], at) or found["form"]
+                found["focus"] = _moved(inside["focus"], at)
+            if found["focus"]:
+                break
+    found.pop("inner", None)
+    for name in ("focus", "form", "check"):
+        if found.get(name):
+            found[name] = _whole(found[name])
+    return found
+
+
 def _scroll_dy(command):
     """A scroll command's distance, 0 for one that isn't a number."""
     try:
@@ -2712,6 +2828,7 @@ class Server:
         self._pressed = False             # the person has a mouse button down
         self._input_task = None
         self._control_task = None
+        self._did = asyncio.Event()       # the person did something (`_mind_fields`)
         self._used = 0                       # bumped by every tool call
 
     # ── writing ──
@@ -2871,10 +2988,11 @@ class Server:
             self.event("live", {"action": "", "busy": False})
             if self._input_task is None or self._input_task.done():
                 self._input_task = asyncio.ensure_future(self._input_loop())
-            stuck = asyncio.ensure_future(self._mind_checks())
+            minding = [asyncio.ensure_future(self._mind_checks()), asyncio.ensure_future(self._mind_fields())]
             while self.browser.controlled():
                 await asyncio.sleep(0.25)
-            stuck.cancel()
+            for task in minding:
+                task.cancel()
             # Whatever they did last — the click that submits the login —
             # lands before the logins are taken.
             try:
@@ -2916,6 +3034,29 @@ class Server:
             if here and now - since >= STUCK_AFTER and now - told >= 10:
                 told = now
                 self.event("control", {"held": True, "stuck": site})
+
+    async def _mind_fields(self):
+        """While the person drives: tell their window what they came for
+        (what_matters), just after each thing they do and every so often, when
+        it has changed. Said again now and then for a window that reconnected."""
+        last, told = None, 0.0
+        while True:
+            if not self._pressed:                # mid-hold: leave the page alone
+                page = self.browser.current()
+                try:
+                    if page is not None and page.url.lower().startswith(_SCHEMES):
+                        now = await asyncio.wait_for(what_matters(page), 5)
+                        if now != last or time.monotonic() - told > FIELDS_AGAIN:
+                            last, told = now, time.monotonic()
+                            self.event("fields", now)
+                except Exception:                            # noqa: BLE001 — mid-navigation, or a page that hangs
+                    pass
+            self._did.clear()
+            try:
+                await asyncio.wait_for(self._did.wait(), FIELDS_EVERY)
+                await asyncio.sleep(FIELDS_SETTLE)
+            except asyncio.TimeoutError:
+                pass
 
     async def _let_go_of_keys(self):
         """Keys the person still held when control ended (their tab closed
@@ -2991,6 +3132,7 @@ class Server:
                                            "error": lines[0] if lines else "The page wouldn't load."})
             finally:
                 self._inputs.task_done()
+                self._did.set()
 
     async def _apply(self, command):
         """One thing the person did. A failure is the page's business — a
