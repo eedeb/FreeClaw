@@ -1,8 +1,7 @@
 """The last look: whatever the agent hands over is checked before it goes out.
 
-The other checks ask whether the turn went well: is anything left undone
-(src/jev.py follow_through), did a tool fail, is it going in circles
-(src/advisor.py). None of them asks whether the work is right. A model that has
+This is the one check on a finished answer: is it all there, and is it right.
+(The advisor, src/advisor.py, is for a turn that is stuck or gives up.) A model that has
 just made something reads its own work as done: a 3D room built as a mirror
 image of the photos passed "is it finished?" and "does it load without
 errors?", and the same model, shown the same pictures afresh and told to hold
@@ -17,7 +16,7 @@ note, the agent fixes it with its own tools, and they get that answer. The
 fixed work is looked at once more, LOOKS a turn at most.
 
 Small talk isn't checked (Jev says whether a reply hands anything over), nor
-what's said aloud on a call, which can't be taken back. A look that can't be
+what's said aloud on a call, which can't be taken back, unless it stopped early. A look that can't be
 had never holds a reply up. FC_LAST_LOOK=0 turns it off.
 """
 import json
@@ -26,6 +25,7 @@ import re
 import time
 
 import src.advisor as advisor
+import src.dev_server as dev_server
 import src.jev as jev
 import src.one_at_a_time as one_at_a_time
 import src.session as sessions
@@ -57,6 +57,7 @@ ARG_CLIP = 300
 # look "found" drafts to people who had none (2026-12-30).
 ARGS_CLIP, ARGS_TOTAL = 8000, 16000
 STEPS_SHOWN = 40
+UNREAD = 4
 FILES, FILE_CLIP, FILES_TOTAL = 5, 5000, 12000
 SENT, GOT = 6, 6           # pictures: the person's, and the last of the work
 SIDE = 1024
@@ -66,9 +67,9 @@ WHOLE = 0.6                # how sure Jev is that the answer takes in a whole se
 SYSTEM_PROMPT = """You are the last look before an AI agent hands its work to the person who asked for it. You had no part in making it. You see what they asked, what they gave, what the agent found and did, and what it is about to hand over: its reply, the files it made, pictures of them. Find what is wrong with it for them.
 
 Go through it in this order:
-1. What did they ask for, in all its parts, including limits they set (a length, a number, a format, a date, a tone, something to leave out)? Is each one there?
+1. What did they ask for, in all its parts, including limits they set (a length, a number, a format, a date, a tone, something to leave out)? Is each one there? Stopping with a part undone that it could do itself, saying it will do something next and not doing it, or saying it can't be done with another way untried is a problem: say what to do. Waiting for something only the person has or may decide is not.
 2. Hold each thing handed over against what it came from. A picture of the work against the picture or description it was made from, one matching pair at a time: what is at its left, right, top and bottom, which way round, how many, what the writing says. A figure, name, date, price or quote against the source it was taken from. Work every sum and each step of a solution out for yourself, and write down what you got. A claim about what was done or tested against the step that did it.
-   When it answers for a whole set, go down the set in the results yourself: every entry that belongs is there, and none that another result rules out.
+   When it answers for a whole set, go down the set in the results yourself: every entry that belongs is there, and none that another result rules out. An entry it only saw in a list, or in a part that was cut out, and that could change the answer: say which to open.
 3. Look at it as they will first meet it: the first screen, the opening line, the file as it opens. Is anything hidden, cut off, broken, empty, backwards, repeated or left as a placeholder?
 4. Was it tried at all? A page, program, picture or document built for them that no step opened, ran or pictured needs that first: say what to open. A step that ran it and reported a sensible result has tried it, and a few lines shown in the reply can be checked by reading them.
 
@@ -103,19 +104,20 @@ def _state(sess):
     return held[1]
 
 
-def _may(sess):
+def unfinished(follow):
+    """Whether the reply check says it stopped early, or gives up (and the
+    advisor, which has the first word on that, hasn't had it: agent._reply_verdict)."""
+    return bool(follow and (follow.get("nudge") or follow.get("gave_up")))
+
+
+def _may(sess, early=False):
     return (enabled() and not getattr(sess, "depth", 0) and _state(sess)["looks"] < LOOKS
-            and not advisor.spoken(sess))
+            and (early or not advisor.spoken(sess)))
 
 
 def _worked(sess):
     """Whether this turn used a tool."""
     return any(m.get("role") == "tool" for m in sess.messages[this_request.start_of_turn(sess.messages):])
-
-
-def passed(sess):
-    """Whether this turn's last look went through the work and found it right."""
-    return bool(_state(sess).get("passed"))
 
 
 def holds_reply(sess):
@@ -125,11 +127,14 @@ def holds_reply(sess):
 
 
 def due(sess, reply, follow):
-    """Whether this reply hands something over that hasn't had its looks.
+    """Whether this reply stopped early, or hands something over, and hasn't had its looks.
     `follow` is the reply check's verdict (src/jev.py), or None."""
     text = str(reply or "").strip()
-    if not text or not _may(sess) or text.startswith("(No response"):
+    early = unfinished(follow)
+    if not text or not _may(sess, early) or text.startswith("(No response"):
         return False
+    if early:
+        return True
     if follow and follow.get("hands_over") is not None:
         return follow["hands_over"] >= HANDS_OVER
     return _worked(sess) or len(text) >= LONG_REPLY
@@ -205,6 +210,22 @@ def files(sess, messages, start, reply):
     finally:
         sess.turn_tool_names[:] = kept                   # these reads aren't the turn's
     return texts, shown
+
+
+_CUT = re.compile(r"\[… ([\d,]+ " + re.escape(dev_server.CUT_MARK) + r", [\d,]+ lines)")
+
+
+def unread(messages, start):
+    """A line on each result the agent was given with its middle cut out, which
+    it can't be expected to notice it never saw."""
+    calls = {c.get("id"): c.get("function") or {} for m in messages[start:] for c in m.get("tool_calls") or ()}
+    out = []
+    for m in messages[start:]:
+        found = _CUT.search(advisor._content(m)) if m.get("role") == "tool" else None
+        if found:
+            fn = calls.get(m.get("tool_call_id"), {})
+            out.append(f"- {fn.get('name')}({advisor._clip(fn.get('arguments'), BEFORE_CLIP)}): {found.group(1)}")
+    return out[-UNREAD:]
 
 
 def steps(messages, start):
@@ -303,6 +324,10 @@ def brief(sess, messages, reply, found=()):
     if reports:
         parts.append("REPORTS FROM HELPERS IT GAVE PART OF THIS TO (their word, not yet a check of it):\n"
                      + "\n\n".join(reports[-3:]))
+    cut = unread(messages, start)
+    if cut:
+        parts.append("RESULTS THE AGENT ITSELF GOT WITH THE MIDDLE CUT OUT (unless a later step read that part, it has "
+                     "never seen those entries):\n" + "\n".join(cut))
     if found:
         parts.append("WHAT THE LAST LOOK FOUND, SINCE WORKED ON:\n" + "\n".join("- " + f for f in found))
     already = told(messages, start, reply)
@@ -362,7 +387,6 @@ def after_reply(sess, messages, reply, follow):
         return None
     state = _state(sess)
     state["looks"] += 1
-    state["passed"] = False
     started = time.monotonic()
     try:
         text, pics, hard = brief(sess, messages, reply, state["found"])
@@ -382,7 +406,6 @@ def after_reply(sess, messages, reply, follow):
                 "unreadable" if problems is None else f"{len(problems)} to fix",
                 int((time.monotonic() - started) * 1000))
     if not problems:
-        state["passed"] = problems is not None
         return None
     state["found"] = problems
     listed = "\n".join("- " + p for p in problems)

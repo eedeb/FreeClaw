@@ -17,7 +17,7 @@ that one turn is sent:
   * how exact the answer has to be, which sets the temperature;
   * a one-word label for the turn, shown in the chat.
 
-None of it is tied to the Classy tag table: the label is only a label, and the
+The label is only a label: the
 tools, history and temperature are each decided on their own.
 
 Jev doesn't write text. It is handed a "state" and a set of typed questions,
@@ -26,9 +26,8 @@ hundred milliseconds. The state is counted once and each question adds ~20
 tokens, so asking about a hundred tools and messages costs about what asking
 about one does.
 
-Without a key, or when Jev is slow or down, nothing here runs and the turn goes
-through the local Classy classifier exactly as it always has: `route()` returns
-None and agent_stream falls back. Jev can narrow a turn; it can never be the
+Without a key, or when Jev is slow or down, `route()` returns None
+and the turn goes out with every tool and the recent conversation. Jev can narrow a turn; it can never be the
 reason one fails.
 
 Leaning wide is deliberate everywhere below. A message or a tool the turn
@@ -169,7 +168,7 @@ def ask(state, questions, key=None, timeout=TIMEOUT_SECONDS, model=None):
             return None
         return r.json().get("answers") or None
     except Exception as e:
-        logger.warning("Jev unavailable (%s); routing falls back to the classifier", e)
+        logger.warning("Jev unavailable (%s); this message goes out with every tool", e)
         return None
 
 
@@ -359,7 +358,7 @@ class Route:
     [(index, "text"|"raw")] oldest first; `sections` memory section names."""
 
     def __init__(self, tag, style, tools, messages, sections, ms, questions, servers=None,
-                 local=False, broad=None):
+                 local=False, broad=None, chances=None):
         self.tag, self.style = tag, style
         # How sure Jev is that the request gives an aim and not what to look for.
         self.broad = broad
@@ -367,6 +366,8 @@ class Route:
         self.local = local
         # {server group: Jev's probability it's needed} for the servers that went.
         self.servers = servers or {}
+        # {server group: Jev's probability} for every server asked about, None unanswered.
+        self.chances = chances or {}
         self.tools, self.messages, self.sections = tools, messages, sections
         self.ms, self.questions = ms, questions
 
@@ -443,7 +444,8 @@ def route(user_input, messages, end, tools, sections, servers=()):
     chosen_sections = [name for n, (name, _b) in enumerate(sections)
                        if (_p(answers, f"sec_{n}") or 0) >= SECTION_THRESHOLD]
     return Route(tag, style, picked_tools, picked, chosen_sections, ms, questions, chosen,
-                 broad=_p(answers, BROAD_KEY))
+                 broad=_p(answers, BROAD_KEY),
+                 chances={gid: _p(answers, _server_qid(gid)) for gid, _about in servers})
 
 
 # ── follow-through: did the reply actually finish the job? ───
@@ -485,11 +487,6 @@ FOLLOW_CRITERIA = {
             "missing access) and said so.",
 }
 
-
-# Jev's estimate, asked only when the advisor (src/advisor.py) could be called,
-# that a careful reviewer would find a real problem with the turn, at or above
-# which the advisor is called in.
-REVIEW_THRESHOLD = 0.7
 
 
 # How sure Jev must be that a turn is stuck before the advisor (src/advisor.py)
@@ -595,12 +592,11 @@ def both_ends(reply):
     return f"{text[:REPLY_HEAD]}\n[{left} more characters of the reply, not shown here]\n{text[-REPLY_TAIL:]}"
 
 
-def follow_through(request, actions, reply, review=False):
+def follow_through(request, actions, reply):
     """Did `reply` finish `request`? Returns {"status", "shares", "promise",
     "nudge", "ms"} — `nudge` True only when Jev is confident the reply
     stopped partway on work the agent can do, and sees no sign it is waiting
-    on the user or blocked — or None when Jev isn't available. With `review`,
-    also "review" (Jev's estimate) and "advisor" (True at REVIEW_THRESHOLD)."""
+    on the user or blocked — or None when Jev isn't available."""
     if not enabled():
         return None
     state = ("REQUEST:\n" + one_line(request, 1200)
@@ -641,13 +637,6 @@ def follow_through(request, actions, reply, review=False):
                         "what was looked up or read, a figure, a piece of writing, a message, a plan, a file, code, a "
                         "page, a picture, a change, something set up), rather than small talk, thanks, a question "
                         "back, or a quick fact anyone knows?"}
-    if review:
-        questions["review"] = {
-            "type": "noul",
-            "instructions": "Would a careful reviewer find a real problem here: the REPLY claims something "
-                            "the ACTIONS show failed, was refused or never ran; an action failed and the REPLY "
-                            "doesn't say so; the same action or note was repeated; or something was sent, "
-                            "saved or scheduled that the REQUEST didn't ask for?"}
     started = time.monotonic()
     answers = ask(state, questions)
     ms = int((time.monotonic() - started) * 1000)
@@ -671,10 +660,6 @@ def follow_through(request, actions, reply, review=False):
         out["hands_over"] = round(hands_over, 2)
     if gave_up(out):
         out["gave_up"] = True
-    if review:
-        p = _p(answers, "review") or 0.0
-        out["review"] = round(p, 2)
-        out["advisor"] = p >= REVIEW_THRESHOLD
     return out
 
 

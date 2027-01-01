@@ -234,9 +234,9 @@ def install(agent, log=None):
     """calculate beside the file tools (sent every turn). Idempotent."""
     if getattr(agent, "_fc_calc", False):
         return []
-    build, run_tool = getattr(agent, "build_file_tools", None), getattr(agent, "_run_tool", None)
+    build, run_tool = getattr(agent, "build_file_tools", None), getattr(agent, "TOOL_HANDLERS", None)
     if build is None or run_tool is None:
-        return ["agent.build_file_tools / _run_tool"]
+        return ["agent.build_file_tools / TOOL_HANDLERS"]
     agent._fc_calc = True
 
     @functools.wraps(build)
@@ -246,10 +246,7 @@ def install(agent, log=None):
             tools = list(tools) + [TOOL]
         return tools
 
-    @functools.wraps(run_tool)
-    def _run_tool(command_name, args_dict, *a, **kw):
-        if command_name != "calculate":
-            return run_tool(command_name, args_dict, *a, **kw)
+    def handler(args_dict, _builtin):
         try:
             import src.users as users
             user = agent._tools_user() or agent._sess().name
@@ -259,5 +256,5 @@ def install(agent, log=None):
         return run(args_dict if isinstance(args_dict, dict) else {}, top)
 
     agent.build_file_tools = build_file_tools
-    agent._run_tool = _run_tool
+    agent.TOOL_HANDLERS["calculate"] = handler
     return []

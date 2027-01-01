@@ -24,54 +24,32 @@ SERVERS = {"browser": ["navigate", "click"], "mail": ["search", "send"], "home":
 
 
 class Fake:
-    """Just enough of src/agent.py and src/jev.py for the wrappers."""
+    """A conversation, and the little of src/agent.py the choice reads."""
 
-    def __init__(self, folder):
+    def __init__(self, test, folder):
+        import src.agent as agent
+        import src.tool_universe as tu
+        from unittest import mock
+        self.tu, self.agent = tu, agent
         self.mcp = [fn(f"mcp_{s}_{t}") for s, ts in SERVERS.items() for t in ts]
-        self.registry = {t["function"]["name"]: {"server": {"name": t["function"]["name"].split("_")[1],
-                                                            "needs_browser": "browser" in t["function"]["name"]}}
-                         for t in self.mcp}
+        registry = {t["function"]["name"]: {"server": {"name": t["function"]["name"].split("_")[1],
+                                                       "needs_browser": "browser" in t["function"]["name"]}}
+                    for t in self.mcp}
         self.sess = types.SimpleNamespace(name="ann", depth=0, static_dir=os.path.join(folder, "files") + os.sep,
                                           messages=[{"role": "system"}], turn_withheld={})
-        self.answers, self.chosen, self.local, self.key = {}, {}, False, "jev-key"
-        a = self
-        jev = types.SimpleNamespace(
-            ask=lambda state, q, *x, **k: a.answers,
-            _server_qid=lambda gid: "srv_" + gid.replace(":", "_"),
-            _p=lambda ans, q: (ans[q] if q in ans else None),
-            api_key=lambda: a.key)
-        self.jev = jev
-        self.agent = types.SimpleNamespace(
-            PING_PREFIX="PING",
-            _sess=lambda: a.sess,
-            _tools_user=lambda: "ann",
-            _tool_name=lambda t: t["function"]["name"],
-            registry_for=lambda user: a.registry,
-            mcp_tools_for=lambda user: a.mcp,
-            _tool_universe=lambda sess: [fn("add_context")] + a.mcp,
-            _jev_route_details=lambda *x, **k: {},
-            _load_tools=self._load,
-            reset=lambda *x, **k: "reset",
-            agent_stream=self._stream,
-            _jev_route=self._route)
-
-    def _route(self, user_input, sess):
-        self.jev.ask("state", {"tag": {}, "style": {}})
-        r = types.SimpleNamespace(servers=dict(self.chosen), local=self.local, tools=set())
-        return (r,)
-
-    def _load(self, args):
-        self.sess.turn_withheld = {}
-        return "loaded"
-
-    def _stream(self, user_input=None, ping=False):
-        yield {}
+        self.answers, self.chosen, self.local, self.key = {}, {}, False, True
+        for p in (mock.patch.object(agent, "registry_for", lambda user: registry),
+                  mock.patch.object(agent, "mcp_tools_for", lambda user: self.mcp),
+                  mock.patch.object(agent, "_tools_user", lambda: "ann"),
+                  mock.patch.object(tu.jev, "enabled", lambda: self.key)):
+            p.start()
+            test.addCleanup(p.stop)
 
     def say(self, text, ping=False):
-        """A message: routed in its turn (before it joins the conversation,
-        as in agent_stream), then kept."""
-        for _ in self.agent.agent_stream(user_input=text, ping=ping):
-            self.agent._jev_route(text, self.sess)
+        """A message: routed before it joins the conversation, as in agent_stream, then kept."""
+        if not ping and self.tu.choosing(self.sess):
+            self.tu.settle(self.sess, types.SimpleNamespace(servers=dict(self.chosen), local=self.local, tools=set(),
+                                                           chances=dict(self.answers)))
         if not ping:
             self.sess.messages.append({"role": "user", "content": text, "ts": "t"})
         return self.state()
@@ -85,7 +63,7 @@ class Fake:
             return None
 
     def sent(self):
-        return {t["function"]["name"] for t in self.agent._tool_universe(self.sess)}
+        return {t["function"]["name"] for t in self.tu.narrow(self.sess, [fn("add_context")] + self.mcp)}
 
 
 class TestToolUniverse(unittest.TestCase):
@@ -102,11 +80,10 @@ class TestToolUniverse(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.dir, True)
         os.makedirs(os.path.join(self.dir, "files"))
         os.environ.pop("FC_TOOL_UNIVERSE", None)
-        self.f = Fake(self.dir)
-        self.assertEqual(self.tu.install(self.f.agent, self.f.jev, log=lambda m: None), [])
+        self.f = Fake(self, self.dir)
 
     def first(self, p):
-        self.f.answers = {"srv_mcp_" + k: v for k, v in p.items()}
+        self.f.answers = {"mcp:" + k: v for k, v in p.items()}
 
     def test_first_message_decides(self):
         self.first({"browser": 0.9, "mail": 0.3, "home": 0.05})
@@ -137,8 +114,7 @@ class TestToolUniverse(unittest.TestCase):
         st = self.f.say("thanks")
         self.assertEqual(st["servers"], ["mcp:browser", "mcp:mail"], "never taken out again")
         # the agent asks for a group the chat doesn't carry: it joins
-        self.f.sess.turn_withheld = {"mcp:home": True}
-        self.f.agent._load_tools({"groups": ["mcp:home"]})
+        self.tu.join(self.f.sess, ["mcp:home"], "load_tools added")
         self.assertIn("mcp:home", self.f.state()["servers"])
         self.assertEqual(self.f.state()["dropped"], [])
 
@@ -150,8 +126,30 @@ class TestToolUniverse(unittest.TestCase):
         self.f.sess.messages = [{"role": "system"}]
         self.f.say("open a page")
         self.assertIsNotNone(self.f.state())
-        self.f.agent.reset()
+        self.tu.forget(self.f.sess)
         self.assertIsNone(self.f.state(), "a new conversation decides afresh")
+
+    def test_rarely_used_tools_wait_to_be_asked_for(self):
+        from unittest import mock
+        agent, sess, hover = self.f.agent, self.f.sess, fn("mcp_browser_hover")
+        groups = [("mcp:browser", "the browser", [fn("mcp_browser_click"), hover])]
+        name = agent._tool_name
+        sess.turn_route, sess.turn_prefix, sess.turn_notes, sess.turn_route_notes = None, {"tools": []}, "", ""
+        with mock.patch.object(agent, "_sess", lambda: sess), \
+                mock.patch.object(agent, "tools_for", lambda user: [fn("mcp_browser_click"), hover]):
+            first = [name(t) for t in agent._jev_turn_tools(groups, {"mcp_browser_click", "mcp_browser_hover"}, sess)]
+            self.assertNotIn("mcp_browser_hover", first)
+            self.assertIn("load_tools", first)
+            self.assertIn(agent.RARE_GROUP, sess.turn_withheld)
+            self.assertNotIn("mcp_browser_hover", {name(t) for t in agent._tool_universe(sess)})
+            sess.turn_prefix["tools"] = []
+            self.assertIn("Loaded", agent._load_tools({"groups": [agent.RARE_GROUP]}))
+            self.assertIn("mcp_browser_hover", {name(t) for t in sess.turn_prefix["tools"]})
+            self.assertIn("mcp_browser_hover", {name(t) for t in agent._tool_universe(sess)})
+            again = [name(t) for t in agent._jev_turn_tools(groups, {"mcp_browser_hover"}, sess)]
+            self.assertIn("mcp_browser_hover", again, "for the rest of the conversation")
+            sess.depth, sess.rare_tools = 1, False
+            self.assertIn("mcp_browser_hover", {name(t) for t in agent._tool_universe(sess)}, "a sub-agent has them all")
 
     def test_not_applied(self):
         self.first({"browser": 0.0, "mail": 0.0, "home": 0.0})
@@ -161,10 +159,10 @@ class TestToolUniverse(unittest.TestCase):
         self.f.say("a sub-agent's task")
         self.assertIsNone(self.f.state(), "nor a sub-agent")
         self.f.sess.depth = 0
-        self.f.key = ""
+        self.f.key = False
         self.f.say("no Jev key")
         self.assertIsNone(self.f.state(), "no Jev: as before")
-        self.f.key = "k"
+        self.f.key = True
         os.environ["FC_TOOL_UNIVERSE"] = "off"
         try:
             self.f.say("switched off")

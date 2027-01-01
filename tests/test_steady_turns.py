@@ -128,24 +128,23 @@ class TestStuck(Base):
                 if why:
                     self.advisor.mid_turn(self.sess, "ann", messages, why, latest=(f"c{i}", r))
                 messages.append({"role": "tool", "tool_call_id": f"c{i}", "content": r})
-            trouble = self.advisor.had_trouble(self.sess)
-        return asked, questions, trouble
+        return asked, questions
 
     def test_problems_it_is_getting_past_bring_nobody(self):
-        asked, questions, trouble = self.turn(["Error: a", "Error: b", "Error: c", "Error: d"], [False, False])
-        self.assertEqual((len(asked), len(questions), trouble), (0, 2, False))
+        asked, questions = self.turn(["Error: a", "Error: b", "Error: c", "Error: d"], [False, False])
+        self.assertEqual((len(asked), len(questions)), (0, 2))
 
     def test_the_failure_it_gets_stuck_at_does(self):
-        asked, _, _ = self.turn(["Error: x"] * 6, [False, True, True])
+        asked, _ = self.turn(["Error: x"] * 6, [False, True, True])
         self.assertEqual(len(asked), 1)
         self.assertIn("keep ending the same way", asked[0])
 
     def test_a_long_turn_is_asked_about_now_and_then(self):
-        asked, questions, _ = self.turn(["ok"] * 36, [False, True])
+        asked, questions = self.turn(["ok"] * 36, [False, True])
         self.assertEqual((len(asked), len(questions)), (1, 2))
 
     def test_a_busy_turn_going_the_long_way_is_told_early(self):
-        asked, questions, _ = self.turn(["ok"] * 12, ["", "astray"])
+        asked, questions = self.turn(["ok"] * 12, ["", "astray"])
         self.assertEqual((len(asked), len(questions)), (1, 3))
         self.assertIn("hasn't gone to the thing itself", asked[0])
 
@@ -271,7 +270,7 @@ class TestStuck(Base):
         self.assertNotIn("add_ping a reminder early enough", text)
 
     def test_without_jev_the_count_decides(self):
-        asked, _, _ = self.turn(["Error: x"] * 5, [], jev_on=False)
+        asked, _ = self.turn(["Error: x"] * 5, [], jev_on=False)
         self.assertEqual(len(asked), 1)
 
 

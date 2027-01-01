@@ -21,10 +21,7 @@ PARTWAY = {"status": "partway", "shares": {"partway": 0.92}, "promise": 0.01, "n
 
 
 class Checks(Looked):
-    def nudges(self, msgs):
-        return [m for m in msgs if m.get("auto") and "follow-through check" in m["content"]]
-
-    def test_a_finished_answer_gets_its_look_and_no_nudge(self):
+    def test_a_finished_answer_gets_its_look(self):
         events, sent, _, msgs = self.turn([tool_step(1), answer("Three things: a, b, c.")], [OK], follow=[PARTWAY])
         self.assertEqual((len(sent), len(self.asked)), (2, 1))
         self.assertEqual(self.said(events), "Three things: a, b, c.")
@@ -35,24 +32,13 @@ class Checks(Looked):
         events, _, _, msgs = self.turn([tool_step(1), answer("a and b."), answer("a, b and c.")], [FIX, OK],
                                       follow=then)
         self.assertEqual(self.said(events), "a, b and c.")
-        self.assertFalse(self.nudges(msgs))
         note = next(m for m in msgs if m.get("auto"))["content"]
         self.assertIn("What they asked, which your answer is to:", note[-700:])
 
-    def test_a_promise_or_a_look_that_couldnt_be_had_is_still_nudged(self):
-        then = [{**PARTWAY, "promise": 0.95}, {**PARTWAY, "nudge": False}]
-        *_, msgs = self.turn([tool_step(1), answer("Next, I'll open the rest."), answer("Done.")], [OK],
-                             follow=then)
-        self.assertEqual(len(self.nudges(msgs)), 1)
-
-    def test_a_failed_look_falls_back_to_the_nudge(self):
-        then = [PARTWAY, {**PARTWAY, "nudge": False}]
-        *_, msgs = self.turn([tool_step(1), answer("a and b."), answer("And c.")], [RuntimeError("down"), OK],
-                             follow=then)
-        self.assertEqual(len(self.nudges(msgs)), 1)
-        # The look after a nudge is told what's already on their screen.
-        self.assertIn("ALREADY TOLD THEM THIS TURN", self.asked[1][0])
-        self.assertIn("a and b.", self.asked[1][0].split("ALREADY TOLD")[1])
+    def test_a_look_that_couldnt_be_had_lets_the_answer_go(self):
+        events, *_, msgs = self.turn([tool_step(1), answer("a and b.")], [RuntimeError("down")], follow=[PARTWAY])
+        self.assertEqual(self.said(events), "a and b.")
+        self.assertFalse(any(m.get("auto") for m in msgs))
 
     def test_the_look_sees_everything_a_step_wrote(self):
         body = " ".join(f"draft-to-{n}@example.com" for n in range(60))
@@ -77,7 +63,7 @@ class Checks(Looked):
 
     def test_a_reply_is_sent_back_three_times_at_most(self):
         msgs = [{"role": "user", "content": "go"}] + [{"role": "user", "auto": True, "content": "check"}] * 3
-        with mock.patch.object(self.agent, "_whole_check", side_effect=AssertionError):
+        with mock.patch.object(self.look, "after_reply", side_effect=AssertionError):
             self.assertIsNone(self.agent._reply_verdict(None, msgs, "Done.", PARTWAY))
 
     def test_results_that_came_back_cut_are_named(self):
@@ -87,11 +73,11 @@ class Checks(Looked):
                 {"role": "assistant", "content": "", "tool_calls": [
                     {"id": "1", "function": {"name": "run", "arguments": '{"cmd": "cat all.csv"}'}}]},
                 {"role": "tool", "tool_call_id": "1", "content": cut.text()}]
-        note = self.agent._unread(msgs)
+        note = "\n".join(self.look.unread(msgs, 0))
         self.assertIn("cat all.csv", note)
         self.assertIn("180 characters cut from the middle, 45 lines", note)
         msgs[-1]["content"] = "row\n" * 50
-        self.assertEqual(self.agent._unread(msgs), "")
+        self.assertEqual(self.look.unread(msgs, 0), [])
 
     def test_a_page_is_linked_by_its_path(self):
         a = self.agent
