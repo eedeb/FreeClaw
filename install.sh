@@ -131,10 +131,10 @@ _pip_install() {
     success "${label} installed"
 }
 
-_pip_install "PyTorch (CPU)" torch --index-url https://download.pytorch.org/whl/cpu
-_pip_install "classy-ai" classy-ai
-_pip_install "sentence-transformers" sentence_transformers --no-deps
-_pip_install "web & API libs" flask openai ddgs beautifulsoup4 json-repair python-dotenv
+_pip_install "web & API libs" -r requirements.txt
+
+# A system package rather than a wheel, and optional — see install_xvfb().
+install_xvfb
 
 section_gap
 divider

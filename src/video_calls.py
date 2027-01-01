@@ -635,7 +635,7 @@ PAGE = r"""<!doctype html>
   // Which line a tool gets said with, or null for the quick internal ones.
   function kindOf(name, mcp) {
     const n = String(name || "").toLowerCase(), m = String(mcp || "").toLowerCase();
-    if (/^(get_time|add_context|add_header|search_context|load_tools|update_plan|plan|ask_advisor|calculate|search_history|read_memory)$/.test(n)) return null;
+    if (/^(get_time|add_context|add_header|search_context|load_tools|update_plan|plan|calculate|search_history|read_memory)$/.test(n)) return null;
     if (n === "take_picture") return "picture";
     if (n === "web_search" || n === "search" || n === "read_web") return "search";
     if (n.startsWith("mcp_browser_") || n === "browser_do" || m === "browser" || n === "open_url") return "browser";

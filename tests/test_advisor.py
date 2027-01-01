@@ -91,8 +91,7 @@ class Base(unittest.TestCase):
                 mock.patch.object(agent, "_refresh_stale_context", lambda *a, **k: None), \
                 mock.patch.object(agent, "_note_provider_failure", lambda *a, **k: None), \
                 mock.patch.object(advisor, "call", fake_call), \
-                mock.patch.object(advisor, "allowed", lambda user: allowed), \
-                mock.patch.object(agent.Classy, "classify", lambda *a, **k: (["Followup"], [1.0])):
+                mock.patch.object(advisor, "allowed", lambda user: allowed):
             events = list(agent.agent_stream(user_input="do it"))
         return events, sent, asked, sess.messages
 
@@ -135,7 +134,7 @@ class TestTriggers(Base):
         fix = {"verdict": "fix", "advice": "Tell them the email was not sent."}
         events, sent, asked, msgs = self.run_turn(
             [answer("Sent it!"), answer("Sorry, it wasn't sent.")],
-            follow={"nudge": False, "advisor": True}, verdicts=[fix])
+            follow={"nudge": False, "status": "cant", "shares": {"cant": 0.9}, "empty": 0.99}, verdicts=[fix])
         self.assertEqual([k for k, _ in asked], ["reply"])
         self.assertIn("Sent it!", asked[0][1])
         notes = [m for m in msgs if m.get("auto_kind") == "advisor"]
@@ -150,7 +149,7 @@ class TestTriggers(Base):
         fix = {"verdict": "fix", "advice": "Do it again properly."}
         _, sent, asked, _ = self.run_turn(
             [answer("a"), answer("b")],
-            follow={"nudge": False, "advisor": True}, verdicts=[fix, fix])
+            follow={"nudge": False, "status": "cant", "shares": {"cant": 0.9}, "empty": 0.99}, verdicts=[fix, fix])
         self.assertEqual(len(asked), 1)
         self.assertEqual(len(sent), 2)
 
@@ -166,11 +165,6 @@ class TestTriggers(Base):
         self.assertIn("- read_file:", asked[0][1])
         self.assertNotIn("- ask_advisor:", asked[0][1])
         self.assertEqual(len(sent), 2)
-
-    def test_the_tools_are_left_out_unless_another_may_be_the_way_out(self):
-        _, _, asked, _ = self.run_turn([answer("Sent it!")], follow={"nudge": False, "advisor": True},
-                                       verdicts=[{"verdict": "fine", "advice": ""}])
-        self.assertNotIn("TOOLS IT HAD:", asked[0][1])
 
     def test_the_digest_has_the_step_that_just_ended_and_says_what_it_cut(self):
         call = lambda n: {"role": "assistant", "content": None, "tool_calls": [  # noqa: E731
@@ -218,7 +212,7 @@ class TestTriggers(Base):
         long = {"type": "function", "function": {"name": "upload", "description": "Uploads. " + "x" * 500
                                                  + " Put {local_file} in a file field.",
                                                  "parameters": {"properties": {"file": {}}}}}
-        sess.turn_prefix = {"tools": [long, advisor.ask_tool()]}
+        sess.turn_prefix = {"tools": [long, {"type": "function", "function": {"name": "load_tools"}}]}
         sess.turn_withheld = {"search": ("search", [{"type": "function", "name": "web_search",
                                                      "description": "Searches the web."}])}
         lines = advisor.tool_lines(sess)
@@ -226,7 +220,6 @@ class TestTriggers(Base):
         self.assertLess(len(lines[0]), advisor.TOOL_LINE_CLIP + 20)
         self.assertIn("load_tools", lines[1])
         self.assertEqual(lines[2], "- web_search: Searches the web.")
-        self.assertFalse(any("ask_advisor" in x for x in lines))
         full = advisor.describe_tool(sess, "upload")
         self.assertIn("local_file", full)
         self.assertIn('"file"', full)
@@ -252,32 +245,17 @@ class TestTriggers(Base):
         with mock.patch.dict(os.environ, {"FC_ADVISOR": ""}):
             _, sent, asked, _ = self.run_turn(
                 [tool_step(1), tool_step(2), tool_step(3), answer()],
-                results=["Error: x"] * 3, follow={"nudge": False, "advisor": True})
+                results=["Error: x"] * 3, follow={"nudge": False, "status": "cant", "shares": {"cant": 0.9}, "empty": 0.99})
         self.assertEqual(asked, [])
 
     def test_not_allowed_means_nothing(self):
         _, _, asked, _ = self.run_turn(
             [tool_step(1), tool_step(2), tool_step(3), answer()],
-            results=["Error: x"] * 3, follow={"nudge": False, "advisor": True}, allowed=False)
+            results=["Error: x"] * 3, follow={"nudge": False, "status": "cant", "shares": {"cant": 0.9}, "empty": 0.99}, allowed=False)
         self.assertEqual(asked, [])
-
-    def test_follow_through_nudge_goes_first(self):
-        fix = {"verdict": "fix", "advice": "x"}
-        _, sent, asked, msgs = self.run_turn(
-            [answer("half"), answer("all")],
-            follow=[{"nudge": True, "advisor": True}, {"nudge": False, "advisor": False}],
-            verdicts=[fix])
-        # The nudge resumed the turn first; the advisor wasn't also called on
-        # the reply the nudge replaced.
-        self.assertTrue(any(m.get("auto") is True for m in msgs))
-        self.assertEqual(asked, [])
-        self.assertEqual(len(sent), 2)
-
 
     def test_a_loop_the_guard_keeps_holding_back(self):
-        # (not add_context: src/turn_tools.py lets different notes through the
-        # same-tool run and bounds them per turn instead)
-        same = lambda i: tool_step(i, name="search_history", args=json.dumps({"query": f"n{i}"}))
+        same = lambda i: tool_step(i, name="mcp_browser_read_text", args=json.dumps({"query": "n"}))
         _, _, asked, _ = self.run_turn([same(i) for i in range(1, 8)] + [answer()])
         self.assertEqual([k for k, _ in asked], ["trouble"])
         self.assertIn("repeating", asked[0][1])
@@ -292,7 +270,7 @@ class TestCheckedFirst(Base):
     """A reply after tool use waits for its check, so a person sees one answer."""
 
     FIX = {"verdict": "fix", "advice": "Look at January too."}
-    FLAG = {"nudge": False, "advisor": True}
+    FLAG = {"nudge": False, "status": "cant", "shares": {"cant": 0.9}, "empty": 0.99}
 
     def turn(self, streams, say="do it", jev_on=True, **kw):
         with mock.patch.object(self.agent.jev, "enabled", lambda: jev_on), \
@@ -375,12 +353,6 @@ class TestCheckedFirst(Base):
                 pass
         self.assertFalse(next(m for m in messages[0] if m.get("content") == "Draft.")["follow"].get("hidden"))
 
-    def test_an_unfinished_reply_is_shown_before_it_carries_on(self):
-        events, *_ = self.turn([tool_step(1), answer("Half."), answer("Rest.")],
-                               follow=[{"nudge": True}, None])
-        self.assertEqual([e.get("text") or e["type"] for e in events if e["type"] in ("token", "follow_through")],
-                         ["Half.", "follow_through", "Rest."])
-
     def test_a_call_is_spoken_as_written(self):
         events, _, _, msgs = self.turn([tool_step(1), answer("Draft."), answer("Final.")], say="📞 do it",
                                        follow=[dict(self.FLAG), None], verdicts=[self.FIX])
@@ -461,22 +433,6 @@ class TestPieces(Base):
         names = {t["function"]["name"] for t in advisor.TOOLS}
         self.assertEqual(names, {"read_memory", "read_file", "search_history", "list_scheduled",
                                  "describe_tool"})
-
-    def test_ask_tool_once_a_turn(self):
-        advisor = self.advisor
-        sess = self.sessions.Session(name="advisortest3")
-        with mock.patch.object(advisor, "call", lambda *a, **k: {"verdict": "fine", "advice": "",
-                                                                  "ms": 1, "kind": "asked"}):
-            first = advisor.ask(sess, "u", [], "am I right?")
-            second = advisor.ask(sess, "u", [], "and now?")
-        self.assertIn("nothing wrong", first)
-        self.assertIn("already been asked", second)
-
-    def test_ask_tool_only_when_on(self):
-        names = lambda: {t["function"]["name"] for t in self.agent.build_context_tools()}
-        self.assertIn("ask_advisor", names())
-        with mock.patch.dict(os.environ, {"FC_ADVISOR": ""}):
-            self.assertNotIn("ask_advisor", names())
 
     def test_checkup_once_a_day_and_only_after_a_change(self):
         advisor = self.advisor

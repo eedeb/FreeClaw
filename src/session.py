@@ -28,11 +28,6 @@ and a nested run just binds a different Session for the duration.
     turn_route_notes         } own live-tail lines (agent._jev_notes), and
     turn_route               } what it was sent, for the chat
     turn_tool_names          which tools the turn in flight actually ran
-    turn_follow_ups          follow-through nudges given this turn
-    consecutive_tool_calls   } the runaway-tool throttle's run: calls to the
-    last_tool_name           } same tool, and of those the ones that repeated
-    identical_tool_calls     } the previous call's arguments exactly, both
-    last_call_signature      } counted within a turn
     approval_user            } who bash approvals are checked against,
     approval_interactive     } and whether anyone can answer a prompt
     stop_event, turn_active  the Stop button's flag for this turn
@@ -142,8 +137,8 @@ class Session:
         self.turn_start = 0
         self.turn_usage = new_turn_usage()
         self.turn_prefix = {}
-        # Winning classifier tag for the turn in flight. Set once when the user
-        # message is classified and read back when the assistant message is
+        # The label of the turn in flight. Set once when the user
+        # message is routed and read back when the assistant message is
         # built — which can be several tool hops later, in a recursive
         # agent_stream call where the local `tag` is long out of scope.
         self.turn_tag = None
@@ -162,23 +157,9 @@ class Session:
         # and its tool groups, so load_tools can redraw that record.
         self.turn_route = None
         self.turn_route_groups = []
-        self.consecutive_tool_calls = 0
-        self.last_tool_name = None
-        # The arguments half of the throttle's run. An MCP server often puts
-        # several different operations behind one tool name, so a repeat there
-        # is a call whose arguments didn't move either — see the throttle in
-        # src/agent.py.
-        self.identical_tool_calls = 0
-        self.last_call_signature = None
-        # Every tool this turn ran, in order. Distinct from last_tool_name
-        # (which is only the throttle's one-deep run): this is the whole
-        # turn's record, and it's what lets the finished reply be stamped
-        # with whether it consulted a source or answered from weights alone.
+        # Every tool this turn ran, in order. It lets the finished
+        # reply be stamped with whether it consulted a source or answered from weights alone.
         self.turn_tool_names = []
-        self.turn_follow_ups = 0
-        self.follow_up_at = 0
-        self.gave_up_nudged = False
-        self.whole_checked = False
         # The turn's steps, run in a row (agent._rest_of_turn).
         self.turn_stepping = False
         self.turn_next = None
@@ -208,28 +189,16 @@ class Session:
         self.turn_usage = new_turn_usage()
 
     def reset_tool_run(self):
-        """Clear the consecutive-tool-call run, so a new request gets its full
-        allowance regardless of how the last one ended. Also starts the turn's
-        tool record over — both are per-turn, and tool continuations
+        """Start the turn's tool record over, and with it everything counted
+        against it (src/repeat_guard.py, src/advisor.py). Tool continuations
         deliberately don't call this, so a turn's hops accumulate into one
         record the same way its token tally does."""
-        self.consecutive_tool_calls = 0
-        self.last_tool_name = None
-        self.identical_tool_calls = 0
-        self.last_call_signature = None
-        # (name, argument signature) -> [result hash, times in a row it gave
-        # it] for every call this turn (agent._same_answer_again).
-        self.turn_answers = {}
         # (file, old text, new text) of each edit made this turn (agent._already_edited).
         self.turn_edits = []
         # This turn's undo record (src/undo.py), made with its first file change.
         self.turn_undo = None
         self.turn_tool_names = []
         # Follow-through nudges given this turn (agent._follow_through).
-        self.turn_follow_ups = 0
-        self.follow_up_at = 0
-        self.gave_up_nudged = False
-        self.whole_checked = False
         # The plan tool's checklist (agent.update_plan), for this turn only.
         self.turn_plan = []
 

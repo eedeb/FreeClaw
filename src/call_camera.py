@@ -183,10 +183,10 @@ def install(app, agent, logged_in, current_user, log=None):
     agent._fc_call_camera = True
     log = log or (lambda m: None)
     build = getattr(agent, "build_file_tools", None)
-    run_tool = getattr(agent, "_run_tool", None)
+    run_tool = getattr(agent, "TOOL_HANDLERS", None)
     create = getattr(agent, "_create_completion", None)
     groups = getattr(agent, "_jev_tool_groups", None)
-    missing = [n for n, f in (("agent.build_file_tools", build), ("agent._run_tool", run_tool),
+    missing = [n for n, f in (("agent.build_file_tools", build), ("agent.TOOL_HANDLERS", run_tool),
                               ("agent._create_completion", create)) if f is None]
     if missing:
         return missing
@@ -230,10 +230,7 @@ def install(app, agent, logged_in, current_user, log=None):
         except (TypeError, ValueError):
             return got
 
-    @functools.wraps(run_tool)
-    def _run_tool(command_name, args_dict, *a, **kw):
-        if command_name != NAME:
-            return run_tool(command_name, args_dict, *a, **kw)
+    def handler(args_dict, _builtin):
         who = user()
         if not calling() or not who:
             return "No picture taken: take_picture works only on a video call."
@@ -245,7 +242,7 @@ def install(app, agent, logged_in, current_user, log=None):
         return run(who, sees)
 
     agent.build_file_tools = build_file_tools
-    agent._run_tool = _run_tool
+    agent.TOOL_HANDLERS[NAME] = handler
     agent._create_completion = _create_completion
     if groups is not None:
         agent._jev_tool_groups = _jev_tool_groups

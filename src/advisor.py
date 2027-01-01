@@ -19,16 +19,11 @@ It is called:
     can be busy, fail at nothing and never go to the thing asked about. With no Jev,
     the third failure or STEP_TRIGGER calls is enough, as it was.
     The advice rides on the tool result the agent reads next.
-  * **after the reply** (`after_reply()`): when the reply check (src/jev.py
-    follow_through) says a reviewer would likely find a problem or that the
-    reply comes back without what was asked (then with a question of its own,
-    GIVE_UP_PROMPT: what's left to try?), or, with no Jev, when the turn had
-    trouble the advisor didn't already see. Advice that
-    needs acting on comes back as a note and the turn carries on, the way a
-    follow-through nudge does.
-  * **when the agent asks** (the ask_advisor tool), once a turn.
+  * **after a reply that gives up** (`after_reply()`): what's left to try
+    (GIVE_UP_PROMPT)? Advice comes back as a note and the turn carries on.
+    Finished work is the last look's (src/last_look.py).
   * **for a memory check-up** (`checkup_due()` / `checkup()`): at most once a
-    day, on a day context.md changed, it reads the whole file and lists
+    week, when context.md has changed, it reads the whole file and lists
     duplicates, contradictions and stale notes. The list reaches the agent as
     a background turn of its own (like a sub-agent's result), so the cleanup
     happens with the agent's own edit_file.
@@ -60,7 +55,6 @@ MODEL_ENV = "FC_ADVISOR_MODEL"
 # On a request's kwargs: this call is the advisor's. _prepare_kwargs swaps in
 # the advisor's model and drops the key before anything goes over the wire.
 ADVISOR_KEY = "_fc_advisor"
-TOOL_NAME = "ask_advisor"
 
 TURN_MAX = 1            # advisor calls a turn
 LOOP_EXTRA = 1          # one more when the trouble was a loop
@@ -74,7 +68,7 @@ ASTRAY = ("it has been looking in places that might mention the answer, and hasn
           "request is about. Name that thing and the quickest way to look at it or ask it from where the agent is now, "
           "what it is and what it says before anything else. A narrower or wider search is the same thing again, so it "
           "isn't a fix. If what they want can't be had from there, the agent should say so, and where it would be")
-CHECKUP_EVERY = 20 * 3600
+CHECKUP_EVERY = 7 * 24 * 3600 - 4 * 3600    # weekly: 267 of 274 daily ones found nothing (December 2026)
 STATE_FILE = ".advisor.json"
 
 REQUEST_CLIP = 1500
@@ -223,18 +217,6 @@ TOOLS = [
 ]
 
 
-def ask_tool():
-    """The agent's own way in."""
-    return {"type": "function", "function": {
-        "name": TOOL_NAME,
-        "description": ("Asks the advisor, a stronger model, to check your work so far this turn and "
-                        "suggest a fix. Once a turn. For when you're stuck, a tool keeps failing, or "
-                        "you're unsure the result is right; not for routine work."),
-        "parameters": {"type": "object", "properties": {
-            "question": {"type": "string", "description": "What you want checked or are stuck on"}},
-            "required": ["question"]}}}
-
-
 # ── failure signals ─────────────────────────────────────────
 
 # A tool result that says the step failed. Generic signals only, never a
@@ -259,7 +241,7 @@ def _turn(sess):
     held = getattr(sess, "_advisor_turn", None)
     if held is None or held[0] is not record:
         held = (record, {"calls": 0, "fails": 0, "loop": False, "steps": 0, "held": 0,
-                         "trouble_seen": False, "moving": False, "results": []})
+                         "moving": False, "results": []})
         sess._advisor_turn = held
     return held[1]
 
@@ -295,23 +277,22 @@ def holds_reply(sess, user, reply_check):
     sees it, so a reply the advisor sends back is never on screen above the one
     that replaces it. Only where a look is likely enough to be worth not
     seeing it written: after tool use, with a look left this turn. `reply_check`
-    is whether Jev reads replies here; without it only trouble brings one."""
+    is whether Jev reads replies here: without it nothing says one gives up."""
     if not can_call(sess, user) or not _turn(sess)["steps"] or spoken(sess):
         return False
-    return bool(reply_check or had_trouble(sess))
+    return bool(reply_check)
 
 
 def note_tool(sess, name, result, held_back=None):
     """Count one tool result toward the turn's trouble. Returns the trouble
     to call the advisor for, or None. `held_back` is why the repeat guard held
-    the call back, if it did: the same call again ("identical_repeat") is a
-    loop at once; a run of one tool is common in honest work (three files read
-    in a row), so it's a loop the second time this turn."""
+    the call back, if it did: the same call over and over ("same_call") is a
+    loop at once; anything else, the second time this turn."""
     state = _turn(sess)
     state["steps"] += 1
     if held_back:
         state["held"] += 1
-        if held_back == "identical_repeat" or state["held"] >= 2:
+        if held_back == "same_call" or state["held"] >= 2:
             if state["loop"]:
                 return None
             state["loop"], state["moving"] = True, False
@@ -319,7 +300,7 @@ def note_tool(sess, name, result, held_back=None):
         return None
     import src.jev as jev
     judged = jev.enabled()               # mid_turn asks it, so these may come round again
-    if name != TOOL_NAME and failed(result):
+    if failed(result):
         state["fails"] += 1
         if state["fails"] == FAIL_TRIGGER or (judged and state["fails"] > FAIL_TRIGGER):
             return f"{state['fails']} tool steps failed this turn"
@@ -336,12 +317,6 @@ def note_tool(sess, name, result, held_back=None):
         state["looked"] = now
         return LOOK
     return None
-
-
-def had_trouble(sess):
-    state = _turn(sess)
-    return (state["loop"] or state["fails"] >= FAIL_TRIGGER or state["steps"] >= STEP_TRIGGER) \
-        and not state["trouble_seen"] and not state["moving"]
 
 
 # ── the digest ──────────────────────────────────────────────
@@ -375,7 +350,7 @@ def _agent_tools(sess):
         except (IndexError, TypeError):
             pass
     return [(t, loadable) for t, loadable in out
-            if isinstance(t, dict) and _tool_fn(t).get("name") not in (TOOL_NAME, "load_tools")]
+            if isinstance(t, dict) and _tool_fn(t).get("name") != "load_tools"]
 
 
 def _tool_fn(t):
@@ -611,8 +586,6 @@ def _review(sess, user, kind, messages, reply=None, trouble=None, question=None,
     of the agent's tools sent; it is longer than the rest of the digest."""
     state = _turn(sess)
     state["calls"] += 1
-    if trouble:
-        state["trouble_seen"] = True
     shown = pictures(messages)
     out = call(user, kind, digest(messages, reply=reply, trouble=trouble, question=question,
                                   tools=tool_lines(sess, clip) if stuck else None, latest=latest), system=system,
@@ -660,29 +633,11 @@ def mid_turn(sess, user, messages, trouble, latest=None):
     return out
 
 
-def ask(sess, user, messages, question):
-    """The ask_advisor tool's result."""
-    if not enabled():
-        return "The advisor isn't on here."
-    if not can_call(sess, user):
-        try:
-            if not allowed(user):
-                return "The advisor is off for this account right now. Carry on without it."
-        except Exception:                                # noqa: BLE001
-            pass
-        return "The advisor has already been asked this turn. Carry on with what it said."
-    out = _review(sess, user, "asked", messages, question=question, stuck=True)
-    if not out:
-        return "The advisor couldn't answer just now. Carry on without it."
-    if out["verdict"] == "fine":
-        return "The advisor looked and sees nothing wrong" + (f": {out['advice']}" if out["advice"] else ".")
-    return "The advisor says:\n" + out["advice"]
-
-
 def after_reply(sess, user, messages, reply, follow):
-    """After the reply: the advisor's verdict when it should look, else None.
-    `follow` is the reply check's verdict (src/jev.py), which may carry
-    "advisor", Jev's estimate that a reviewer would find a problem."""
+    """After a reply that gives up: whether anything is left to try, else None.
+    `follow` is the reply check's verdict (src/jev.py). Work that was finished
+    is the last look's (src/last_look.py); two models going over the same
+    answer sent it back twice as often as either had reason to."""
     if not can_call(sess, user):
         return None
     import src.agent as agent
@@ -691,29 +646,7 @@ def after_reply(sess, user, messages, reply, follow):
     if gave_up(follow) and not agent._was_refused(sess.messages):
         return _review(sess, user, "reply", messages, reply=reply, stuck=True, system=GIVE_UP_PROMPT,
                        clip=TOOL_NAME_CLIP)
-    # It has just gone back over everything itself (agent._whole_check), with
-    # all of it in view; the digest shows the start of each step. On eight
-    # such replies (2026-12-29) a look here cost 18-54 credits, often as much
-    # as the job: three passed, and two were sent after a mistake that wasn't
-    # there. A loop or failing steps still bring one.
-    if _turn(sess).get("went_over") and not (_turn(sess)["loop"] or _turn(sess)["fails"] >= FAIL_TRIGGER):
-        return None
-    why = None
-    if follow and follow.get("advisor"):
-        why = "the reply check flagged this turn for review"
-    elif had_trouble(sess):
-        why = "this turn had trouble: " + ", ".join(
-            w for w, on in (("a loop was held back", _turn(sess)["loop"]),
-                            ("tool steps failed", _turn(sess)["fails"] >= FAIL_TRIGGER),
-                            ("many tool calls", _turn(sess)["steps"] >= STEP_TRIGGER)) if on)
-    if not why:
-        return None
-    return _review(sess, user, "reply", messages, reply=reply, trouble=why)
-
-
-def went_over(sess):
-    """The agent was sent back over its own work this turn, without a look from here."""
-    _turn(sess)["went_over"] = True
+    return None
 
 
 def gave_up(follow):

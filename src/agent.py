@@ -11,7 +11,6 @@ import time
 from datetime import datetime, timedelta
 from urllib.parse import urlparse
 
-import models.run_model as Classy
 import httpx
 from dotenv import dotenv_values, load_dotenv
 from json_repair import repair_json
@@ -29,6 +28,7 @@ import src.fast_browser as fast_browser
 import src.jev as jev
 import src.last_look as last_look
 import src.one_at_a_time as one_at_a_time
+import src.repeat_guard as repeat_guard
 import src.mcp_catalog as mcp_catalog
 import src.mcp_client as mcp_client
 import src.native_tools as native_tools
@@ -41,7 +41,6 @@ import src.this_request as this_request
 import src.premium as premium
 import src.tool_universe as tool_universe
 import src.turn_tools as turn_tools
-import src.advisor_hide as advisor_hide
 import src.citation_marks as citation_marks
 import src.calc_tool as calc_tool
 import src.image_gen as image_gen
@@ -61,8 +60,6 @@ logger = get_logger(__name__)
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
-# Weights for the local Classy intent classifier.
-CLASSIFIER_PATH = BASE_DIR + "/../models/model.json"
 
 # Root that Flask's /static/<path:filename> route serves from. Each user
 # gets their own subfolder under here (set via set_static_dir), so links back
@@ -965,218 +962,11 @@ def _clear_turn_prefix():
     _sess().clear_turn_prefix()
 
 
-# ── consecutive tool-call throttle ───────────────────────────
-#
-# The agent loop ends only when the model stops asking for tools, so a model
-# that keeps asking runs forever. It isn't unaware it's repeating — a real run
-# enumerated its own previous sends each round and sent again anyway — so what
-# breaks the pattern isn't a reminder, it's a round where the tool does not run.
-#
-# The run counted is per *tool*, not tools in general. Working through a task
-# with several different tools is ordinary agent behaviour and is left alone;
-# reaching for the same one over and over is the runaway. So the same tool twice
-# in a row goes through and the third is refused:
-#     search, search, REFUSED, search, search, REFUSED, …
-# while a different tool resets the run and runs immediately:
-#     search, search, send, search, search  — nothing refused
-#
-# The refusal is a normal tool result, so the model reads it and chooses what to
-# do next: a different approach, or the same call again now that the count is
-# clear. Nothing is blocked permanently — the point is to interrupt a runaway
-# often enough that it has to re-decide, not to cap how much work a turn can do.
-#
-# One tool name is not one step for an MCP server, though. A server routinely
-# puts a whole surface behind a single function — a browser's click/type/read,
-# a dispatcher taking the real operation as an argument — so navigating a page
-# is three or four calls to the same name doing three or four different things,
-# and counting names alone refused the third one as a runaway. What separates
-# progress from a loop there is the *arguments*: a call that differs from the
-# last one is different work, and only an identical call is a repeat. So an MCP
-# tool is counted on its arguments and not on its name — a long chain through
-# one server is ordinary and runs as far as it needs to, while the same call
-# sent twice over is held on the third exactly like any other tool. There's no
-# cap on the chain itself: nothing about a tenth different call is wrong, and a
-# chain that does go wrong is in front of the user, who has the Stop button.
-#
-# The agent's own computer, its files and web search are counted the same way
-# (_counted_on_arguments): reading three files in a row is work, not a loop, and
-# searches have a limit of their own a turn. Every other builtin keeps the
-# name-only count.
-#
-# Kept on the Session and reset per turn, for the same reason the token tally
-# is: the recursion means a local wouldn't carry across tool hops.
-
-TOOL_CALL_RUN_LIMIT = 2
-
-# The file tools: counted on their arguments (_counted_on_arguments).
-_FILE_WORK_TOOLS = frozenset(("read_file", "list_files", "create_file", "edit_file",
-                              "delete_file", "get_image_description"))
-
-# The built-in browser's actions whose identical repeat is progress, not a
-# loop: scrolling on down a long page, a carousel's "next" at the same x,y,
-# Tab through a form. Each answers with a fresh screenshot, so the model sees
-# for itself whether it's getting anywhere.
-_REPEATABLE_TOOLS = frozenset(f"mcp_browser_{t}" for t in ("click", "scroll", "key", "back", "drag"))
-
-# The ones that only look. Asking again is how a page that changes by itself
-# is followed (a score being counted, results still coming in), so two in a
-# row aren't a loop: what they answered decides (_same_answer_again), and the
-# browser itself waits a moment before giving the same answer twice. It gets
-# one more go at that than other tools. A page that never stops changing is
-# still held, after LOOK_RUN_LIMIT in a row.
-_LOOK_TOOLS = frozenset(f"mcp_browser_{t}" for t in ("screenshot", "read_text", "find"))
-LOOK_RUN_LIMIT = 6
-LOOK_REPEAT_LIMIT = 3
-
-THROTTLE_NOTICE = (
-    "'{name}' was NOT run. You have called it {limit} times in a row{same} without answering the "
-    "user, so this call was held back automatically. That is about this one call, not the request: "
-    "if the request is done, answer the user now; if it isn't, carry on another way (a different "
-    "tool, other arguments, another source, a small program of your own). If repeating it really is "
-    "the only option, you may call it again on the next step."
-)
-
-# The two reasons a call is held, and the clause each puts in the notice.
-IDENTICAL_REPEAT = "identical_repeat"
-SAME_TOOL_RUN = "same_tool_run"
-_THROTTLE_CLAUSE = {IDENTICAL_REPEAT: " with the same arguments", SAME_TOOL_RUN: ""}
-
+# A call that keeps giving the same answer is held, and a few tools have a most
+# for one turn: src/repeat_guard.py, the one guard. Its counts are per turn.
 
 def _reset_tool_run():
     _sess().reset_tool_run()
-
-
-def _call_signature(args_dict):
-    """A stable fingerprint of one call's arguments, for telling a repeat from
-    a different operation on the same tool.
-
-    Hashed rather than kept whole: MCP arguments run to whole file bodies and
-    page snapshots, and this is held on the Session for the length of a turn.
-    Sorted keys so the same arguments in a different order still match, and
-    `default=str` so an unserializable value degrades to a comparison that
-    still works instead of raising in the middle of the tool loop."""
-    try:
-        canonical = json.dumps(args_dict or {}, sort_keys=True, default=str)
-    except Exception:
-        canonical = repr(args_dict)
-    return hashlib.sha1(canonical.encode("utf-8", "replace")).hexdigest()
-
-
-def _identical_limit(name):
-    """How many identical calls in a row go through before one is held."""
-    return LOOK_RUN_LIMIT if name in _LOOK_TOOLS else TOOL_CALL_RUN_LIMIT
-
-
-def _counted_on_arguments(name):
-    """Whether only an identical call is a repeat of `name`. True for an MCP
-    tool (see above), for the agent's own computer and files, where reading
-    three files or running three commands in a row is ordinary work, and for
-    web search, which has its own limit a turn (WEB_SEARCH_TURN_LIMIT): held
-    on the name, the third search in a row never ran."""
-    return (name.startswith(_MCP_TOOL_PREFIX) or name in native_tools.NATIVE
-            or name in _FILE_WORK_TOOLS or name in _WEB_SEARCH_NAMES)
-
-
-def _throttle_tool_call(name, args_dict=None):
-    """Why this call should be held back instead of run — IDENTICAL_REPEAT or
-    SAME_TOOL_RUN — or None to let it through. The caller quotes the reason
-    back in the notice, so the model is told which count it hit.
-
-    A different tool from the last one always runs and starts a fresh run, so
-    varied work is never throttled. A held-back call resets both counts, so the
-    same tool is free to go again on the next step if there really is no
-    alternative."""
-    sess = _sess()
-    signature = _call_signature(args_dict)
-    if name != sess.last_tool_name:
-        sess.last_tool_name = name
-        sess.last_call_signature = signature
-        sess.consecutive_tool_calls = 1
-        sess.identical_tool_calls = 1
-        return None
-    # Same name as last time — which for an MCP tool says nothing about whether
-    # the model is progressing, so only the arguments are counted there.
-    identical = signature == sess.last_call_signature
-    if (identical and name not in _REPEATABLE_TOOLS
-            and sess.identical_tool_calls >= _identical_limit(name)):
-        held = IDENTICAL_REPEAT
-    elif (not _counted_on_arguments(name) and name != LOAD_TOOLS_NAME
-            and sess.consecutive_tool_calls >= TOOL_CALL_RUN_LIMIT):
-        held = SAME_TOOL_RUN
-    else:
-        held = None
-    sess.last_call_signature = signature
-    if held:
-        sess.consecutive_tool_calls = 0
-        sess.identical_tool_calls = 0
-        return held
-    sess.consecutive_tool_calls += 1
-    sess.identical_tool_calls = sess.identical_tool_calls + 1 if identical else 1
-    return None
-
-
-# ── the same answer again ────────────────────────────────────
-#
-# The run above only sees calls in a row. A model that checks the same thing
-# between other steps never trips it: after a push on 2026-11-21 one ran the
-# same `git ls-remote` eight times among fetches, statuses and `echo check`,
-# each answering exactly as the last. So across the whole turn: a call made
-# with the same arguments that has given the same result TURN_REPEAT_LIMIT
-# times running isn't run again; the model gets that result back, marked as
-# such. Something that changes (a job's output, a page) gives a different
-# result and is never held. Browser steps whose repeat is progress, and job
-# polling, are left alone.
-
-TURN_REPEAT_LIMIT = 2
-TURN_REPEAT_SHOWN = 1500
-REPEAT_NOTICE = (
-    "'{name}' was NOT run: the same call has already given the same result {n} times this turn, "
-    "so it would again. That result:\n{result}")
-
-
-def _repeat_exempt(name):
-    return name in _REPEATABLE_TOOLS or name.endswith("check_job")
-
-
-def _repeat_limit(name):
-    """How many times running a call may give the same result this turn."""
-    return LOOK_REPEAT_LIMIT if name in _LOOK_TOOLS else TURN_REPEAT_LIMIT
-
-
-def _same_answer_again(name, args_dict):
-    """The notice for a call that has already answered the same way
-    _repeat_limit times this turn, or None to run it."""
-    if _repeat_exempt(name):
-        return None
-    seen = (getattr(_sess(), "turn_answers", None) or {}).get((name, _call_signature(args_dict)))
-    if not seen or seen[1] < _repeat_limit(name):
-        return None
-    return REPEAT_NOTICE.format(name=name, n=seen[1], result=seen[2][:TURN_REPEAT_SHOWN])
-
-
-def _answer_digest(result):
-    """What makes two results the same: the text and any images with it. A
-    browser screenshot's text is only the page's title and address, the same
-    however much the page itself has changed."""
-    # Without the words that come with a page: they're left out the second time
-    # in a row (browser_server._new_words), and the picture says the same.
-    digest = hashlib.sha1(str(result).split("\n\nText in view:\n", 1)[0].encode("utf-8", "replace"))
-    for image in getattr(result, "images", None) or ():
-        digest.update(b"\0" + str(image).encode("utf-8", "replace"))
-    return digest.hexdigest()
-
-
-def _note_answer(name, args_dict, result):
-    sess = _sess()
-    if not hasattr(sess, "turn_answers") or sess.turn_answers is None:
-        sess.turn_answers = {}
-    key = (name, _call_signature(args_dict))
-    digest = _answer_digest(result)
-    seen = sess.turn_answers.get(key)
-    if seen and seen[0] == digest:
-        seen[1] += 1
-    else:
-        sess.turn_answers[key] = [digest, 1, str(result)]
 
 
 # ── undo ─────────────────────────────────────────────────────
@@ -1216,6 +1006,10 @@ def _undo_paths(command_name, args_dict):
 # The first time a turn's Developer tools touch a project, its AGENTS.md (or
 # CLAUDE.md) comes with the result, once per conversation, in the form the
 # models are trained to follow (dev_map.instructions_block).
+
+_FILE_WORK_TOOLS = frozenset(("read_file", "list_files", "create_file", "edit_file",
+                              "delete_file", "get_image_description"))
+
 
 def _agents_md_for(command_name, args_dict, result):
     """The instructions block to add to this result, or ""."""
@@ -2792,6 +2586,8 @@ def reset(tts=False, refresh=True, subagent=False):
     _VOLATILE_HEADER) so the bulk of it can be cached by the provider."""
     sess = _sess()
     _archive_conversation(sess)
+    if not subagent and not getattr(sess, "depth", 0):
+        tool_universe.forget(sess)
     sess.tts = tts
     # The fresh snapshot below lists every section, so the running tally of
     # ones added mid-conversation starts over with it.
@@ -3102,7 +2898,7 @@ def build_context_tools():
                 }
             }
         }
-    ] + [PLAN_TOOL] + ([advisor.ask_tool()] if advisor.enabled() else [])
+    ] + [PLAN_TOOL]
 
 
 def build_file_tools():
@@ -3271,13 +3067,9 @@ def build_time_tools():
 # budget, or a model alternating the two spellings would get twice the searches.
 _WEB_SEARCH_NAMES = ("web_search", "search")
 
-# How many searches one turn gets. The description below has always named a
-# number and nothing ever counted, so the cap was advice the model could take
-# or leave — and the consecutive-call throttle is no backstop, because it counts
-# something different (the same tool twice *in a row*, reset by any other tool),
-# which a search/other/search sequence walks straight through. Interpolated into
-# the description rather than written there twice, so the two can't drift.
-WEB_SEARCH_TURN_LIMIT = 8
+# How many searches one turn gets (src/repeat_guard.py holds the next), put into
+# the description so the two can't drift.
+WEB_SEARCH_TURN_LIMIT = repeat_guard.MOST["web_search"][0]
 
 
 def build_search_tools():
@@ -4037,7 +3829,7 @@ _PROTECTED_FILES = {
 # list_files shows what's under a folder a few levels down, not just the folder
 # itself. One level at a time, a file three folders deep took four calls in a
 # row to the same tool, and the third is the one the repeat guard holds back
-# (TOOL_CALL_RUN_LIMIT) — so an agent looking for a video it had made found
+# (then: three in a row) — so an agent looking for a video it had made found
 # projects/, then drafts/, was stopped, and told the person the file wasn't
 # there (2026-11-12). Folders open breadth-first while LIST_NESTED_LINES lasts,
 # whole or not at all; one that doesn't fit, or sits LIST_DEPTH levels down,
@@ -4761,7 +4553,26 @@ def _code_file_call(command_name, args_dict, filename):
     return None if dev_server.NO_WORKSPACE in str(out)[:200] else out
 
 
+# Tools that live in files of their own (calculate, generate_image, a host's),
+# by name: fn(args, builtin), where builtin(args) is this file's own tool of
+# that name. One table, so a call goes to the one function it is for; each used
+# to be a wrapper every other tool call went through too.
+TOOL_HANDLERS = {}
+
+
 def _run_tool(command_name, args_dict, bash_approved=False):
+    """Run one tool call: its handler in TOOL_HANDLERS, or the one here."""
+    # Recorded before dispatch, not after: a tool that raises still ran, and
+    # "did this turn consult a source" is a question about what was attempted.
+    _sess().note_tool_used(command_name)
+    handler = TOOL_HANDLERS.get(command_name)
+    if handler:
+        args = args_dict if isinstance(args_dict, dict) else {}
+        return handler(args, lambda a: _run_builtin(command_name, a, bash_approved))
+    return _run_builtin(command_name, args_dict, bash_approved)
+
+
+def _run_builtin(command_name, args_dict, bash_approved=False):
     """Execute a single tool call and return its result as a string.
 
     Pure dispatch: appending the tool-response message and making the
@@ -4781,9 +4592,6 @@ def _run_tool(command_name, args_dict, bash_approved=False):
     # straddle two folders if the Session were repointed mid-call.
     sess = _sess()
     static_dir = sess.static_dir
-    # Recorded before dispatch, not after: a tool that raises still ran, and
-    # "did this turn consult a source" is a question about what was attempted.
-    sess.note_tool_used(command_name)
     parameter = (args_dict.get('query') or args_dict.get('site') or args_dict.get('url')
                  or args_dict.get('command') or args_dict.get('filename')
                  or args_dict.get('header') or args_dict.get('key')
@@ -4794,17 +4602,6 @@ def _run_tool(command_name, args_dict, bash_approved=False):
     # verb the model reached for when it meant search_context; still accepted
     # so a conversation saved before the rename can be resumed.
     if command_name in _WEB_SEARCH_NAMES:
-        # note_tool_used() above has already counted this call, so a count past
-        # the limit means this is the one over it. Refused as a normal tool
-        # result, like the throttle's: the model reads it and decides what to
-        # do, rather than the turn failing.
-        if sum(1 for n in sess.turn_tool_names
-               if n in _WEB_SEARCH_NAMES) > WEB_SEARCH_TURN_LIMIT:
-            return (f"'{command_name}' was NOT run: this turn has already used its "
-                    f"{WEB_SEARCH_TURN_LIMIT} searches. If the answer isn't in what you found, open "
-                    f"the likeliest pages yourself, with the browser or run; if that can't find it "
-                    f"either, say so plainly — don't fill the gap from your weights, "
-                    f"and don't name a source you didn't open.")
         site = args_dict.get('site')
         if site:
             return scraper.get_result(parameter + ' - ' + site)
@@ -4878,10 +4675,6 @@ def _run_tool(command_name, args_dict, bash_approved=False):
 
     if command_name == PLAN_TOOL_NAME:
         return _update_plan(sess, args_dict.get("plan") or args_dict.get("steps"))
-
-    if command_name == advisor.TOOL_NAME:
-        return advisor.ask(sess, _tools_user(), sess.messages,
-                           str(args_dict.get('question') or '').strip())
 
     if command_name == 'add_context':
         entry = (args_dict.get('string') or '').strip()
@@ -5405,82 +5198,22 @@ def _run_tool(command_name, args_dict, bash_approved=False):
 # exchanges of what was said whatever its tag, which is what "it remembers
 # what I said a minute ago" actually requires. Each lean message is clipped
 # (LEAN_MESSAGE_CHAR_LIMIT), so the reach costs a bounded amount.
-_TAG_SETTINGS = {
-    #             full lean  temp  tools           threshold
-    # permissive — settings >= the (7, 20, 0.4, 'all') fallback; a gate can
-    # only cost you trimming here, never protect anything.
-    'Followup':  (12, 24, 0.4, 'all',         0.0),
-    'Code':      ( 9, 20, 0.2, 'all',         0.0),
-    'Reason':    ( 7, 20, 0.2, 'all',         0.0),
-    'Compose':   ( 7, 20, 1.0, 'all',         0.0),
-    'Imagine':   ( 7, 16, 1.0, 'all',         0.0),
+#
+# How a message goes out when Jev doesn't route it (no key, or no answer): every
+# tool, and this much of the conversation. (messages in full, in words only,
+# temperature.) A local classifier used to sort messages into eleven kinds here,
+# each with its own reach and tools; a wrong guess cost the turn the tool it needed.
+PLAIN_TAG = "Chat"
+_PLAIN_SETTINGS = (7, 20, 0.4)
 
-    # restrictive — measured at 90% precision on the 658-message held-out block
-    'Smalltalk': ( 4, 16, 1.0, 'file',        0.63),
-    'System':    ( 5, 12, 0.2, 'all',         0.57),
-    # The one tag kept short: a Control turn is "stop", "reset", "switch
-    # model" — it acts on the instruction in front of it, and older
-    # conversation is not evidence about what to do, only something to be
-    # misread as a second instruction.
-    'Control':   ( 2,  4, 0.2, 'file',        0.47),
-    'Websearch': ( 5, 16, 0.4, 'search+mcp',  0.41),
-    'Memory':    ( 5, 20, 0.3, 'file+mcp',    0.32),
-    'Files':     ( 7, 16, 0.4, 'file+mcp',    0.27),
-}
-_DEFAULT_TAG_SETTINGS = (7, 20, 0.4, 'all', 0.0)  # any tag not listed, and any
-# listed tag whose classifier score fell below its threshold above.
-
-# A fired ping. Never classified: the text is the model's own note to itself,
-# written days ago, and the classifier reading "Remind them to check the
-# weather" as Smalltalk would hand the turn a toolset with no search in it — a
-# reminder that silently can't do what it was set up to do. Routed by Jev when
-# there's a key (the note says what it needs as plainly as a typed message
-# does, and a task that fires every day pays for every tool description on
-# every step of every run); otherwise every tool, the default reach. Cold
-# either way, because a ping is nearly always a factual errand.
+# A fired ping: routed by Jev when there's a key, as a typed message is, else
+# as above. Cold either way: it is nearly always a factual errand.
 PING_TAG = "Ping"
-_PING_SETTINGS = (7, 20, 0.3, 'all', 0.0)
+_PING_SETTINGS = (7, 20, 0.3)
 
 # How a fired ping's message begins — main.py builds it, agent_stream
 # recognises it, and the system prompt tells the model what it means.
 PING_PREFIX = "PING"
-
-
-# What each trimmed mode leaves out, named the way the model would ask for it.
-#
-# The tag is picked from the user's message alone, so a turn can lose the very
-# tool it needed — and its system prompt still tells it to search before
-# answering anything that moves. The failure that produces isn't a refusal: the
-# model reaches for a tool that isn't in its list, finds nothing, and answers
-# from stale weights in the confident register a search would have earned.
-# That's the same hole 'file+mcp' was widened to close for Memory; this closes
-# it for the modes that stay trimmed, by saying plainly what is missing.
-#
-# Rendered into the volatile tail, below _VOLATILE_HEADER, so the cached prefix
-# is untouched and the next turn's _refresh_volatile() drops it automatically.
-_WITHHELD_BY_MODE = {
-    'none':       "every tool — answer from this conversation alone",
-    'file':       "web search, the shell, and your MCP servers",
-    'file+mcp':   "the shell",
-    'search':     "your files, the shell, and your MCP servers",
-    'search+mcp': "your files and the shell",
-}
-
-
-def _withheld_tools_note(tool_mode):
-    """This turn's missing-capability line for the volatile tail, or "" for
-    'all', which withholds nothing.
-
-    Returned rather than appended to the system message: it goes on the
-    Session's turn_notes, which _volatile_tail re-renders on every request of
-    the turn. Appending it directly — what this used to do — lasted exactly
-    one request, because every tool continuation rebuilds the tail from
-    scratch at the top of agent_stream."""
-    what = _WITHHELD_BY_MODE.get(tool_mode)
-    if not what:
-        return ""
-    return (f"\nNot available this turn: {what}. If you need one, say so rather "
-            f"than answering from stale weights.")
 
 
 def _apply_depth_limit(turn_tools, sess):
@@ -5539,7 +5272,7 @@ def _window_start(messages, recent):
 # results taken out. The model still knows what was said that far back, without
 # re-reading the pages it scraped to say it.
 #
-# How far each half reaches is per-tag, in _TAG_SETTINGS — the two are separate
+# How far each half reaches is per-tag, in _PLAIN_SETTINGS — the two are separate
 # numbers there rather than one scaled from the other, because they are bought
 # for different reasons. See the comment above that table.
 
@@ -5560,7 +5293,7 @@ LEAN_MESSAGE_CHAR_LIMIT = 1200
 _LEAN_CLIP_NOTE = " … [trimmed — search_history has the full text]"
 
 # Total characters the lean half may carry, whatever its message count says:
-# ~8k characters is ~2k tokens. The count in _TAG_SETTINGS is the reach; this
+# ~8k characters is ~2k tokens. The count in _PLAIN_SETTINGS is the reach; this
 # is what stops a run of long messages turning that reach into a bill.
 LEAN_CHAR_BUDGET = 8000
 
@@ -5605,7 +5338,7 @@ def _lean_window_start(messages, full_start, lean):
     early at LEAN_CHAR_BUDGET, and never past the system message.
 
     Measured from `full_start` rather than from the end of the conversation, so
-    the two settings in _TAG_SETTINGS add up to the tag's total reach and the
+    the two settings in _PLAIN_SETTINGS add up to the tag's total reach and the
     cheap half doesn't quietly shrink when _window_start widens the expensive
     one to keep a tool call whole.
 
@@ -5874,7 +5607,7 @@ def _append_tool_response(call_id, name, content):
 # ── Jev routing ──────────────────────────────────────────────
 #
 # With a Jev key set (Settings → Jev, src/jev.py), a typed message is routed by
-# Jev instead of the Classy tag table above: it picks each tool, each earlier
+# Jev picks each tool, each earlier
 # message and each memory section this one turn is sent, and the temperature.
 # Everything here builds what Jev is shown and applies what it answers; when it
 # doesn't answer, agent_stream routes the old way and none of this runs.
@@ -5891,7 +5624,7 @@ _JEV_BUILTIN_GROUPS = (
 # Sent on every routed turn, never put to Jev. add_context because the prompt
 # tells the model to save what it learns on every turn, whatever the turn is
 # about; get_time for the reason build_time_tools() gives.
-_JEV_ALWAYS = ("add_context", "get_time", PLAN_TOOL_NAME, advisor.TOOL_NAME)
+_JEV_ALWAYS = ("add_context", "get_time", PLAN_TOOL_NAME)
 
 # Keep the previous exchange whatever Jev says. Off: Jev is asked about it
 # like any other message, and reliably keeps it when the request leans on it.
@@ -6260,7 +5993,8 @@ def _tool_universe(sess):
     tools = _apply_depth_limit(list(tools_for(_tools_user())), sess) or []
     if jev.enabled():
         tools.append(_load_tools_tool(None))
-    return tools
+    held = _rare_held(sess)
+    return tool_universe.narrow(sess, [t for t in tools if _tool_name(t) not in held])
 
 
 def _short_tool_name(t, gid):
@@ -6314,6 +6048,32 @@ def _turn_tool_picks(picked_names, groups, sess):
     return set(picked_names) | {_tool_name(t) for _gid, _short, ts in groups for t in ts}
 
 
+# Tools hardly ever called, left out of a conversation until it asks for one: every
+# tool in the list is one more to read past on every step. load_tools brings them,
+# for the rest of the conversation.
+RARE_TOOLS = frozenset({"mcp_browser_hover", "mcp_browser_drag", "mcp_browser_download", "find_definition",
+                        "mcp_mail_wait_for_reply"})
+RARE_GROUP = "more"
+
+
+def _rare_held(sess):
+    """The names held back from this conversation: none for a sub-agent, who has
+    nobody to ask, without Jev, or once they've been asked for."""
+    if getattr(sess, "depth", 0) or not jev.enabled() or tool_universe.rare_on(sess):
+        return frozenset()
+    return RARE_TOOLS
+
+
+def _hold_rare(tools, sess):
+    """`tools` for a turn Jev didn't route, the rare ones behind load_tools."""
+    held = _rare_held(sess)
+    rare = [t for t in tools if _tool_name(t) in held]
+    if not rare:
+        return tools
+    sess.turn_withheld = {RARE_GROUP: ("rarely used tools", rare)}
+    return [t for t in tools if _tool_name(t) not in held] + [_load_tools_tool(sess.turn_withheld)]
+
+
 def _jev_turn_tools(groups, picked_names, sess):
     """The routed turn's tool list, recording on the Session which groups it
     withheld whole (loadable with load_tools) and which tools it trimmed from
@@ -6322,6 +6082,9 @@ def _jev_turn_tools(groups, picked_names, sess):
                   if _tool_name(t) in _JEV_ALWAYS]
     sess.turn_withheld = {}
     sess.turn_trimmed = {}
+    held = _rare_held(sess)
+    rare = [t for _gid, _short, ts in groups for t in ts if _tool_name(t) in held]
+    groups = [(gid, short, [t for t in ts if _tool_name(t) not in held]) for gid, short, ts in groups]
     for gid, short, ts in groups:
         if gid == native_tools.GROUP:
             # On every turn: what the agent falls back on when nothing else fits.
@@ -6335,6 +6098,8 @@ def _jev_turn_tools(groups, picked_names, sess):
             sess.turn_trimmed[gid] = rest
         elif rest:
             sess.turn_withheld[gid] = (short, rest)
+    if rare:
+        sess.turn_withheld[RARE_GROUP] = ("rarely used tools", rare)
     if sess.turn_withheld:
         turn_tools.append(_load_tools_tool(sess.turn_withheld))
     return turn_tools
@@ -6404,6 +6169,7 @@ def _jev_route_details(route, groups, messages, full_start, picked, eco_messages
         "memory": {"always": [h for h in _CTX_ALWAYS if _norm_header(h) in present],
                    "opened": opened},
         "chars": sizes,
+        **tool_universe.shown(sess),
     }
 
 
@@ -6442,6 +6208,9 @@ def _load_tools(args_dict):
                  if _tool_name(t) != LOAD_TOOLS_NAME]
     for g in got:
         tools_now += sess.turn_withheld.pop(g)[1]
+    if RARE_GROUP in got:
+        tool_universe.rare_for_good(sess)
+    tool_universe.join(sess, got, "load_tools added")
     if sess.turn_withheld:
         tools_now.append(_load_tools_tool(sess.turn_withheld))
     if sess.turn_prefix:
@@ -6456,159 +6225,67 @@ def _load_tools(args_dict):
     return "Loaded: " + ", ".join(got) + ". Their tools are available from your next step."
 
 
-def _jev_route(user_input, sess):
-    """Route a typed message with Jev: (route, groups, sections), or None to
-    route it the old way."""
+def _jev_route(user_input, sess, chat=False):
+    """Route a message with Jev: (route, groups, sections), or None to send it
+    with every tool. `chat`: the person typed it, so it also decides which
+    servers the conversation carries (src/tool_universe.py), from the same answers."""
     if not jev.enabled():
         return None
     try:
         groups, servers = _jev_tool_groups(_tools_user())
+        choosing = chat and tool_universe.choosing(sess)
+        servers = tool_universe.host.servers(_tools_user(), servers, choosing)
         routed_memory = _CTX_ROUTED in (sess.messages[0].get("content") or "")
         sections = _jev_sections() if routed_memory else []
         route = jev.route(user_input, sess.messages, len(sess.messages),
                           _jev_tool_choices(groups), sections, servers)
+        if choosing:
+            try:
+                tool_universe.settle(sess, route)
+            except Exception:                            # noqa: BLE001: nothing narrowed when unsure
+                logger.exception("Couldn't record which servers this conversation carries")
     except Exception:
-        logger.exception("Jev routing failed; falling back to the classifier")
+        logger.exception("Jev routing failed; sending every tool")
         return None
     if route is None:
         return None
     return route, groups, sections
 
 
-# ── follow-through ───────────────────────────────────────────
+# ── is it finished? ──────────────────────────────────────────
 #
-# With a Jev key, a finished reply gets one look before the turn ends: did it
-# stop with work it could still do itself (src/jev.py follow_through)? If Jev
-# is confident it did — and sees no sign it's waiting on the user or blocked —
-# the agent gets one gentle nudge and carries on in the same turn, everything
-# it has done still in view. It is a nudge, not an order: the message tells it
-# to say so and stop if it can't.
-#
-# A reply that gives up ("I can't") gets one of its own, when there's no advisor
-# (src/advisor.py) to look at it: is there a way it hasn't tried? Never after
-# the person or an approval said no.
-
-# Up to this many a turn. Another one only comes after work: a turn that has
-# called no tool since the last nudge has said what it can, and is left alone.
-FOLLOW_THROUGH_MAX = 3
-FOLLOW_THROUGH_NUDGE = (
-    "[Automatic follow-through check, not typed by the user] Before you finish: if part of "
-    "the request is still undone and you can do it with the tools you have, carry on now, "
-    "without redoing what's already done above. If it can't be done, or you need something "
-    "from the user, just say so in a sentence.")
-GAVE_UP_NUDGE = (
-    "[Automatic follow-through check, not typed by the user] Before you tell them it can't be done: "
-    "is there a different kind of way you haven't tried with the tools you have (another tool, another "
-    "source, a small program of your own)? If so, try it now, without redoing what's already done "
-    "above. If it needs something from them, isn't allowed, or shouldn't be done, leave it there and "
-    "say so in a sentence.")
+# A finished reply is read once by Jev (src/jev.py follow_through): did it stop
+# with work it could still do, does it give up, does it hand work over? What
+# that says decides who looks at it before it goes out: the last look
+# (src/last_look.py), which is the one check on finished work, or the advisor
+# (src/advisor.py) when the reply gives up. There used to be five checks here,
+# a nudge to carry on and a pass over "the whole set" among them, each sending
+# its own note; on 59 of 254 jobs with tools one of them sent the agent back
+# (Talon, December 2026). What they asked is part of the last look now.
 
 # Added when the reply asked them something: the check isn't their answer.
 NOT_A_YES = (" This is not an answer to what you asked them: don't send, buy, delete or change "
              "anything you were asking about.")
-
-# ── the whole of it ──
-#
-# "Which of my orders…", "every bill that…": the answer is only right if the
-# whole set was gone through, and the usual miss is quiet. The agent reads the
-# lists, opens the first few that look likely, and gives a total as if it had
-# opened them all. Neither Jev nor the advisor can see what was passed over
-# (they get each step's first line), but the agent can: it's in its own
-# history. So on a request like that it is asked, once a turn and before the
-# reply goes out, to go down the set again.
-WHOLE_THRESHOLD = 0.7
-WHOLE_MIN_STEPS = 2
-WHOLE_PREFIX = "[Automatic check, not typed by the user]"
-WHOLE_NOTE = (
-    "This request covers a whole set of things, so before the answer goes out, go down the set in what "
-    "you read above. Which entries could still change the answer that you only saw in a list, or passed "
-    "over? Open those now. Check each thing you're about to claim, and each one you ruled out, against "
-    "its own record and any rule or date that applies to it; before saying something is missing or never "
-    "happened, look in each place it could have been recorded. The same thing can be in two of them under "
-    "different names. Then answer. If something can't be checked, say which, and don't call the result "
-    "complete.")
-UNREAD_SHOWN = 4
 SENT_BACK_MAX = 3
 
 
-def _unread(messages):
-    """A line on this turn's results that came back with their middle cut out,
-    which the agent can't be expected to notice it never saw; "" for none."""
-    start = this_request.start_of_turn(messages)
-    calls = {c.get("id"): c.get("function") or {} for m in messages[start:] for c in m.get("tool_calls") or ()}
-    cut = []
-    for m in messages[start:]:
-        text = str(m.get("content") or "") if m.get("role") == "tool" else ""
-        found = _CUT_RE.search(text)
-        if found:
-            fn = calls.get(m.get("tool_call_id"), {})
-            cut.append(f"- {fn.get('name')}({jev.one_line(fn.get('arguments') or '', 160)}): {found.group(1)}")
-    if not cut:
-        return ""
-    return ("\n\nThese came back without their middle, so there are entries in them you have never seen. Unless you've "
-            "read that part since, read it now, a piece at a time:\n" + "\n".join(cut[-UNREAD_SHOWN:]))
-
-
-_CUT_RE = re.compile(r"\[… ([\d,]+ " + re.escape(dev_server.CUT_MARK) + r", [\d,]+ lines)")
-
-
-def _whole_check(sess, follow):
-    """The verdict (shaped like the advisor's) that sends a reply back over the
-    whole set it answers for, or None."""
-    if (not follow or getattr(sess, "whole_checked", False)
-            or float(follow.get("whole") or 0) < WHOLE_THRESHOLD
-            or follow.get("status") == "needs_user"
-            or len(sess.turn_tool_names) < WHOLE_MIN_STEPS
-            or advisor.spoken(sess) or _was_refused(sess.messages)):
-        return None
-    # Asked one question at a time, each was over the whole set already.
-    if one_at_a_time.split(sess):
-        return None
-    sess.whole_checked = True
-    advisor.went_over(sess)
-    return {"verdict": "fix", "kind": "whole", "advice": WHOLE_NOTE + _unread(sess.messages),
-            "shown": "Going back over the whole set before answering."}
-
-
 def _reply_verdict(sess, messages, reply, follow):
-    """The first look that sends the finished reply back, or None: over the
-    whole set, then at the work itself (src/last_look.py), then the advisor's.
-    A reply that gives up goes to the advisor first: whether anything is left
-    to try comes before whether what there is is right. After a no, neither
-    their work nor another way round is asked for. A reply is sent back
-    SENT_BACK_MAX times a turn at most, by all of them together."""
+    """What sends the finished reply back, or None: the last look at the work
+    (src/last_look.py). A reply that gives up goes to the advisor first:
+    whether anything is left to try comes before whether what there is is
+    right. After a no, neither their work nor another way round is asked for.
+    A reply is sent back SENT_BACK_MAX times a turn at most."""
     if sum(1 for m in messages[this_request.start_of_turn(messages):] if m.get("auto")
            and m.get("auto_kind") != one_at_a_time.KIND) >= SENT_BACK_MAX:
         return None
-
-    def looked():
-        return None if _was_refused(messages) else last_look.after_reply(sess, messages, reply, follow)
-
-    def advised():
-        return advisor.after_reply(sess, _tools_user(), messages, reply, follow)
-
-    looks = [lambda: _whole_check(sess, follow), looked, advised]
-    if advisor.gave_up(follow):
-        looks = [looks[0], advised, looked]
-    for look in looks:
-        verdict = look()
+    if advisor.gave_up(follow) and advisor.can_call(sess, _tools_user()):
+        verdict = advisor.after_reply(sess, _tools_user(), messages, reply, follow)
         if verdict and verdict["verdict"] == "fix":
             return verdict
         if cancellation.is_stopped():
-            break
-    return None
-
-
-def _look_before_nudge(sess, reply, follow):
-    """Whether a reply Jev calls unfinished gets its looks instead of the
-    nudge: it hands over work, and announces nothing it hasn't done. The looks
-    say what is missing, if anything is, and have the answer written once. The
-    nudge only asks, and a finished answer replied to it with "nothing remains
-    undone", which was then what the looks were at (2026-12-30)."""
-    return bool(follow and follow["nudge"] and follow.get("kind") != "gave_up"
-                and float(follow.get("promise") or 0) < jev.PROMISE_THRESHOLD
-                and float(follow.get("hands_over") or 0) >= last_look.HANDS_OVER
-                and last_look.due(sess, reply, follow) and not _was_refused(sess.messages))
+            return None
+        follow = {**follow, "gave_up": False}            # asked and answered: nothing left to try
+    return None if _was_refused(messages) else last_look.after_reply(sess, messages, reply, follow)
 
 
 def _asked_again(messages):
@@ -6663,74 +6340,8 @@ def _turn_actions(messages):
 _OFFER_OPENERS = ("want me to ", "do you want me to ", "would you like me to ",
                   "i can also ", "i could also ", "if you'd like, i can ",
                   "if you\u2019d like, i can ", "if you want, i can ")
-# Never held, whatever it opens with: a choice between things, and anything
-# that sends, spends or can't be undone. Those may be the question the person
-# has to answer (an approval), so they stay on screen and end the turn.
-_NOT_AN_OFFER = re.compile(
-    r"\bor\b|\b(buy|order|purchase|pay|checkout|check out|book|reserve|send|email|text|message|"
-    r"post|publish|delete|remove|cancel|submit|sign up|subscribe|transfer|call)\b")
 _SENTENCE_END = re.compile(r"[.!?\u2026]+[\"'\u201d)\]*]*\s+|\n\s*")
 _SENTENCE_LEAD = " \t*_>#-\"'\u201c"
-
-
-class _OfferHold:
-    """Holds a reply's closing offer back while the rest of it streams.
-
-    A reply that ends "…three more items are further down. Want me to scroll
-    and list them?" has stopped partway, and the follow-through check
-    (_follow_through) carries the turn on. Had the offer reached the screen,
-    the person would read a question and then watch it answered without them.
-    So a trailing run of offer sentences waits (a few words at the start of a
-    sentence, until they can't be an offer) and the check reads the reply
-    without it: carried on, the offer is dropped; finished, it is released."""
-
-    def __init__(self):
-        self.text = ""
-        self.sent = 0
-
-    @staticmethod
-    def _key(sentence):
-        return sentence.lstrip(_SENTENCE_LEAD).lower().replace("*", "").replace("_", " ")
-
-    @staticmethod
-    def _is_offer(key):
-        return key.startswith(_OFFER_OPENERS) and not _NOT_AN_OFFER.search(key)
-
-    def _hold_from(self):
-        text = self.text
-        base = max(0, len(text) - 2000)
-        starts = ([0] if base == 0 else []) + [base + m.end()
-                                                for m in _SENTENCE_END.finditer(text, base)]
-        if not starts:
-            return len(text)
-        hold = len(text)
-        for i in range(len(starts) - 1, -1, -1):
-            start = starts[i]
-            end = starts[i + 1] if i + 1 < len(starts) else len(text)
-            key = self._key(text[start:end])
-            offer = self._is_offer(key)
-            maybe = i == len(starts) - 1 and any(o.startswith(key) for o in _OFFER_OPENERS)
-            if not (offer or maybe):
-                break
-            hold = start
-        return hold
-
-    def feed(self, piece):
-        """Add streamed text; returns the part that can be shown now."""
-        self.text += piece
-        hold = max(self.sent, self._hold_from())
-        out, self.sent = self.text[self.sent:hold], hold
-        return out
-
-    def closing_offer(self):
-        """The held tail, when it really is an offer (not just a sentence
-        whose first words were still arriving)."""
-        held = self.text[self.sent:]
-        return held if self._is_offer(self._key(held)) else ""
-
-    def release(self):
-        out, self.sent = self.text[self.sent:], len(self.text)
-        return out
 
 
 def _before_closing_offer(text):
@@ -6739,15 +6350,15 @@ def _before_closing_offer(text):
     if not text.endswith("?"):
         return text
     start = max((m.end() for m in _SENTENCE_END.finditer(text)), default=0)
-    if not _OfferHold._key(text[start:]).startswith(_OFFER_OPENERS):
+    opens = text[start:].lstrip(_SENTENCE_LEAD).lower().replace("*", "").replace("_", " ")
+    if not opens.startswith(_OFFER_OPENERS):
         return text
     return text[:start].rstrip() or text
 
 
 def _follow_through(reply):
-    """Jev's look at a finished reply, or None when it doesn't apply: no key,
-    Stop pressed, already nudged this turn, nothing said, or a reply that is
-    FreeClaw's own error text."""
+    """Jev's reading of a finished reply, or None when it doesn't apply: no key,
+    Stop pressed, nothing said, or a reply that is FreeClaw's own error text."""
     sess = _sess()
     text = (reply or "").strip()
     # A greeting answered (jev._local_route) has nothing to follow through on.
@@ -6758,9 +6369,7 @@ def _follow_through(reply):
     if _subagent_launcher is not None and getattr(sess, "handed_over", None) is sess.turn_tool_names:
         return None
     if (not jev.enabled() or cancellation.is_stopped() or not sess.turn_prefix
-            or sess.turn_follow_ups >= FOLLOW_THROUGH_MAX or not text
-            or (sess.turn_follow_ups and len(sess.turn_tool_names) <= getattr(sess, "follow_up_at", 0))
-            or _out_of_steps(sess) or text.startswith("(No response")):
+            or not text or _out_of_steps(sess) or text.startswith("(No response")):
         return None
     # Ending on a question doesn't make the work before it finished: "Two are
     # missing. Want me to draft a message?" went unchecked with half the list
@@ -6768,18 +6377,12 @@ def _follow_through(reply):
     # question stays in, and Jev says whether it's waiting on them.
     text = _before_closing_offer(text)
     actions, request = _turn_actions(sess.messages)
-    # A scheduled task's run has nobody waiting for more: a nudge costs a
-    # round, and the work it starts can send a second notification. 16 of 28
-    # nudges measured (2026-11-25) were scheduled runs, one of them useful.
+    # A scheduled task's run has nobody waiting for more: sent back, it costs a
+    # round, and the work it starts can send a second notification.
     if str(request or "").startswith(PING_PREFIX):
         return None
     try:
-        advised = advisor.can_call(sess, _tools_user())
-        follow = jev.follow_through(request, actions, text, review=advised)
-        if (follow and not follow["nudge"] and follow.get("gave_up") and not advised
-                and not getattr(sess, "gave_up_nudged", False) and not _was_refused(sess.messages)):
-            follow = {**follow, "nudge": True, "kind": "gave_up"}
-        return follow
+        return jev.follow_through(request, actions, text)
     except Exception:
         logger.exception("Follow-through check failed")
         return None
@@ -6867,7 +6470,7 @@ def agent_stream(user_input=None, system_input=None, tool_input=None, tool_id=No
       {"type": "checking"}                        - the reply is written and being checked
     The full, final conversation is available afterwards via get_messages().
 
-    `resume=True` carries the turn in flight on after a follow-through nudge
+    `resume=True` carries the turn in flight on after a check sent the reply back
     (see _follow_through), from its pinned prefix.
 
     `auto_kind` marks `user_input` as a message FreeClaw wrote itself (a
@@ -6918,7 +6521,7 @@ def agent_stream(user_input=None, system_input=None, tool_input=None, tool_id=No
         routed = None
         if ping:
             tag = PING_TAG
-            recent, lean, temp, tool_mode, _ = _PING_SETTINGS
+            recent, lean, temp = _PING_SETTINGS
             # Jev picks its tools, history and memory, as for a typed message.
             # load_tools still offers whatever it left out. Not its local
             # route for tiny messages, which sends no tools at all: a short
@@ -6929,9 +6532,9 @@ def agent_stream(user_input=None, system_input=None, tool_input=None, tool_id=No
                 routed = None
         else:
             # Jev first, when there's a key: it decides the tools, history and
-            # memory below. None — no key, or no answer in time — means the
-            # Classy tag table routes the turn exactly as it did before.
-            routed = _jev_route(user_input, sess)
+            # memory below. None (no key, or no answer in time) means every
+            # tool and the recent conversation (_PLAIN_SETTINGS).
+            routed = _jev_route(user_input, sess, chat=True)
         if routed:
             # Nothing here comes from the tag table: the tag is only the
             # reply's label, and Jev chose the temperature on its own. A ping
@@ -6941,19 +6544,8 @@ def agent_stream(user_input=None, system_input=None, tool_input=None, tool_id=No
                 temp = routed[0].temperature
             print('Jev route: ' + routed[0].summary())
         elif not ping:
-            intent, certainty = Classy.classify(user_input, CLASSIFIER_PATH)
-            tag = intent[0]
-            recent, lean, temp, tool_mode, min_certainty = _TAG_SETTINGS.get(
-                tag, _DEFAULT_TAG_SETTINGS)
-            # classify() returns both lists ordered by descending probability,
-            # so [0] is the winning tag's own score. Below the tag's threshold,
-            # drop back to the default settings: the narrow windows and trimmed
-            # toolsets above are only safe when the tag is actually right, and
-            # a turn that loses the tool it needed is a worse failure than a
-            # few extra tokens. Unlisted tags carry a 0.0 threshold, which
-            # never fires — they are already on these values.
-            if certainty[0] <= min_certainty:
-                recent, lean, temp, tool_mode, _ = _DEFAULT_TAG_SETTINGS
+            tag = PLAIN_TAG
+            recent, lean, temp = _PLAIN_SETTINGS
         print('Intent: ' + tag)
         # Held on the session, not just locally: the assistant message that
         # ends this turn may be built inside a recursive tool-hop call where
@@ -7026,59 +6618,15 @@ def agent_stream(user_input=None, system_input=None, tool_input=None, tool_id=No
             # messages further back with the tool traffic stripped out. lean == 0
             # would mean no cheap half: the slice ends where the full one does.
             lean_start = _lean_window_start(agent_messages, window_start, lean)
-            # What this turn adds to the live tail: which tools it lacks (tool_mode
-            # is final by now — the fallback above may have widened it back to
-            # 'all', which writes no line) and a digest of what the user said
+            # What this turn adds to the live tail: a digest of what the user said
             # before the lean half begins. Held on the Session so every tool
-            # continuation's rebuild of the tail keeps them; rendered in now.
-            sess.turn_notes = (_withheld_tools_note(tool_mode)
-                               + _older_digest(agent_messages, lean_start))
+            # continuation's rebuild of the tail keeps it; rendered in now.
+            sess.turn_route_notes = _older_digest(agent_messages, lean_start)
+            check_tools = _hold_rare(check_tools, sess)
+            sess.turn_notes = _jev_notes(sess)
             _refresh_volatile()
             eco_messages = _history_for_request(agent_messages, window_start,
                                                 lean_start)
-            # The '+mcp' modes keep the user's MCP servers on top of the trimmed
-            # built-in set. Without them a restricted turn drops every MCP tool,
-            # because these lists are rebuilt from the build_*() helpers and those
-            # only know about the built-ins — so a user whose browser lives behind
-            # an MCP server would lose it the moment a turn got trimmed, and the
-            # model would (correctly but uselessly) report that it can't browse.
-            # 'file' stays MCP-free for Smalltalk: greetings and jokes need nothing,
-            # and MCP tool definitions are the most expensive part of the payload.
-            if tool_mode == 'none':
-                check_tools = None
-            elif tool_mode in ('search', 'search+mcp'):
-                # Memory tools are here as well as in 'file' mode: a search turn
-                # both needs to read memory (looking something up "near home" or
-                # "for my sister" depends on a section the prompt only names) and
-                # to write it, since the system prompt tells the model to save what
-                # it learns on every turn and this was the one mode with no tool to
-                # do it with. get_time rides along with every restricted set — see
-                # build_time_tools() for why it can't be left out of one.
-                check_tools = (build_search_tools() + build_context_tools()
-                               + build_time_tools())
-                if tool_mode == 'search+mcp':
-                    check_tools += native_tools_for(_tools_user()) + mcp_tools_for(_tools_user())
-            elif tool_mode in ('file', 'file+mcp'):
-                # Memory tools ride along here too: these are the tags (Memory,
-                # Smalltalk) most likely to turn up something worth remembering,
-                # and the system prompt tells the model to save it.
-                #
-                check_tools = (build_file_tools() + build_context_tools()
-                               + build_time_tools())
-                if tool_mode == 'file+mcp':
-                    # Search rides along in '+mcp' only — i.e. for Memory and
-                    # Files, not Smalltalk and Control. Those two are the tags
-                    # that carry real subject matter, and a Memory-tagged message
-                    # is very often a statement of fact wrapped around a question
-                    # about it ("I've switched to the Tuesday class, is that one
-                    # still full?"): the classifier reads the statement, which is
-                    # the half that doesn't need a source. Withholding search there
-                    # doesn't make the model decline — it makes it answer from
-                    # stale weights in the confident register a search would have
-                    # earned. Smalltalk and Control genuinely need nothing, and
-                    # stay as cheap as they were.
-                    check_tools += build_search_tools()
-                    check_tools += native_tools_for(_tools_user()) + mcp_tools_for(_tools_user())
             check_tools = _apply_depth_limit(check_tools, sess)
             _pin_turn_prefix(window_start, check_tools, lean_start)
     elif system_input:
@@ -7132,7 +6680,7 @@ def agent_stream(user_input=None, system_input=None, tool_input=None, tool_id=No
         eco_messages = _history_for_request(agent_messages, start_index,
                                             lean_index, picked)
     elif resume and sess.turn_prefix:
-        # The nudge was just appended as the turn's latest message; continue
+        # The note was just appended as the turn's latest message; continue
         # from exactly the prefix and tools the turn was pinned to.
         temp = 0.2
         agent_input = agent_messages[-1].get("content") or ""
@@ -7148,6 +6696,7 @@ def agent_stream(user_input=None, system_input=None, tool_input=None, tool_id=No
         head = {**eco_messages[0]}
         head["content"] = str(head.get("content") or "") + TURN_STEP_NOTE.format(limit=TURN_STEP_LIMIT)
         eco_messages = [head, *eco_messages[1:]]
+    check_tools = repeat_guard.left(sess, check_tools)
     print('Received: ' + agent_input)
     # Waits used up on this request (_RESUME_WAITS), shared by both places a
     # request can fail below.
@@ -7209,7 +6758,6 @@ def agent_stream(user_input=None, system_input=None, tool_input=None, tool_id=No
         # time and reassembling any tool calls (which always arrive as
         # incremental argument-string fragments when streamed).
         buffer = ""
-        offer_hold = _OfferHold()
         # A reply that may be checked waits here until it has been
         # (advisor.holds_reply, last_look.holds_reply); text said beside a tool
         # call goes out with it.
@@ -7258,11 +6806,10 @@ def agent_stream(user_input=None, system_input=None, tool_input=None, tool_id=No
                     continue
                 if getattr(delta, "content", None):
                     buffer += delta.content
-                    shown = offer_hold.feed(delta.content)
-                    if shown and check_first:
-                        unsent += shown
-                    elif shown:
-                        yield {"type": "token", "text": shown}
+                    if check_first:
+                        unsent += delta.content
+                    else:
+                        yield {"type": "token", "text": delta.content}
                 # Reasoning models stream their thinking on a field of its own,
                 # never inside `content` — `reasoning` on Groq's and Cerebras'
                 # gpt-oss, `reasoning_content` on DeepSeek and its shims. A
@@ -7490,17 +7037,6 @@ def agent_stream(user_input=None, system_input=None, tool_input=None, tool_id=No
     tool_calls_list = [tool_calls_acc[i] for i in sorted(tool_calls_acc.keys())] if tool_calls_acc else None
     if buffer:
         print('Agent: ' + buffer)
-    # A closing offer held back while the reply streamed (_OfferHold): only a
-    # finished reply gets one, decided below. Everything else goes out now.
-    closing_offer = ""
-    if offer_hold.text == buffer and not tool_calls_list and not cancellation.is_stopped():
-        closing_offer = offer_hold.closing_offer()
-    if not closing_offer and offer_hold.text == buffer:
-        held = offer_hold.release()
-        if held and check_first:
-            unsent += held
-        elif held:
-            yield {"type": "token", "text": held}
     # An update beside a tool call, a stopped reply, or one they've already
     # answered (steering, below): nothing to wait for.
     if unsent and (tool_calls_list or cancellation.is_stopped()
@@ -7633,23 +7169,11 @@ def agent_stream(user_input=None, system_input=None, tool_input=None, tool_id=No
                 # Checked before the approval gate on purpose: a call that isn't
                 # going to run shouldn't put a prompt in front of the user, and
                 # shouldn't burn one of their answers either.
-                held = _throttle_tool_call(command_name, args_dict)
-                again = None if held else _same_answer_again(command_name, args_dict)
-                if again:
-                    held = "same_answer"
-                    result = again
-                    logger.info("Tool '%s' not run — the same call gave the same result %d times this turn",
-                                command_name, _repeat_limit(command_name))
-                    yield {"type": "tool_throttled", "name": command_name,
-                           "limit": _repeat_limit(command_name), "reason": "same_answer"}
-                elif held:
-                    same = _THROTTLE_CLAUSE[held]
-                    limit = _identical_limit(command_name) if held == IDENTICAL_REPEAT else TOOL_CALL_RUN_LIMIT
-                    result = THROTTLE_NOTICE.format(name=command_name, limit=limit, same=same)
-                    logger.info("Tool '%s' held back — called %d times in a row%s without answering",
-                                command_name, limit, same)
-                    yield {"type": "tool_throttled", "name": command_name,
-                           "limit": limit, "reason": held}
+                stop = repeat_guard.check(sess, command_name, args_dict)
+                if stop:
+                    held, result = stop
+                    logger.info("Tool '%s' not run (%s)", command_name, held)
+                    yield {"type": "tool_throttled", "name": command_name, "reason": held}
                 elif command_name == 'run_bash_command' or _is_developer_run(command_name):
                     # The approval gate. Deliberately here rather than inside
                     # _run_tool: asking the user means emitting an event and
@@ -7736,7 +7260,7 @@ def agent_stream(user_input=None, system_input=None, tool_input=None, tool_id=No
                     result += ("\n\n" + subagents.FOLLOW_UP_PREFIX
                                + "\n\n".join(waiting))
             if args_dict is not None and ran:
-                _note_answer(command_name, args_dict, result)
+                repeat_guard.note(sess, command_name, args_dict, result, worked=not advisor.failed(result))
             # The advisor (src/advisor.py), called in when the turn is in
             # trouble: a loop held back, failures piling up, a very long turn.
             # Its advice rides on this result, the next thing the model reads.
@@ -7793,11 +7317,7 @@ def agent_stream(user_input=None, system_input=None, tool_input=None, tool_id=No
     # A message the person sent while this reply was being written: the turn
     # carries on with it instead of ending (src/steering.py). Ahead of the
     # follow-through look, which would judge a reply they've already moved on from.
-    # Its closing offer, held back (_OfferHold), goes out first: it was said
-    # before their message.
     if sess.turn_prefix and not cancellation.is_stopped() and steering.pending(sess):
-        if closing_offer:
-            yield {"type": "token", "text": offer_hold.release()}
         yield from _take_steering(sess)
         yield from _next_step(resume=True)
         return
@@ -7816,53 +7336,19 @@ def agent_stream(user_input=None, system_input=None, tool_input=None, tool_id=No
                "hide": True, "draft": buffer, "part": part["part"]}
         yield from _next_step(resume=True)
         return
-    # One look at whether the reply finished the job (_follow_through), read
-    # without its closing offer. The verdict is kept on the reply either way,
-    # for the chat's route panel.
+    # One reading of the finished reply (_follow_through), kept on it for the
+    # chat's route panel, then the one check that can send it back
+    # (_reply_verdict): the last look, or the advisor when it gives up. What
+    # that finds comes back as a note and the turn carries on.
     if unsent:
         yield {"type": "checking"}
-    judged = buffer[:len(buffer) - len(closing_offer)].rstrip() if closing_offer else buffer
-    follow = _follow_through(judged)
-    verdict = None
-    looked = _look_before_nudge(sess, buffer, follow)
-    if looked:
-        verdict = _reply_verdict(sess, agent_messages, buffer, follow)
-        if (verdict and verdict["verdict"] == "fix") or last_look.passed(sess):
-            follow = {**follow, "nudge": False}
+    follow = _follow_through(buffer)
     if follow:
         final_msg["follow"] = follow
         if sess.turn_route is not None:
             sess.turn_route["follow"] = follow
-    if closing_offer:
-        if follow and follow["nudge"]:
-            # Carrying on: the offer was for work it's about to do anyway.
-            final_msg["content"] = judged
-        elif unsent:
-            unsent += offer_hold.release()
-        else:
-            yield {"type": "token", "text": offer_hold.release()}
-    if follow and follow["nudge"]:
-        sess.turn_follow_ups += 1
-        sess.follow_up_at = len(sess.turn_tool_names)
-        gave_up = follow.get("kind") == "gave_up"
-        sess.gave_up_nudged = sess.gave_up_nudged or gave_up
-        nudge = GAVE_UP_NUDGE if gave_up else FOLLOW_THROUGH_NUDGE
-        if judged.rstrip().endswith("?"):
-            nudge += NOT_A_YES
-        agent_messages.append({"role": "user", "content": nudge,
-                               "auto": True,
-                               "ts": datetime.now().strftime(PING_TIME_FORMAT)})
-        logger.info("Follow-through: reply looked unfinished (%s); nudging once", follow)
-        if unsent:
-            yield {"type": "token", "text": unsent}
-        yield {"type": "follow_through", "follow": follow}
-        yield from _next_step(resume=True)
-        return
-    # The looks at what's about to be handed over (_reply_verdict): the last
-    # look (src/last_look.py), and the advisor's (src/advisor.py) when the reply
-    # check flagged the turn or it had trouble. What they find comes back as a note and the
-    # turn carries on, as a follow-through nudge does.
-    if not looked and not cancellation.is_stopped() and sess.turn_prefix:
+    verdict = None
+    if not cancellation.is_stopped() and sess.turn_prefix:
         verdict = _reply_verdict(sess, agent_messages, buffer, follow)
     if advisor.results(sess):
         final_msg["advisor"] = advisor.results(sess)
@@ -7873,14 +7359,16 @@ def agent_stream(user_input=None, system_input=None, tool_input=None, tool_id=No
         # draft is marked hidden, for the page to keep with the turn's steps.
         # Said aloud on a call it can't be taken back, so there it stays.
         replaced = not advisor.spoken(sess)
-        prefix = {"whole": WHOLE_PREFIX, last_look.KIND: last_look.PREFIX}.get(verdict["kind"], advisor.NOTE_PREFIX)
-        auto_kind = {"whole": None, last_look.KIND: last_look.KIND}.get(verdict["kind"], "advisor")
+        last = verdict["kind"] == last_look.KIND
+        prefix = last_look.PREFIX if last else advisor.NOTE_PREFIX
+        auto_kind = last_look.KIND if last else "advisor"
         note = f"{prefix} {verdict['advice']}"
         if replaced:
             final_msg["follow"] = {**(final_msg.get("follow") or {}), "hidden": True}
             note += "\n\n" + advisor.REDO_NOTE + _asked_again(agent_messages)
-        agent_messages.append({"role": "user", "content": note,
-                               "auto": True, **({"auto_kind": auto_kind} if auto_kind else {}),
+        if _before_closing_offer(buffer) == buffer and buffer.rstrip().endswith("?"):
+            note += NOT_A_YES
+        agent_messages.append({"role": "user", "content": note, "auto": True, "auto_kind": auto_kind,
                                "ts": datetime.now().strftime(PING_TIME_FORMAT)})
         logger.info("%s: the reply needs work; carrying on", verdict["kind"])
         yield {"type": "advisor", "kind": verdict["kind"], "advice": verdict.get("shown") or verdict["advice"],
@@ -7941,12 +7429,7 @@ def _take_steering(sess):
         yield {"type": "steer", "text": item["text"]}
     if waiting:
         # Just the repeat counts: the turn's undo record and tool list carry on.
-        sess.consecutive_tool_calls = 0
-        sess.last_tool_name = None
-        sess.identical_tool_calls = 0
-        sess.last_call_signature = None
-        sess.turn_answers = {}
-
+        repeat_guard.reset(sess)
 
 def agent(user_input=None, system_input=None, tool_input=None, tool_id=None, tool_name=None,
           ping=False):
@@ -8012,24 +7495,14 @@ if not _hp.provided("premium"):
     premium.install(_sys.modules[__name__], parent_dir=_premium_parent_dir)
 
 
-# Which MCP servers a conversation carries (src/tool_universe.py): Jev decides
-# on its first message, and the set only ever grows, so the cache survives.
-if not _hp.provided("tool_universe"):
-    tool_universe.install(_sys.modules[__name__], jev)
-
 # calculate (exact arithmetic, table totals) and generate_image, among the file
 # tools: before turn_tools, so they go out on every turn with the rest.
 calc_tool.install(_sys.modules[__name__])
 if not _hp.provided("image_gen"):
     image_gen.install(_sys.modules[__name__])
 
-# Tools every routed turn gets (files, memory, spawn_subagent) and add_context
-# bounded per turn (src/turn_tools.py); a reply the advisor replaced, hidden on
-# the page (src/advisor_hide.py).
-if not _hp.provided("turn_tools"):
-    turn_tools.install(_sys.modules[__name__])
-if not _hp.provided("advisor"):
-    advisor_hide.install(_sys.modules[__name__], jev, advisor)
+# Tools every routed turn gets: files, memory, spawn_subagent (src/turn_tools.py).
+turn_tools.install(_sys.modules[__name__])
 
 # OpenAI's web-search citation markers out of saved replies (src/citation_marks.py).
 citation_marks.install(_sys.modules[__name__])

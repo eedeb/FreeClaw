@@ -803,7 +803,6 @@ def install(agent, log=None):
     agent._fc_watch_video = True
     log = log or (lambda m: None)
     build = agent.build_file_tools
-    run_tool = agent._run_tool
 
     @functools.wraps(build)
     def build_file_tools(*a, **kw):
@@ -812,10 +811,7 @@ def install(agent, log=None):
             return tools
         return tools + [TOOL]
 
-    @functools.wraps(run_tool)
-    def _run_tool(command_name, args_dict, *a, **kw):
-        if command_name != TOOL_NAME:
-            return run_tool(command_name, args_dict, *a, **kw)
+    def handler(args_dict, _builtin):
         started = time.monotonic()
         try:
             import src.mcp_client as mcp_client
@@ -827,4 +823,4 @@ def install(agent, log=None):
             return f"The video couldn't be watched ({type(e).__name__})."
 
     agent.build_file_tools = build_file_tools
-    agent._run_tool = _run_tool
+    agent.TOOL_HANDLERS[TOOL_NAME] = handler

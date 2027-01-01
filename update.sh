@@ -84,9 +84,8 @@ ensure_xvfb() {
     return 0
 }
 
-# torch, classy-ai and sentence-transformers backed the old Classy classifier.
-# What replaced it (models/run_model.py) is plain Python over JSON weights, so
-# all three are dead weight now — several hundred MB of it, on machines that are
+# torch, classy-ai, sentence-transformers and nltk backed the old Classy
+# classifier, which is gone, so all of them are dead weight now — several hundred MB of it, on machines that are
 # often running from an SD card.
 #
 # This is the only place that cleanup can happen. Syncing requirements.txt only
@@ -96,7 +95,7 @@ ensure_xvfb() {
 # Never fatal, for the same reason as ensure_xvfb: an update that dies while
 # tidying up is worse than one that leaves a few old wheels behind.
 remove_legacy_ml() {
-    local candidates=(torch classy-ai sentence-transformers)
+    local candidates=(torch classy-ai sentence-transformers nltk)
     local found=()
     local p
 
@@ -150,22 +149,47 @@ remove_legacy_ml() {
     return 0
 }
 
-# The new classifier tokenises with NLTK, which needs a word table that pip
-# doesn't carry. Installs predating it have never fetched one, and without it
-# models/run_model.py raises on the first classify(). install.sh does this for
-# fresh installs; this is the same step for everyone already running.
-ensure_nltk_data() {
-    if venv/bin/python -c "import nltk; nltk.data.find('tokenizers/punkt_tab')" &>/dev/null; then
-        return 0
-    fi
-    info "Downloading NLTK tokenizer data..."
-    if venv/bin/python -c "import nltk; nltk.download('punkt_tab', quiet=True)" &>/dev/null; then
-        success "NLTK tokenizer data installed"
-    else
-        warn "Couldn't fetch NLTK data; Classy will retry on first use."
-    fi
-    return 0
-}
+# ── Options ──────────────────────────────────
+
+# --no-service: do the update but never touch FreeClaw.service.
+#
+# For the "Update FreeClaw" button in Settings, which runs this script from
+# inside the running server. Two reasons that path cannot use the normal one:
+#
+#   * No sudo. The service runs as the installing user (User= in the unit
+#     install.sh writes), and `sudo systemctl` from a process with no tty
+#     fails outright rather than prompting — with `set -e`, that would abort
+#     the update at its first step.
+#   * Stopping the service would kill this script. systemd's default
+#     KillMode=control-group takes down everything in the unit's cgroup, and a
+#     script spawned by the server is in it — so `systemctl stop` would end the
+#     update mid-pull.
+#
+# So the server stays up for the whole update and restarts itself afterwards
+# through /api/restart, which exits with code 42 and lets systemd respawn it.
+# Nothing here needs the service to be down: git checkout and pip write files
+# that the running process has already imported, and nothing reads them again
+# until the restart.
+NO_SERVICE=0
+for arg in "$@"; do
+    case "$arg" in
+        --no-service) NO_SERVICE=1 ;;
+        -h|--help)
+            echo "Usage: ./update.sh [--no-service]"
+            echo
+            echo "  --no-service  Update without stopping or starting"
+            echo "                FreeClaw.service. The caller is responsible for"
+            echo "                restarting FreeClaw afterwards. Used by the"
+            echo "                Update button in Settings."
+            exit 0
+            ;;
+        *)
+            error "Unknown option: $arg"
+            echo "Try: ./update.sh --help"
+            exit 1
+            ;;
+    esac
+done
 
 # ── Header ───────────────────────────────────
 
@@ -226,17 +250,9 @@ git checkout origin/main -- requirements.txt 2>/dev/null || true
 # src/telemetry.py reports this, and the ff-only merge below is skipped when
 # the index is dirty — so refresh it explicitly rather than relying on that.
 git checkout origin/main -- VERSION 2>/dev/null || true
-# Same reasoning, and the reason Classy went missing on installs updating across
-# the switch to it: models/ holds run_model.py and the JSON weights that
-# src/agent.py imports at startup. Leaving it to the merge means that when the
-# merge is blocked, `git reset --soft` moves HEAD without touching the working
-# tree — so the files never land, and the next run reads LOCAL == REMOTE and
-# reports "Already up to date" forever while the service crash-loops on the
-# missing import.
-#
-# Overwrites local edits under models/, deliberately: everything there is
-# shipped (weights, intents, run_model.py, train.py), same contract as src/.
-git checkout origin/main -- models/ 2>/dev/null || true
+# The old classifier's folder went with it.
+git rm -r -q --cached models 2>/dev/null || true
+rm -rf models
 
 # Advance local HEAD to match origin/main so git log is correct next run
 git merge --ff-only origin/main 2>/dev/null || git reset --soft origin/main 2>/dev/null || true
@@ -269,7 +285,6 @@ info "Syncing dependencies..."
 venv/bin/pip install -q -r requirements.txt 2>/dev/null || true
 success "Dependencies up to date"
 
-ensure_nltk_data
 remove_legacy_ml
 
 # System package, not a wheel, and only installed once — see ensure_xvfb().

@@ -75,8 +75,7 @@ class TestStream(unittest.TestCase):
                 mock.patch.object(agent, "_follow_through", lambda *a, **k: None), \
                 mock.patch.object(agent, "_refresh_volatile", lambda *a, **k: None), \
                 mock.patch.object(agent, "_refresh_stale_context", lambda *a, **k: None), \
-                mock.patch.object(agent, "_note_provider_failure", lambda *a, **k: None), \
-                mock.patch.object(agent.Classy, "classify", lambda *a, **k: (["Followup"], [1.0])):
+                mock.patch.object(agent, "_note_provider_failure", lambda *a, **k: None):
             events = list(agent.agent_stream(user_input="do it"))
         return events, ran, sess.messages
 

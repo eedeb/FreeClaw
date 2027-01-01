@@ -165,24 +165,6 @@ class TestFileTools(WithCatalogue):
         self.assertEqual(agent._agents_md_for("read_file", {"filename": "notes.md"}, "text"), "")
 
 
-class TestRepeatGuard(WithCatalogue):
-    def held(self, name, calls):
-        self.sess.reset_tool_run()
-        return [agent._throttle_tool_call(name, a) for a in calls]
-
-    def test_different_calls_in_a_row_are_work(self):
-        self.assertEqual(self.held("run", [{"command": c} for c in "abcde"]), [None] * 5)
-        self.assertEqual(self.held("read_file", [{"filename": c} for c in "abcde"]), [None] * 5)
-        self.assertEqual(self.held("web_search", [{"query": c} for c in "abcde"]), [None] * 5)
-
-    def test_the_same_call_is_still_held(self):
-        for name in ("run", "read_file", "web_search"):
-            self.assertEqual(self.held(name, [{"q": 1}] * 3)[2], agent.IDENTICAL_REPEAT, name)
-
-    def test_other_tools_as_before(self):
-        self.assertEqual(self.held("search_history", [{"query": c} for c in "abc"])[2], agent.SAME_TOOL_RUN)
-
-
 class TestKeepsGoing(unittest.TestCase):
     def setUp(self):
         self.follow = {"status": "partway", "nudge": True}
@@ -200,35 +182,9 @@ class TestKeepsGoing(unittest.TestCase):
             p.start()
             self.addCleanup(p.stop)
 
-    def nudged(self):
-        out = agent._follow_through("Some of it.")
-        return bool(out and out["nudge"])
-
-    def test_again_only_after_more_work_and_three_at_most(self):
-        self.assertTrue(self.nudged())
-        self.sess.turn_follow_ups, self.sess.follow_up_at = 1, 0
-        self.assertFalse(self.nudged())
-        self.sess.turn_tool_names = ["run"]
-        self.assertTrue(self.nudged())
-        self.sess.turn_follow_ups = agent.FOLLOW_THROUGH_MAX
-        self.assertFalse(self.nudged())
-
-    def test_giving_up_is_asked_about_once(self):
+    def test_giving_up_is_noticed(self):
         self.follow = {"status": "cant", "nudge": False, "gave_up": True}
-        self.assertEqual(agent._follow_through("I can't.").get("kind"), "gave_up")
-        self.sess.gave_up_nudged = True
-        self.assertFalse(self.nudged())
-
-    def test_not_when_the_advisor_looks_at_it(self):
-        self.follow, self.can_call = {"status": "cant", "nudge": False, "gave_up": True}, True
-        self.assertFalse(self.nudged())
-
-    def test_never_after_a_no(self):
-        self.follow = {"status": "cant", "nudge": False, "gave_up": True}
-        for decision in (agent.approvals.DECISION_DENY, "not_interactive"):
-            self.sess.messages = self.sess.messages[:2] + [
-                {"role": "tool", "content": agent.approvals.denial_message(decision)}]
-            self.assertFalse(self.nudged(), decision)
+        self.assertTrue(agent._follow_through("I can't.").get("gave_up"))
 
     def test_jevs_bar(self):
         def gave_up(share):

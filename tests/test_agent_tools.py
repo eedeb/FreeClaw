@@ -57,10 +57,9 @@ class TestCalculate(unittest.TestCase):
             self.assertTrue(self.run_(expression=bad).startswith("Not worked out"), bad)
 
     def test_install(self):
-        ran = []
         top = self.top
         ag = types.SimpleNamespace(build_file_tools=lambda: [{"function": {"name": "read_file"}}],
-                                   _run_tool=lambda n, a, *x, **k: ran.append(n) or "ok",
+                                   TOOL_HANDLERS={},
                                    _tool_name=lambda t: t["function"]["name"], _tools_user=lambda: "u",
                                    _sess=lambda: None)
         import src.users as users
@@ -69,9 +68,7 @@ class TestCalculate(unittest.TestCase):
         self.addCleanup(setattr, users, "conv_files_dir", real)
         self.assertEqual(self.c.install(ag), [])
         self.assertEqual([t["function"]["name"] for t in ag.build_file_tools()], ["read_file", "calculate"])
-        self.assertIn("549", ag._run_tool("calculate", {"table": "sales.csv", "value": "units*price"}))
-        self.assertEqual(ag._run_tool("read_file", {}), "ok")
-        self.assertEqual(ran, ["read_file"])
+        self.assertIn("549", ag.TOOL_HANDLERS["calculate"]({"table": "sales.csv", "value": "units*price"}, None))
 
 
 class TestImages(unittest.TestCase):

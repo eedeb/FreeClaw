@@ -145,7 +145,7 @@ Open **Settings → Providers → ⚡ Quick setup → Talon setup** and paste:
 
 Each key is checked before anything is saved, and the providers you already had stay on as fallbacks. That's it: prompt caching, thinking harder only on turns that need it, the advisor and the Terra button are all on.
 
-Want to tune it? Everything quick setup sets is an ordinary setting: the fallback providers and their order (**Settings → Providers**), the advisor and its model (**Settings → Advisor**), the Terra button's model, label and provider (**Settings → Terra button**). No Jev key means the local **Classy** classifier routes every message instead. The **Free providers** tab sets up Groq, NVIDIA and OpenRouter's free tiers.
+Want to tune it? Everything quick setup sets is an ordinary setting: the fallback providers and their order (**Settings → Providers**), the advisor and its model (**Settings → Advisor**), the Terra button's model, label and provider (**Settings → Terra button**). With no Jev key, every message gets all the tools and the recent conversation. The **Free providers** tab sets up Groq, NVIDIA and OpenRouter's free tiers.
 
 ---
 
@@ -187,10 +187,9 @@ You can type these directly into the chat box:
 - **Watches videos** — `watch_video` takes a link (YouTube, TikTok, Reddit, X, Vimeo…) or a file you sent: its details, a transcript (the site's captions, or OpenAI on your key), frames the model can see, and how it moves. Decoding runs inside bubblewrap's walls where `bwrap` is installed
 - **Exact maths and images** — `calculate` does arithmetic and table totals exactly instead of guessing; `generate_image` makes images on your OpenAI key (never from a scheduled task)
 - **The look** — Talon's theme with the live 3D eagle in the chat's corner, holiday themes that dress him (Christmas, Halloween, Thanksgiving), or FreeClaw's classic look: **Settings → Theme**
-- **Smart intent classification** — a local `Classy` classifier reads your message and tags its intent (greeting, search, coding, logic, banter, etc.) before any API call is made
-- **Adaptive turns** — the intent tag decides how much chat history is sent, the sampling temperature, and which tools are offered: small talk gets a short verbatim window and only memory and file tools, precision work runs colder with the full toolset. Scheduled pings skip the classifier and always get every tool
-- **Precise routing with Jev (optional)** — add a [Jev](https://console.typesafe.ai/keys) key in **Settings → Jev** and each message is read by TypeSafe's decision model first (~0.2s). It chooses which MCP server is the way to do the request (learning from what each has been used for), picks each tool the turn gets — built-in and MCP alike — exactly which earlier messages it sees (any of them, with the tool results behind a reply only when they're needed), which memory sections are opened, and how exact the answer must be (the temperature). Hover or tap the tag on a reply to see exactly what that turn was sent. The model can still load a withheld tool group mid-turn. Leave the key blank and the local classifier routes as before
-- **Follow-through (with Jev)** — when a reply stops with work the agent could still do itself ("Let me check Best Buy next", half the questions answered), Jev spots it and the agent gets one gentle nudge to carry on in the same turn. Never when it's waiting on you, blocked, or asking you something; at most once per turn
+- **Precise routing with Jev (optional)** — add a [Jev](https://console.typesafe.ai/keys) key in **Settings → Jev** and each message is read by TypeSafe's decision model first (~0.2s). It chooses which MCP server is the way to do the request (learning from what each has been used for), picks each tool the turn gets — built-in and MCP alike — exactly which earlier messages it sees (any of them, with the tool results behind a reply only when they're needed), which memory sections are opened, and how exact the answer must be (the temperature). Hover or tap the tag on a reply to see exactly what that turn was sent. The model can still load a withheld tool group mid-turn. Leave the key blank and every turn gets all the tools and the recent conversation
+- **One last look** — before an answer that took real work goes out, it's checked once, afresh: does what it says hold, is anything asked for missing, did it stop early or promise something it didn't do. What's wrong goes back to be fixed; a fine answer goes straight out
+- **One guard against going in circles** — the same call with the same answer isn't run a third time, and searches, notes and emails have a most per turn (`src/repeat_guard.py`)
 - **Fast browser mode (with Jev)** — for the routine clicking on a site (search, sort, filter, open a product, add to cart), the agent hands a short goal to `browser_do`: the browser lists the page's controls as text, Jev picks each next move in ~0.3s, and the agent gets one screenshot at the end instead of one per click. It never pays, orders, sends, deletes or signs out, and hands back when unsure, stuck or facing a CAPTCHA
 - **Turns survive a dropped connection** — if the model's connection drops after a turn has already done work, FreeClaw waits and retries (up to ~80s) instead of ending the turn and losing its progress
 - **Two-tier context windowing** — the last few messages go in full, tool calls and results included; behind them, roughly the last ten exchanges go in as plain text with the tool traffic stripped (and long messages clipped), which is cheap. Anything older is summarised as a one-line-per-message digest, and `search_history` brings back exact wording from anywhere in the conversation — or from past conversations, which are archived on reset instead of deleted
@@ -216,11 +215,10 @@ Browser (chat UI, behind /login)
 Flask server (Flask/main.py, port 6767)
     │
     ▼
-Jev (optional) or Classy.classify()
+Jev (optional)
     │   with a Jev key: Jev picks the exact tools, earlier messages, memory
     │   sections and temperature this message needs (src/jev.py)
-    │   without one: the local classifier (models/data.pth) picks temperature,
-    │   tools + how much history to send
+    │   without one: every tool and the recent conversation
     ▼
 Configured provider API call ← trimmed message history + tools
     │  (falls back to the next provider in Settings → Providers on failure)
@@ -286,8 +284,6 @@ FreeClaw/
 ├── tests/                    # Not installed — `python -m unittest discover -s tests`
 ├── eagle/                    # The live 3D eagle (talon-eagle.js for the chat, talon-embed.js for calls) — see eagle/README.md
 ├── themes/                   # Talon's theme and the holiday ones
-├── models/
-│   └── data.pth              # Classy intent classifier weights
 ├── logs/
 │   └── freeclaw.log          # Created at first run; full error detail, see Debugging below
 ├── assets/                   # Not installed — the icon source and its generator
@@ -495,7 +491,7 @@ It's a full agent turn, not a raw model call: tools run, the web search fires, m
 
 Streaming (`"stream": true`) is supported and emits assistant text only; tool calls run transparently. The `usage` block carries the providers' own token counts for the whole turn, including any tool round-trips (see [Token Counts](#token-counts)).
 
-`temperature` and `max_tokens` from the request are ignored — the intent classifier sets those per turn, which is the point of the thing.
+`temperature` and `max_tokens` from the request are ignored — FreeClaw sets those per turn, which is the point of the thing.
 
 > **Bash on an API turn:** there's nobody to answer an approval prompt, so a command runs only if it matches a saved always-allow rule for that user. Anything else is refused and the model is told, rather than the request hanging. See [Bash Approvals](#bash-approvals).
 
@@ -592,7 +588,7 @@ On macOS:
 ~/.freeclaw/update-mac.sh
 ```
 
-Both pull the latest `src/`, `models/`, `Flask/templates/` and `Flask/main.py`
+Both pull the latest `src/`, `Flask/templates/` and `Flask/main.py`
 from `origin/main`, sync dependencies, and leave your `Flask/static/` data
 (context, uploads, generated pages) and `.env` untouched. Re-running the
 installer does the same thing and is equally safe.

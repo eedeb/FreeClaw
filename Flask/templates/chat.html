@@ -2192,7 +2192,7 @@
     if (route.follow) {
       const f = route.follow, sh = f.shares || {};
       const pct = k => Math.round((sh[k] || 0) * 100) + '%';
-      row(section('Follow-through check'), f.nudge ? 'nudged' : 'verdict',
+      row(section('Is it finished?'), f.nudge ? 'looked unfinished' : 'verdict',
           `${f.status || '?'} — done ${pct('done')} · partway ${pct('partway')} · `
           + `needs you ${pct('needs_user')} · can't ${pct('cant')}`);
     }
@@ -2999,7 +2999,7 @@
           stepsHere(); steps.replaced(text, '', msg.follow.part);
           continue;
         }
-        if (text && text.trim() && !(msg.follow && msg.follow.hidden)) {   // hidden: src/advisor_hide.py
+        if (text && text.trim() && !(msg.follow && msg.follow.hidden)) {   // hidden: a check sent it back
           const ran = steps && steps.group;
           endSteps();
           if (routine) {

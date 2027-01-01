@@ -12,9 +12,8 @@ its routes, or its part of the pages.
 
   thinking        src/thinking.py        effort per turn
   premium         src/premium.py         the Terra button
-  tool_universe   src/tool_universe.py   a chat's MCP servers, decided once
-  turn_tools      src/turn_tools.py      tools sent every turn
-  advisor         src/advisor_hide.py    hiding replaced replies; Settings → Advisor
+  tool_universe   the chat page's app switches following the chat (src/tool_universe.py install_ui)
+  advisor         Settings → Advisor     the switch and the model
   themes          src/themes.py          the look and the eagle; Settings → Theme
   reactions       _reactions.html        hold a message to react
   image_gen       src/image_gen.py       generate_image
@@ -30,7 +29,7 @@ Unset (a self-hosted install): everything is FreeClaw's own.
 import os
 
 ENV = "FC_HOST_PROVIDES"
-KNOWN = ("thinking", "premium", "tool_universe", "turn_tools", "advisor", "themes", "reactions",
+KNOWN = ("thinking", "premium", "tool_universe", "advisor", "themes", "reactions",
          "image_gen", "routines", "composio", "permissions", "command_safety", "watch_video", "video_calls")
 
 
