@@ -6252,6 +6252,14 @@ def _jev_route(user_input, sess, chat=False):
     return route, groups, sections
 
 
+def _routed_history(sess, messages, route):
+    """Which of the conversation goes out with a routed message: (where it goes
+    verbatim from, the older messages picked, whether the last context is re-sent
+    and why). What Jev picked, or the last turn's context again when that's cheaper."""
+    start = steering.turn_start(messages)
+    return _append_or_trim(sess, messages, start, _jev_picked(messages, start, route))
+
+
 # ── is it finished? ──────────────────────────────────────────
 #
 # A finished reply is read once by Jev (src/jev.py follow_through): did it stop
@@ -6571,10 +6579,7 @@ def agent_stream(user_input=None, system_input=None, tool_input=None, tool_id=No
             # Everything from the message just appended is this turn's own and
             # goes verbatim, with any emoji reactions made since the last
             # reply; before it, exactly what Jev picked.
-            full_start = steering.turn_start(agent_messages)
-            picked = _jev_picked(agent_messages, full_start, route)
-            # …or the last turn's context again, when that's cheaper.
-            full_start, picked, reuse = _append_or_trim(sess, agent_messages, full_start, picked)
+            full_start, picked, reuse = _routed_history(sess, agent_messages, route)
             included = {i for i, _kind in picked}
             skipped = [m for n, m in enumerate(agent_messages[:full_start])
                        if n and n not in included]
